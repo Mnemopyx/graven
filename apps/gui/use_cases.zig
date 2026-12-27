@@ -5,26 +5,8 @@
 //! up for that job) with its next steps in a small card over the view, so
 //! the first thing learnt is how to finish a real piece of work.
 //!
-//! Only data here: titles, lines, pictures and steps. What opens each is
-//! `openUseCase` in main.zig, by `Starter`.
-
-/// What a use case opens.
-pub const Starter = enum {
-    /// examples/eurorack.gnf, as an untitled copy.
-    front_panel,
-    /// examples/hex-tiles.gnf, as an untitled copy.
-    game_tiles,
-    /// examples/hp15c.gnf, as an untitled copy.
-    keypad,
-    /// A new part with a clock face and a gauge (GRAVEN_SAMPLE=dial).
-    dial,
-    /// A new part with an engraved nameplate: a plate, two screw holes, a
-    /// border and a name centred on it.
-    nameplate,
-    /// The board-game guide (plan 11): its project made, its first
-    /// chapter started, the Guide pane open.
-    board_game,
-};
+//! Only data here: titles, lines, pictures, steps and which example file is
+//! the starter. Each is opened by `openUseCase` in main.zig.
 
 pub const UseCase = struct {
     /// What it makes, short: the card's title.
@@ -38,7 +20,9 @@ pub const UseCase = struct {
     picture_name: []const u8,
     /// The next steps, in order, shown in the card over the view.
     steps: []const []const u8,
-    starter: Starter,
+    /// Its starter: the example file it opens, as an untitled copy. Null:
+    /// the board-game guide (plan 11), whose chapters have their own.
+    example: ?[]const u8,
 };
 
 pub const all = [_]UseCase{
@@ -48,7 +32,7 @@ pub const all = [_]UseCase{
         .made = "Laser or blade cutter, card or acrylic",
         .picture = @embedFile("use-cases/front-panel.png"),
         .picture_name = "front-panel.png",
-        .starter = .front_panel,
+        .example = "examples/eurorack.gnf",
         .steps = &.{
             "Click into a label, such as RATE, and type your own.",
             "Double-click \u{201c}Eddy panel\u{201d} in the Browser to open its sketch: C draws a circle, F makes a closed shape a hole.",
@@ -63,7 +47,7 @@ pub const all = [_]UseCase{
         .made = "Printed, then laser cut with tabs",
         .picture = @embedFile("use-cases/game-tiles.png"),
         .picture_name = "game-tiles.png",
-        .starter = .game_tiles,
+        .example = "examples/hex-tiles.gnf",
         .steps = &.{
             "Click a tile: Properties shows its image fill.",
             "Place your own art (File \u{203a} Place reference image), then fill tiles with it.",
@@ -77,7 +61,7 @@ pub const all = [_]UseCase{
         .made = "Multi-colour 3D print (3MF), or printed labels",
         .picture = @embedFile("use-cases/keypad.png"),
         .picture_name = "keypad.png",
-        .starter = .keypad,
+        .example = "examples/hp15c.gnf",
         .steps = &.{
             "Click a key's legend and type: maths works too (Ctrl+\\ for an equation).",
             "Y opens the styles: change the font or size of every legend at once.",
@@ -91,9 +75,9 @@ pub const all = [_]UseCase{
         .made = "Laser engraved, printed, or as a decal",
         .picture = @embedFile("use-cases/dial.png"),
         .picture_name = "dial.png",
-        .starter = .dial,
+        .example = "examples/starters/dial.gnf",
         .steps = &.{
-            "The gauge is chosen: Properties sets its sweep, ticks and labels.",
+            "Click the gauge: Properties sets its sweep, ticks and labels.",
             "Its labels come from a sheet: edit them there and the dial follows.",
             "Drag a dial's centre to move it; L locks a point where it is.",
             "Esc leaves the sketch; P on the canvas makes a drawing a panel to make.",
@@ -105,7 +89,7 @@ pub const all = [_]UseCase{
         .made = "Laser cut and engraved, or CNC",
         .picture = @embedFile("use-cases/nameplate.png"),
         .picture_name = "nameplate.png",
-        .starter = .nameplate,
+        .example = "examples/starters/nameplate.gnf",
         .steps = &.{
             "Click into the name and type your own.",
             "Y opens the styles: pick a font and size for the name.",
@@ -119,7 +103,7 @@ pub const all = [_]UseCase{
         .made = "Printed, cut, folded and 3D printed",
         .picture = @embedFile("use-cases/board-game.png"),
         .picture_name = "board-game.png",
-        .starter = .board_game,
+        .example = null,
         // Its steps are the Guide pane's, chapter by chapter.
         .steps = &.{},
     },

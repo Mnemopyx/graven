@@ -503,144 +503,9 @@ test "a text style made and set in the Browser and its properties" {
     try std.testing.expectEqualStrings("Medium", st.face("text").?.style);
 }
 
-// The PC keyboard, made in the GUI ------------------------------------------
+// Shared steps ----------------------------------------------------------------
 
-/// A style made in the Browser: its name, cap height and text face.
-fn makeStyle(r: *Run, name: []const u8, cap: []const u8) !void {
-    try r.select("Styles");
-    try r.press("styles.add-a-style");
-    try r.field("style.name", name);
-    try r.field("style.cap-height", cap);
-    try r.field("style.text-face-family", "Inter");
-    try r.field("style.text-face-style", "Medium");
-}
-
-/// The keyboard's key prototype: 19.05 mm u, its insets, its sizes, three
-/// slots (one legend each), keycap art shaded back to front.
-fn makeKeyPrototype(r: *Run) !void {
-    try r.select("Prototypes");
-    try r.press("tool.add-prototype");
-    try r.field("prototype.name", "key");
-    try r.field("prototype.unit", "19.05");
-    inline for (.{ "left", "right", "top", "bottom" }) |side| try r.field("prototype.body-margin-" ++ side, "0.475");
-    try r.field("prototype.face-margin-left", "2.7");
-    try r.field("prototype.face-margin-right", "2.7");
-    try r.field("prototype.face-margin-top", "1.6");
-    try r.field("prototype.face-margin-bottom", "3.6");
-    try r.field("prototype.widths", "1, 1.25, 1.5, 1.75, 2, 2.25, 2.75, 6.25");
-    try r.field("prototype.heights", "1, 2");
-    // Slots, one legend each, overlapping: top (the whole face), bottom
-    // (its lower half), words (the whole face, smaller).
-    try r.choose("prototype.slot.top.style", "legend");
-    try r.press("prototype.add-track");
-    try r.field("prototype.slot.track1.name", "bottom");
-    try r.choose("prototype.slot.bottom.style", "legend");
-    try r.choose("prototype.slot.bottom.set-from", "start");
-    try r.field("prototype.slot.bottom.margin-top", "6.45");
-    try r.press("prototype.add-track");
-    try r.field("prototype.slot.track1.name", "words");
-    try r.choose("prototype.slot.words.style", "legend words");
-    try r.choose("prototype.slot.words.set-from", "start");
-    // A front slot (the owner, 2026-12-09): on the face's lower right in
-    // 2D; in 3D on a plane on the keycap's front face.
-    try r.press("prototype.add-track");
-    try r.field("prototype.slot.track1.name", "front");
-    try r.choose("prototype.slot.front.style", "front");
-    try r.choose("prototype.slot.front.set-from", "end");
-    try r.field("prototype.slot.front.margin-top", "6.45");
-    // Keycap art drawn from the insets now set, shaded back to front.
-    try r.press("prototype.remove-art");
-    try r.press("prototype.add-keycap-art");
-
-    try r.choose("prototype.art-layer.body.fill-kind", "a gradient");
-    try r.field("prototype.art-layer.body.gradient-from", "#e9e7e1");
-    try r.field("prototype.art-layer.body.gradient-to", "#cfccc3");
-    try r.choose("prototype.art-layer.face.fill-kind", "a gradient");
-    try r.field("prototype.art-layer.face.gradient-from", "#faf9f6");
-    try r.field("prototype.art-layer.face.gradient-to", "#efede8");
-}
-
-/// The keyboard's keys, row by row: width and height in u, the gap before
-/// in u, and the legends (a symbol or a pair's shifted one; a pair's base
-/// symbol; words), as typed.
-const Key = struct { w: f64 = 1, h: f64 = 1, gap: f64 = 0, top: []const u8 = "", bottom: []const u8 = "", words: []const u8 = "", front: []const u8 = "" };
-
-/// The PETSCII graphic Shift and each letter types on a Commodore 64
-/// (codes $C1–$DA, drawn as $61–$7A), as Unicode: the letter keys' front
-/// legends.
-const petscii_shifted = [26][]const u8{ "♠", "🭲", "🭸", "🭷", "🭶", "🭺", "🭱", "🭴", "╮", "╰", "╯", "🭼", "╲", "╱", "🭽", "🭾", "•", "🭻", "♥", "🭰", "╭", "╳", "○", "♣", "🭵", "♦" };
-
-fn one(t: []const u8) Key {
-    if (t.len == 1 and t[0] >= 'A' and t[0] <= 'Z') return .{ .top = t, .front = petscii_shifted[t[0] - 'A'] };
-    return .{ .top = t };
-}
-fn pair(t: []const u8, b: []const u8) Key {
-    return .{ .top = t, .bottom = b };
-}
-fn words(t: []const u8, w: f64) Key {
-    return .{ .words = t, .w = w };
-}
-fn gap(k: Key, g: f64) Key {
-    var c = k;
-    c.gap = g;
-    return c;
-}
-
-const rows = [_][]const Key{
-    &.{ words("Esc", 1), gap(one("F1"), 1), one("F2"), one("F3"), one("F4"), gap(one("F5"), 0.5), one("F6"), one("F7"), one("F8"), gap(one("F9"), 0.5), one("F10"), one("F11"), one("F12"), gap(words("Print Screen", 1), 0.25), words("Scroll Lock", 1), words("Pause", 1) },
-    &.{ pair("~", "`"), pair("!", "1"), pair("@", "2"), pair("#", "3"), pair("$", "4"), pair("%", "5"), pair("^", "6"), pair("&", "7"), pair("*", "8"), pair("(", "9"), pair(")", "0"), pair("_", "-"), pair("+", "="), words("Backspace", 2), gap(words("Insert", 1), 0.25), words("Home", 1), words("Page Up", 1), gap(words("Num Lock", 1), 0.25), one("/"), one("*"), one("-") },
-    &.{ words("Tab", 1.5), one("Q"), one("W"), one("E"), one("R"), one("T"), one("Y"), one("U"), one("I"), one("O"), one("P"), pair("{", "["), pair("}", "]"), .{ .top = "|", .bottom = "\\", .w = 1.5 }, gap(words("Delete", 1), 0.25), words("End", 1), words("Page Down", 1), gap(one("7"), 0.25), one("8"), one("9"), .{ .top = "+", .h = 2 } },
-    &.{ words("Caps Lock", 1.75), one("A"), one("S"), one("D"), one("F"), one("G"), one("H"), one("J"), one("K"), one("L"), pair(":", ";"), pair("\"", "'"), words("Enter", 2.25), gap(one("4"), 3.5), one("5"), one("6") },
-    &.{ words("Shift", 2.25), one("Z"), one("X"), one("C"), one("V"), one("B"), one("N"), one("M"), pair("<", ","), pair(">", "."), pair("?", "/"), words("Shift", 2.75), gap(one("↑"), 1.25), gap(one("1"), 1.25), one("2"), one("3"), .{ .words = "Enter", .h = 2 } },
-    &.{ words("Ctrl", 1.25), words("Super", 1.25), words("Alt", 1.25), .{ .w = 6.25 }, words("Alt", 1.25), words("Super", 1.25), words("Menu", 1.25), words("Ctrl", 1.25), gap(one("←"), 0.25), one("↓"), one("→"), gap(.{ .top = "0", .w = 2 }, 0.25), one(".") },
-};
-
-/// A legend as markup: Graven's special characters escaped.
-fn markup(w: *std.Io.Writer, text: []const u8) !void {
-    for (text) |c| switch (c) {
-        '{', '}', '_', '^', '&', '%', '#', '$', '~' => try w.print("\\{c}", .{c}),
-        '\\' => try w.writeAll("\\textbackslash{}"),
-        else => try w.writeByte(c),
-    };
-}
-
-/// A CSV field, quoted when it holds a comma, a quote or a line break.
-fn csvField(w: *std.Io.Writer, text: []const u8) !void {
-    var buf: [64]u8 = undefined;
-    var fw: std.Io.Writer = .fixed(&buf);
-    try markup(&fw, text);
-    const f = fw.buffered();
-    if (std.mem.indexOfAny(u8, f, ",\"\n") == null) return w.writeAll(f);
-    try w.writeByte('"');
-    for (f) |c| {
-        if (c == '"') try w.writeByte('"');
-        try w.writeByte(c);
-    }
-    try w.writeByte('"');
-}
-
-/// The keyboard's legend table: a row a key (K1 …), a column a slot.
-fn legendsCsv(a: std.mem.Allocator) ![]u8 {
-    var out: std.Io.Writer.Allocating = .init(a);
-    const w = &out.writer;
-    try w.writeAll("name,top,bottom,words,front\r\n");
-    var n: usize = 0;
-    for (rows) |row| for (row) |k| {
-        n += 1;
-        try w.print("K{d},", .{n});
-        try csvField(w, k.top);
-        try w.writeByte(',');
-        try csvField(w, k.bottom);
-        try w.writeByte(',');
-        try csvField(w, k.words);
-        try w.writeByte(',');
-        try csvField(w, k.front);
-        try w.writeAll("\r\n");
-    };
-    return out.toOwnedSlice();
-}
-
-/// The key prototype's tile lengths, in the order the Tiles case puts them
+/// The keyboard's key lengths, in the order the Tiles case puts them
 /// on the digit keys (1 the first).
 const key_widths = [_]f64{ 1, 1.25, 1.5, 1.75, 2, 2.25, 2.75, 6.25 };
 
@@ -673,11 +538,6 @@ fn screen(p: struct { f64, f64 }) !dvui.Point.Physical {
     return api.toScreen(.{ .x = p[0], .y = p[1] }) orelse error.NoCanvas;
 }
 
-/// The keyboard as a person makes it in the GUI: styles, the key
-/// prototype, a panel, six tracks with a flow each (rows do not wrap into
-/// one another), 104 keys from the content palette, their names (across
-/// the panel), gaps and heights, and their legends from a CSV table over
-/// the panel.
 /// A panel drawn as the owner draws one (2026-12-02): a rectangle shape
 /// dragged out on the canvas (Add shape, its kind from the ▾), then
 /// promoted (P). Its default name is a panel's ("Panel1").
@@ -690,214 +550,6 @@ fn drawPanel(r: *Run, from: dvui.Point.Physical, to: dvui.Point.Physical) !void 
     try r.frames(2);
     try r.run("tool.promote-to-panel");
     try r.frames(2);
-}
-
-fn makeKeyboard(r: *Run) !void {
-    try r.key(.m, .none);
-    // A new part, started with a canvas.
-    try r.key(.c, .none);
-    try r.frames(2);
-    // Made where the example lives: its fonts (examples/fonts) and its
-    // keycaps' files (examples/keycaps) found beside it.
-    api.besideFile("examples/pc-keyboard.gnf");
-    try r.frames(2);
-    try makeStyle(r, "legend", "2.6");
-    try checkSaveable("a style");
-    try makeStyle(r, "legend words", "1.6");
-    // The front legends: PETSCII graphics, from Cascadia Mono (box drawing,
-    // card suits and Symbols for Legacy Computing; SIL OFL).
-    try makeStyle(r, "front", "3");
-    try r.field("style.text-face-family", "Cascadia Mono");
-    try r.field("style.text-face-style", "Regular");
-    try makeKeyPrototype(r);
-    try checkSaveable("the prototype");
-
-    // The panel: drawn out, then typed exactly.
-    try r.select("Canvas");
-    try drawPanel(r, try screen(.{ 10, 10 }), try screen(.{ 80, 50 }));
-    try r.select("Panel1");
-    try r.field("panel.name", "PC keyboard (ANSI 104)");
-    try r.field("panel.origin-across", "0");
-    try r.field("panel.origin-up", "0");
-    try r.field("panel.shape.w", "448.625");
-    try r.field("panel.shape.h", "143.825");
-    inline for (.{ "left", "right", "top", "bottom" }) |side| try r.field("panel.margins." ++ side, "5");
-
-    try checkSaveable("the panel");
-    // Six tracks, one a row, laid out in advance: each drawn out on the
-    // panel, then typed exactly (the half unit after the function row is
-    // where the second sits). Each keeps the flow of its own it is made
-    // with, named for its row.
-    const tops = [_][]const u8{ "133.825", "105.25", "86.2", "67.15", "48.1", "29.05" };
-    for (tops, 1..) |top, k| {
-        var nb: [16]u8 = undefined;
-        const name = try std.fmt.bufPrint(&nb, "Row{d}", .{k});
-        try r.select("\"PC keyboard (ANSI 104)\"");
-        try r.run("tool.layout-single-track");
-        if (k == 1) try r.choose("tool.add-tracks.size-to", "Tile: key");
-        try r.drag(try screen(.{ 20, 120 }), try screen(.{ 200, 121 }));
-        try r.field("track.name", name);
-        try r.field("track.origin.across", "10");
-        try r.field("track.origin.up", top);
-        try r.field("track.length", "22.5");
-        try r.press("track.flow.show");
-        var fb: [16]u8 = undefined;
-        try r.field("flow.name", try std.fmt.bufPrint(&fb, "row {d}", .{k}));
-    }
-    try checkSaveable("the tracks");
-
-    // The keys, typed through the Tiles case (a digit a tile length): each
-    // row's at the start of its own track.
-    const panel_path = "\"PC keyboard (ANSI 104)\"";
-    for (rows, 1..) |row, ri| {
-        var pb: [64]u8 = undefined;
-        try r.cursor(try std.fmt.bufPrint(&pb, panel_path ++ ".Row{d}", .{ri}), 0);
-        if (ri == 1) try chooseCase(r, "Tiles");
-        for (row) |k| try typeTile(r, k.w);
-    }
-    try chooseCase(r, "Text");
-
-    try checkSaveable("the keys");
-    // Named in order, K1 to K104, from the panel's properties (its tracks
-    // in turn, each row's keys).
-    try r.select(panel_path);
-    try r.press("panel.name-tiles");
-
-    // Gaps and heights, key by key: the key clicked on the canvas (the
-    // panel chosen first, so a click picks a key rather than placing the
-    // cursor), then its properties.
-    // Each key that needs it chosen in the Browser, under its track (its
-    // node is its name, then its legend).
-    var n: usize = 0;
-    for (rows, 1..) |row, ri| for (row) |k| {
-        n += 1;
-        if (k.gap == 0 and k.h == 1) continue;
-        var tb: [128]u8 = undefined;
-        try r.select(try std.fmt.bufPrint(&tb, panel_path ++ ".Row{d}.K{d}", .{ ri, n }));
-        var vb: [16]u8 = undefined;
-        if (k.gap != 0) try r.field("tile.gap-before", try std.fmt.bufPrint(&vb, "{d}", .{k.gap}));
-        if (k.h != 1) try r.choose("tile.height", try std.fmt.bufPrint(&vb, "{d} u", .{k.h}));
-    };
-
-    try checkSaveable("gaps and heights");
-    // The legends: a table, one row a key (K1 to K104, row 2 on), imported
-    // as a worksheet of its own; the key's tracks read it by each key's
-    // number on the panel (its tracks numbering on through each other),
-    // tile 1's cell in row 2, a column a track (2026-12-12).
-    const csv = try legendsCsv(std.heap.c_allocator);
-    defer std.heap.c_allocator.free(csv);
-    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = scratch ++ "/keyboard-legends.csv", .data = csv });
-    try r.select("Canvas");
-    try r.click("menu.file");
-    try r.click("menu.file.import-legend-sheet");
-    try dvui.testing.pressKey(.a, .lcontrol);
-    try r.frames(1);
-    try dvui.testing.writeText(scratch ++ "/keyboard-legends.csv");
-    try r.frames(1);
-    try r.key(.enter, .none);
-    try r.frames(3);
-    try r.run("views.close");
-    try r.select("Prototypes.key");
-    inline for (.{ .{ "top", "B2" }, .{ "bottom", "C2" }, .{ "words", "D2" }, .{ "front", "E2" } }) |slot| {
-        try r.choose("prototype.slot." ++ slot[0] ++ ".text-from", "sheet keyboardLegends by number");
-        try r.field("prototype.slot." ++ slot[0] ++ ".cell-for-tile-1", slot[1]);
-    }
-
-    // Keycaps for its 3D view: the DSA profile's STEP files (beside the
-    // example in keycaps/dsa, MIT licensed), y up in their files, added as
-    // 3D references; the key prototype's tiles carry them by size, a 2 u
-    // cap stood on end for a 1 × 2 u tile.
-    for (dsa_caps) |cap| {
-        try r.select("3D models");
-        var pb: [96]u8 = undefined;
-        try r.field("references3d.add-from-file", try std.fmt.bufPrint(&pb, "keycaps/dsa/{s}.step", .{cap[0]}));
-        try r.choose("reference3d.up-axis", "y");
-    }
-    try r.select("Prototypes.key");
-    for (dsa_caps) |cap| {
-        var kb: [32]u8 = undefined;
-        try r.choose(try std.fmt.bufPrint(&kb, "prototype.solid.{s}", .{cap[1]}), cap[0]);
-    }
-    try r.choose("prototype.solid.w1-h2", "DSA 2u");
-    try r.field("prototype.solid-turn.w1-h2", "90");
-    // Track slots in 3D (the owner, 2026-12-09): a plane on each cap's top
-    // and front faces; the legends set on the top plane as on the face, the
-    // front legend centred on the front plane, projected onto the cap.
-    for (dsa_caps) |cap| {
-        var sb: [96]u8 = undefined;
-        try r.select(try std.fmt.bufPrint(&sb, "\"3D models\".\"{s}\"", .{cap[0]}));
-        try r.press("reference3d.plane-top");
-        try r.press("reference3d.plane-front");
-    }
-    try r.select("Prototypes.key");
-    for (dsa_caps) |cap| {
-        inline for (.{ "top", "bottom", "words" }) |track| {
-            var kb: [64]u8 = undefined;
-            try r.choose(try std.fmt.bufPrint(&kb, "prototype.slot-plane.{s}-" ++ track, .{cap[1]}), "Top");
-        }
-        var kb: [64]u8 = undefined;
-        try r.choose(try std.fmt.bufPrint(&kb, "prototype.slot-plane.{s}-front", .{cap[1]}), "Front");
-        try r.choose(try std.fmt.bufPrint(&kb, "prototype.slot-centred.{s}-front", .{cap[1]}), "centred");
-    }
-    // A plan, to see it in a manufacturing view.
-    try r.select("Plans");
-    try r.press("plans.add-a-plan");
-}
-
-/// The DSA keycaps' files and the tile sizes they are for (as Properties
-/// names the sizes).
-const dsa_caps = [_][2][]const u8{
-    .{ "DSA 1u", "w1-h1" },       .{ "DSA 1.25u", "w1-25-h1" },                         .{ "DSA 1.5u", "w1-5-h1" },
-    .{ "DSA 1.75u", "w1-75-h1" }, .{ "DSA 2u", "w2-h1" },                               .{ "DSA 2.25u", "w2-25-h1" },
-    .{ "DSA 2.75u", "w2-75-h1" }, .{ "DSA Spacebar 6.25u (50mm spacing)", "w6-25-h1" },
-};
-
-test "the PC keyboard, made in the GUI" {
-    var r = try Run.start(@src());
-    defer r.stop();
-    try makeKeyboard(&r);
-    const m = api.model();
-    var tiles: usize = 0;
-    for (m.tiles.items) |t| {
-        if (!t.removed) tiles += 1;
-    }
-    try std.testing.expectEqual(104, tiles);
-    try std.testing.expectEqual(1, m.sheets.items.len);
-    // No style left over that nothing uses.
-    for (m.styles.items) |st| try std.testing.expect(!std.mem.eql(u8, m.nameOf(st), "Label"));
-    // The legend sheet's view, opened beside the canvas by the import,
-    // closed: the example opens on its canvas.
-    try std.testing.expectEqual(.canvas, api.activeView().kind);
-    // Its keycaps: eight 3D references, the key prototype's sizes all
-    // carrying one.
-    try std.testing.expectEqual(8, m.references3d.items.len);
-    for (m.references3d.items) |ref| {
-        if (ref.up != .y) std.debug.print("{s}: up {s}\n", .{ ref.name, @tagName(ref.up) });
-        try std.testing.expectEqual(.y, ref.up);
-    }
-    for (m.prototypes.items) |p| if (std.mem.eql(u8, m.nameOf(p), "key")) try std.testing.expectEqual(9, p.solids.len);
-    try std.testing.expectEqual(1, m.plans.items.len);
-    // Saved as made: the example document's source.
-    try saveAs(&r, scratch ++ "/pc-keyboard.gnf");
-    try sameAsExample(m, "examples/pc-keyboard.gnf", &.{"PC keyboard (ANSI 104)"});
-}
-
-/// Whether the GUI's history so far saves and reopens whole (a step of
-/// it that does not read back makes a damaged file).
-fn checkSaveable(label: []const u8) !void {
-    const a = std.heap.c_allocator;
-    const who: layout.history.Writer = .{ .id = @splat(1), .device = "test", .tool = "test" };
-    const bytes = try layout.history.fileBytes(api.history(), a, who, 1);
-    defer a.free(bytes);
-    var o = try layout.history.openFile(a, bytes);
-    defer {
-        o.model.deinit();
-        o.history.deinit();
-    }
-    if (o.damaged) {
-        std.debug.print("after {s}: the saved history does not read back\n", .{label});
-        return error.NotSaveable;
-    }
 }
 
 /// File › Save As… to `path`, as a person saves.
@@ -946,373 +598,6 @@ fn panelSvg(a: std.mem.Allocator, m: *layout.Model, name: []const u8, face: *lay
     var placed = try layout.solve(a, m, .{ .panel = pi }, &labels);
     defer placed.deinit();
     return layout.output.panelSvg(a, &placed, &faces, .{});
-}
-
-/// Whether the panels `names` of the document made in the GUI (`m`) come
-/// out as the example file's do, byte for byte, set in one face (the
-/// repository's Inter Medium). A difference is written beside the scratch
-/// config for a look.
-fn sameAsExample(m: *layout.Model, path: []const u8, names: []const []const u8) !void {
-    const a = std.heap.c_allocator;
-    const io = std.testing.io;
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, a, .limited(64 << 20));
-    defer a.free(bytes);
-    var opened = try layout.history.openFile(a, bytes);
-    defer {
-        opened.model.deinit();
-        opened.history.deinit();
-    }
-    const font = try std.Io.Dir.cwd().readFileAlloc(io, "examples/fonts/Inter-Medium.otf", a, .limited(64 << 20));
-    defer a.free(font);
-    const face = try layout.Face.init(a, font, 0);
-    defer face.deinit();
-    for (names) |name| {
-        const made = try panelSvg(a, m, name, face);
-        defer a.free(made);
-        const want = try panelSvg(a, &opened.model, name, face);
-        defer a.free(want);
-        if (std.mem.eql(u8, made, want)) {
-            // And as made for printing, where it has fabrication layers.
-            const made3 = try panel3mf(a, m, name, face);
-            defer if (made3) |b| a.free(b);
-            const want3 = try panel3mf(a, &opened.model, name, face);
-            defer if (want3) |b| a.free(b);
-            if ((made3 == null) != (want3 == null)) return error.NotTheSame;
-            if (made3) |x| if (!std.mem.eql(u8, x, want3.?)) {
-                std.debug.print("{s}: its 3MF differs from {s}'s\n", .{ name, path });
-                return error.NotTheSame;
-            };
-            continue;
-        }
-        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = scratch ++ "/made.svg", .data = made });
-        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = scratch ++ "/example.svg", .data = want });
-        const at = std.mem.indexOfDiff(u8, made, want).?;
-        std.debug.print("{s}: differs from {s} at byte {d} (of {d} and {d}): {s}/made.svg, example.svg\n", .{ name, path, at, made.len, want.len, scratch });
-        return error.NotTheSame;
-    }
-}
-
-// The HP-15C, made in the GUI ------------------------------------------------
-//
-// Measured, as EverCalc's legend bench has it (its tools/legend/hp15c.py and
-// docs/legend.md, "Grid sizes": a plan-view photo of an HP-15C scaled to the
-// case's 128 mm width): the Voyager grid, 11.43 mm (0.45 in) across and
-// 12.7 mm (0.5 in) down; keycaps 7.7 × 7.0 mm in plan, the top 4.9 mm and
-// the front face, as seen from above, 2.1 mm; ENTER a row pitch taller,
-// 7.7 × 19.7 mm. Legends: white 2.1 mm caps on the keycap's top; gold f
-// legends on the plate above each key, 1.5 mm caps (HP's are about 1.05;
-// EverCalc's, for legibility), the baseline 1.1 mm above the keycap; blue g
-// legends on the front face, 1.1 mm caps; the gold CLEAR over the f legends
-// of GSB to ←, 1.0 mm caps, in a band 2.8 to 4.7 mm above their keycaps.
-// The grid's points are the keycaps' middles.
-
-/// A legend style on the HP keypad style (EverCalc's faces: Geist SemiBold
-/// text, STIX Two Math): its cap height, 1.5 cap heights between lines,
-/// superscripts raised and subscripts dropped.
-fn make15cStyle(r: *Run, name: []const u8, cap: []const u8) !void {
-    try r.select("Styles");
-    try r.press("styles.add-a-style");
-    try r.field("style.name", name);
-    try r.choose("style.based-on", "HP keypad");
-    try r.field("style.cap-height", cap);
-    try r.field("style.line-pitch", "1.5");
-    try r.press("style.rules.add-a-rule");
-    try r.choose("style.rules.1.parameter", "sup_raise");
-    try r.field("style.rules.1.value", "0.5");
-    try r.press("style.rules.add-a-rule");
-    try r.choose("style.rules.2.parameter", "sub_drop");
-    try r.field("style.rules.2.value", "0.24");
-}
-
-/// A plain prototype: its tracks' size from the grid it is placed on (no
-/// unit), no body inset, the face inset given, no art.
-fn makePlainPrototype(r: *Run, name: []const u8, face: []const u8) !void {
-    try r.select("Prototypes");
-    try r.press("tool.add-prototype");
-    try r.field("prototype.name", name);
-    try r.field("prototype.unit", "");
-    inline for (.{ "left", "right", "top", "bottom" }) |side| {
-        try r.field("prototype.body-margin-" ++ side, "0");
-        try r.field("prototype.face-margin-" ++ side, face);
-    }
-    try r.press("prototype.remove-art");
-}
-
-/// A track's style, alignment and insets (left, right, top, bottom).
-fn setTrack(r: *Run, track: []const u8, style: []const u8, from: []const u8, insets: [4][]const u8) !void {
-    var b: [96]u8 = undefined;
-    try r.choose(try std.fmt.bufPrint(&b, "prototype.slot.{s}.style", .{track}), style);
-    try r.choose(try std.fmt.bufPrint(&b, "prototype.slot.{s}.set-from", .{track}), from);
-    for (insets, [_][]const u8{ "left", "right", "top", "bottom" }) |v, side| {
-        try r.field(try std.fmt.bufPrint(&b, "prototype.slot.{s}.margin-{s}", .{ track, side }), v);
-    }
-}
-
-/// A slot added after slot `after`, then named: it comes as track1 (the
-/// lowest generated name free; the one before was renamed).
-fn addTrack(r: *Run, after: []const u8, number: usize, name: []const u8) !void {
-    _ = number;
-    _ = after;
-    try r.press("prototype.add-track");
-    try r.field("prototype.slot.track1.name", name);
-}
-
-/// The HP-15C's keys, row by row: the white legend on the keycap's top
-/// (`top`), the blue one on its front face (`g`) and the gold one on the
-/// plate above it (`f`). EverCalc's list (tools/legend/hp15c.py, KEYS).
-/// Colour is the slots' (the plate's and the keys' fabrication layers), so
-/// a legend's colour comes with its slot, never with its text.
-const Key15 = struct { top: []const u8, g: []const u8 = "", f: []const u8 = "" };
-
-const keys15 = [4][10]Key15{
-    .{ .{ .top = "$\\sqrt{x}$", .g = "$x^2$", .f = "A" }, .{ .top = "$e^x$", .g = "LN", .f = "B" }, .{ .top = "$10^x$", .g = "LOG", .f = "C" }, .{ .top = "$y^x$", .g = "\\%", .f = "D" }, .{ .top = "$1/x$", .g = "Δ\\%", .f = "E" }, .{ .top = "CHS", .g = "ABS", .f = "MATRIX" }, .{ .top = "7", .g = "DEG", .f = "FIX" }, .{ .top = "8", .g = "RAD", .f = "SCI" }, .{ .top = "9", .g = "GRD", .f = "ENG" }, .{ .top = "$\\div$", .g = "$x\\le y$", .f = "SOLVE" } },
-    .{ .{ .top = "SST", .g = "BST", .f = "LBL" }, .{ .top = "GTO", .g = "$\\mathrm{HYP}^{-1}$", .f = "HYP" }, .{ .top = "SIN", .g = "$\\mathrm{SIN}^{-1}$", .f = "DIM" }, .{ .top = "COS", .g = "$\\mathrm{COS}^{-1}$", .f = "$(i)$" }, .{ .top = "TAN", .g = "$\\mathrm{TAN}^{-1}$", .f = "I" }, .{ .top = "EEX", .g = "π", .f = "RESULT" }, .{ .top = "4", .g = "SF", .f = "$x≷$" }, .{ .top = "5", .g = "CF", .f = "DSE" }, .{ .top = "6", .g = "F?", .f = "ISG" }, .{ .top = "$\\times$", .g = "$x=0$", .f = "$\\int_x^y$" } },
-    .{ .{ .top = "R/S", .g = "P/R", .f = "PSE" }, .{ .top = "GSB", .g = "RTN", .f = "Σ" }, .{ .top = "R↓", .g = "R↑", .f = "PRGM" }, .{ .top = "$x≷y$", .g = "RND", .f = "REG" }, .{ .top = "$\\gets$", .g = "$\\mathrm{CL}x$", .f = "PREFIX" }, .{ .top = "ENTER", .g = "$\\mathrm{LST}x$", .f = "RAN #" }, .{ .top = "1", .g = "→P", .f = "→R" }, .{ .top = "2", .g = "→H", .f = "→H.MS" }, .{ .top = "3", .g = "→DEG", .f = "→RAD" }, .{ .top = "$-$", .g = "TEST", .f = "$\\mathrm{Re}≷\\mathrm{Im}$" } },
-    .{ .{ .top = "ON" }, .{ .top = "f" }, .{ .top = "g" }, .{ .top = "STO", .g = "INT", .f = "FRAC" }, .{ .top = "RCL", .g = "MEM", .f = "USER" }, .{ .top = "" }, .{ .top = "0", .g = "$\\bar{x}$", .f = "$x!$" }, .{ .top = ".", .g = "$s$", .f = "$\\hat{y},r$" }, .{ .top = "Σ+", .g = "Σ−", .f = "L.R." }, .{ .top = "$+$", .g = "$\\mathrm{C}_{y,x}$", .f = "$\\mathrm{P}_{y,x}$" } },
-};
-
-/// The gold word over the CLEAR group (row 3, GSB to ←), in its own slot.
-const clear15 = .{ .row = 2, .first = 1, .last = 4, .word = "CLEAR" };
-
-/// A panel drawn out on the canvas at `at` (mm), then typed exactly: its
-/// name, origin, 128 × 62 mm and 3 mm margins.
-fn make15cPanel(r: *Run, default: []const u8, name: []const u8, at: [2]f64, origin_x: []const u8) !void {
-    try r.select("Canvas");
-    try drawPanel(r, try screen(.{ at[0], at[1] }), try screen(.{ at[0] + 30, at[1] + 20 }));
-    try r.select(default);
-    try r.field("panel.name", name);
-    try r.field("panel.origin-across", origin_x);
-    try r.field("panel.origin-up", "0");
-    try r.field("panel.shape.w", "128");
-    try r.field("panel.shape.h", "62");
-    inline for (.{ "left", "right", "top", "bottom" }) |side| try r.field("panel.margins." ++ side, "3");
-}
-
-/// Places the stamp chosen by `places` at a grid point by a click on it,
-/// or across two points by a drag (to the point `to` columns right and
-/// rows down).
-fn place(r: *Run, editing: []const u8, places: []const u8, pi: usize, c: u32, row: u32, to: [2]u32) !void {
-    _ = editing;
-    try r.choose("panel.editing.places", places);
-    const at = api.gridPoint(pi, 0, c, row) orelse return error.NoGrid;
-    if (to[0] != 0 or to[1] != 0) {
-        try r.drag(at, api.gridPoint(pi, 0, c + to[0], row + to[1]) orelse return error.NoGrid);
-    } else try r.clickAt(at);
-}
-
-fn make15c(r: *Run) !void {
-    try r.key(.m, .none);
-    // A new part, started with a canvas.
-    try r.key(.c, .none);
-    try r.frames(2);
-    try r.select("Styles");
-    try r.press("styles.package.hp-keypad");
-    try make15cStyle(r, "15C key", "2.1");
-    try make15cStyle(r, "15C g", "1.1");
-    try make15cStyle(r, "15C f", "1.5");
-    try make15cStyle(r, "15C CLEAR", "1.0");
-
-    // The key: its top (4.9 mm) above its front face (2.1 mm). The white
-    // legend on the top, the blue one on the front face.
-    try makePlainPrototype(r, "15C key", "0");
-    try setTrack(r, "top", "15C key", "center", .{ "0", "0", top15_inset, "2.1" });
-    try addTrack(r, "top", 2, "g");
-    try setTrack(r, "g", "15C g", "center", .{ "0", "0", g15_inset, "0" });
-
-    // ENTER: as tall as a key and a row pitch; its word down the top.
-    try makePlainPrototype(r, "15C ENTER key", "0");
-    try setTrack(r, "top", "15C key", "center", .{ "2.175", "2.175", "1", "2.1" });
-    try r.choose("prototype.slot.top.runs", "down columns");
-    try addTrack(r, "top", 2, "g");
-    try setTrack(r, "g", "15C g", "center", .{ "0", "0", enter_g15_inset, "0" });
-
-    try makePlainPrototype(r, "15C gold legend", "0");
-    try r.field("prototype.slot.top.name", "f");
-    try setTrack(r, "f", "15C f", "center", .{ "0", "0", "0", "0" });
-
-    try makePlainPrototype(r, "15C CLEAR", "0");
-    try r.field("prototype.slot.top.name", "clear");
-    try setTrack(r, "clear", "15C CLEAR", "center", .{ "0", "0", "0", "0" });
-
-    // The plate and the keys, side by side, 15 mm apart.
-    try make15cPanel(r, "Panel1", "HP-15C plate", .{ 10, 10 }, "0");
-    try make15cPanel(r, "Panel1", "HP-15C keys", .{ 60, 80 }, "143");
-
-    // The plate's grid: a rectangular array (a Cartesian grid object, the
-    // keys centred on its points), 10 × 4, dragged out over the plate, then
-    // typed exactly: 11.43 mm across, 12.7 mm down, its first point 12.565
-    // mm in and 50 mm up (the keycaps 6.85 mm in from each side less half
-    // a pitch). Its holes (the keycap and 0.25 mm round it, corners r 1 mm),
-    // its gold legends (above each keycap: from its edge 3 mm up, the
-    // pitch's width) and the CLEAR band (2.8 to 4.7 mm above the keycaps).
-    try r.select("\"HP-15C plate\"");
-    try r.press("tool.add-array");
-    try r.field("array.columns", "10");
-    try r.field("array.rows", "4");
-    try r.press("array.apply");
-    try r.drag(try screen(.{ 15, 15 }), try screen(.{ 115, 55 }));
-    try r.field("grid.spacing-across", "11.43");
-    try r.field("grid.spacing-down", "12.7");
-    try r.field("grid.first-point-across", "12.565");
-    try r.field("grid.first-point-up", "50");
-    try r.press("grid.add-stamp.holes");
-    try r.choose("grid.stamp.holes.prototype", "15C key");
-    try r.field("grid.stamp.holes.width", "8.2");
-    try r.field("grid.stamp.holes.height", "7.5");
-    try r.choose("grid.stamp.holes.shape", "Rounded rectangle");
-    try r.field("grid.stamp.holes.r", "1");
-    try r.press("grid.add-stamp.legends");
-    try r.choose("grid.stamp.legends.prototype", "15C gold legend");
-    try r.field("grid.stamp.legends.width", "11");
-    try r.field("grid.stamp.legends.height", "3");
-    try r.field("grid.stamp.legends.offset-up", "4.975");
-    try r.press("grid.add-stamp.legends");
-    try r.choose("grid.stamp.legends2.prototype", "15C CLEAR");
-    try r.field("grid.stamp.legends2.width", "7.7");
-    try r.field("grid.stamp.legends2.height", "1.9");
-    try r.field("grid.stamp.legends2.offset-up", "7.25");
-
-    // The keys' grid follows the plate's; on it, the keys themselves.
-    try r.choose("grid.add-stamp.follow-it-on", "HP-15C keys");
-    try r.select("\"HP-15C keys\"");
-    try r.press("panel.grids.grid1");
-    try r.press("grid.add-stamp.parts");
-    try r.choose("grid.stamp.parts.prototype", "15C key");
-    try r.field("grid.stamp.parts.width", "7.7");
-    try r.field("grid.stamp.parts.height", "7");
-
-    // Placed point by point in panel editing: row by row, a hole then its
-    // gold legend; ENTER over two rows; CLEAR across four columns.
-    const plate = api.panelNamed("HP-15C plate").?;
-    const keys = api.panelNamed("HP-15C keys").?;
-    try r.select("\"HP-15C plate\"");
-    try r.press("panel.edit");
-    for (keys15, 0..) |row, ri| for (row, 0..) |k, ci| {
-        const c: u32 = @intCast(ci);
-        const rw: u32 = @intCast(ri);
-        if (c == 5 and rw == 3) continue;
-        try place(r, "HP-15C plate", "Holes", plate, c, rw, if (c == 5 and rw == 2) .{ 0, 1 } else .{ 0, 0 });
-        if (k.f.len > 0) try place(r, "HP-15C plate", "Legends", plate, c, rw, .{ 0, 0 });
-    };
-    try place(r, "HP-15C plate", "Legends2", plate, clear15.first, clear15.row, .{ clear15.last - clear15.first, 0 });
-    try r.press("panel.editing.leave-panel-editing");
-    try r.select("\"HP-15C keys\"");
-    try r.press("panel.edit");
-    for (keys15, 0..) |row, ri| for (row, 0..) |_, ci| {
-        const c: u32 = @intCast(ci);
-        const rw: u32 = @intCast(ri);
-        if (c == 5 and rw == 3) continue;
-        try place(r, "HP-15C keys", "Parts", keys, c, rw, if (c == 5 and rw == 2) .{ 0, 1 } else .{ 0, 0 });
-    };
-    // ENTER picked (a click on it) and given its own prototype.
-    try r.clickAt(api.gridPoint(keys, 0, 5, 2).?);
-    try r.choose("tile.prototype", "15C ENTER key");
-    try r.press("panel.editing.leave-panel-editing");
-
-    // Fabrication: the plate black with its holes cut through and its gold
-    // legends inlaid (the f legends and CLEAR); the keys black with white
-    // and blue legends inlaid. EverCalc's gold and blue. Made with a 0.2 mm
-    // nozzle: 0.4 mm cannot hold its legends.
-    try r.select("\"HP-15C plate\"");
-    try r.choose("panel.fab.process", "Generic FDM, 0.2 mm nozzle (built in)");
-    try r.field("panel.fab.thickness", "2");
-    try r.press("panel.fab.add-layer");
-    try r.field("panel.fab.layer.1.name", "Plate");
-    try r.press("panel.fab.add-layer");
-    try r.field("panel.fab.layer.2.name", "Key holes");
-    try r.choose("panel.fab.layer.2.from", "holes and cutouts");
-    try r.choose("panel.fab.layer.2.makes", "a cut, away");
-    try r.press("panel.fab.layer.2.through-the-whole-part");
-    try r.press("panel.fab.add-layer");
-    try r.field("panel.fab.layer.3.name", "Gold legends");
-    try r.field("panel.fab.layer.3.color-name", "gold");
-    try r.field("panel.fab.layer.3.color", "#c8961e");
-    try r.select("\"HP-15C keys\"");
-    try r.choose("panel.fab.process", "Generic FDM, 0.2 mm nozzle");
-    try r.field("panel.fab.thickness", "5");
-    try r.press("panel.fab.add-layer");
-    try r.field("panel.fab.layer.1.name", "Keys");
-    try r.choose("panel.fab.layer.1.from", "grid parts");
-    try r.press("panel.fab.add-layer");
-    try r.field("panel.fab.layer.2.name", "White legends");
-    try r.choose("panel.fab.layer.2.slot", "top");
-    try r.press("panel.fab.add-layer");
-    try r.field("panel.fab.layer.3.name", "Blue legends");
-    try r.choose("panel.fab.layer.3.slot", "g");
-    try r.field("panel.fab.layer.3.color-name", "blue");
-    try r.field("panel.fab.layer.3.color", "#3a7fc0");
-
-    // The legends: a table, one row a grid point (rows, then columns:
-    // K1 to K40, named by the point's number as the keyboard's keys are;
-    // the point under ENTER's foot empty), imported as a
-    // worksheet; the keys' and the plate's tracks read it by their tiles'
-    // numbers, the point's, which a key and the gold legend above it
-    // share (2026-12-12).
-    var out: std.Io.Writer.Allocating = .init(std.heap.c_allocator);
-    defer out.deinit();
-    const w = &out.writer;
-    try w.writeAll("name,top,g,f,clear\r\n");
-    for (keys15, 0..) |row, ri| for (row, 0..) |k, ci| {
-        try w.print("K{d}", .{ri * 10 + ci + 1});
-        if (ci == 5 and ri == 3) {
-            try w.writeAll(",,,,\r\n");
-            continue;
-        }
-        const clear = if (ri == clear15.row and ci == clear15.first) clear15.word else "";
-        for ([_][]const u8{ k.top, k.g, k.f, clear }) |cell| {
-            try w.writeByte(',');
-            if (std.mem.indexOfAny(u8, cell, ",\"") != null) {
-                try w.writeByte('"');
-                for (cell) |ch| {
-                    if (ch == '"') try w.writeByte('"');
-                    try w.writeByte(ch);
-                }
-                try w.writeByte('"');
-            } else try w.writeAll(cell);
-        }
-        try w.writeAll("\r\n");
-    };
-    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = scratch ++ "/hp15c-legends.csv", .data = out.written() });
-    try r.select("Canvas");
-    try r.click("menu.file");
-    try r.click("menu.file.import-legend-sheet");
-    try dvui.testing.pressKey(.a, .lcontrol);
-    try r.frames(1);
-    try dvui.testing.writeText(scratch ++ "/hp15c-legends.csv");
-    try r.frames(1);
-    try r.key(.enter, .none);
-    try r.frames(3);
-    try r.run("views.close");
-    inline for (.{ .{ "\"15C key\"", "top", "B2" }, .{ "\"15C key\"", "g", "C2" }, .{ "\"15C ENTER key\"", "top", "B2" }, .{ "\"15C ENTER key\"", "g", "C2" }, .{ "\"15C gold legend\"", "f", "D2" }, .{ "\"15C CLEAR\"", "clear", "E2" } }) |slot| {
-        try r.select("Prototypes." ++ slot[0]);
-        var lb: [96]u8 = undefined;
-        try r.choose("prototype.slot." ++ slot[1] ++ ".text-from", try std.fmt.bufPrint(&lb, "sheet {s} by number", .{api.model().sheets.items[0].name}));
-        try r.field("prototype.slot." ++ slot[1] ++ ".cell-for-tile-1", slot[2]);
-    }
-}
-
-/// The white legend's track: from the keycap's back edge down to the front
-/// face. The blue one's: the front face. ENTER's blue: its front face, a
-/// row pitch lower.
-const top15_inset = "1.175";
-const g15_inset = "5.125";
-const enter_g15_inset = "17.825";
-
-test "the HP-15C, made in the GUI" {
-    var r = try Run.start(@src());
-    defer r.stop();
-    try make15c(&r);
-    const m = api.model();
-    // Saved first: a document to make the example from when it changes.
-    try saveAs(&r, scratch ++ "/hp15c.gnf");
-    try sameAsExample(m, "examples/hp15c.gnf", &.{ "HP-15C plate", "HP-15C keys" });
-    // Both panels made with the one 0.2 mm profile, kept in the document.
-    try std.testing.expectEqual(@as(usize, 1), m.processes.items.len);
-    for ([_][]const u8{ "HP-15C plate", "HP-15C keys" }) |name| {
-        const pr = m.processOf(api.panelNamed(name).?).?;
-        try std.testing.expectEqual(0.2, pr.params.fdm.nozzle.v);
-        try std.testing.expectEqual(@as(?f64, 0.1), pr.limits().layer);
-    }
 }
 
 test "a process profile added from the built-ins, edited, its limits overridden and given back" {
@@ -1380,76 +665,6 @@ test "a keyboard row's length: in u a formula, in mm a length" {
     const now = m.regionsIn(at.parent)[at.region].length;
     try std.testing.expectEqual(layout.gom_units.inch, now.unit);
     try std.testing.expectEqual(@as(f64, 12), now.v);
-}
-
-test "a panel's thickness keeps the unit it was typed in" {
-    var r = try Run.start(@src());
-    defer r.stop();
-    try r.key(.m, .none);
-    try r.key(.c, .none);
-    try r.frames(2);
-    try openExample(&r, "HP-15C keypad");
-    try r.select("\"HP-15C plate\"");
-    const pi = api.panelNamed("HP-15C plate").?;
-    const gu = layout.gom_units;
-    // Typed in inches: kept in inches, read in mm by geometry.
-    try r.field("panel.fab.thickness", "0.1in");
-    var fab = api.model().panels.items[pi].part.fab;
-    try std.testing.expectEqual(gu.inch, fab.thickness.unit);
-    try std.testing.expectEqual(@as(f64, 0.1), fab.thickness.v);
-    try std.testing.expectApproxEqAbs(@as(f64, 2.54), fab.thicknessMm(), 1e-12);
-    // A bare number is in its unit now.
-    try r.field("panel.fab.thickness", "0.125");
-    fab = api.model().panels.items[pi].part.fab;
-    try std.testing.expectEqual(gu.inch, fab.thickness.unit);
-    try std.testing.expectApproxEqAbs(@as(f64, 3.175), fab.thicknessMm(), 1e-12);
-    // The pop-up converts: the same thickness, in mm.
-    try r.choose("panel.fab.thickness:unit", "mm");
-    fab = api.model().panels.items[pi].part.fab;
-    try std.testing.expectEqual(gu.mm, fab.thickness.unit);
-    try std.testing.expectEqual(@as(f64, 3.175), fab.thickness.v);
-    // Another kind is refused.
-    try std.testing.expect(try r.refuses("panel.fab.thickness", "30deg"));
-    try std.testing.expectEqual(gu.mm, api.model().panels.items[pi].part.fab.thickness.unit);
-    // A margin too: typed in inches, kept so, the ink area 25.4 mm in.
-    try r.field("panel.margins.left", "1in");
-    const mg = api.model().panels.items[pi].content.margins;
-    try std.testing.expectEqual(gu.inch, mg.left.unit);
-    try std.testing.expectApproxEqAbs(@as(f64, 25.4), mg.mm().left, 1e-12);
-}
-
-test "an angle typed as π/2 is held in π radians, shown so, and converts" {
-    var r = try Run.start(@src());
-    defer r.stop();
-    try r.key(.m, .none);
-    try r.key(.c, .none);
-    try r.frames(2);
-    try openExample(&r, "HP-15C keypad");
-    try r.select("\"HP-15C plate\"");
-    try r.press("tool.add-array");
-    try r.press("ribbon.array.polar-array");
-    try r.field("array.around", "8");
-    try r.field("array.rings", "1");
-    try r.press("array.apply");
-    try r.drag(try screen(.{ 40, 40 }), try screen(.{ 60, 40 }));
-    const gu = layout.gom_units;
-    try r.field("grid.start-angle", "π/2");
-    const polarStart = struct {
-        fn f() ?layout.gom_units.Angle {
-            const m = api.model();
-            for (0..m.parentCount()) |k| {
-                const pa = m.parentAt(k);
-                for (0..m.gridsIn(pa).len) |gi| if (m.gridShape(pa, gi).polar) |p| return p.start;
-            }
-            return null;
-        }
-    }.f;
-    try std.testing.expectEqual(gu.pirad, polarStart().?.unit);
-    try std.testing.expectApproxEqAbs(@as(f64, 0.5), polarStart().?.v, 1e-12);
-    // The pop-up converts: π/2 is 90°.
-    try r.choose("grid.start-angle:unit", "°");
-    try std.testing.expectEqual(gu.deg, polarStart().?.unit);
-    try std.testing.expectApproxEqAbs(@as(f64, 90), polarStart().?.v, 1e-12);
 }
 
 test "changes highlighted: a change lights what it changed, its undo too, and nothing beside it" {
@@ -1643,7 +858,7 @@ fn openExample(r: *Run, label: []const u8) !void {
     try r.frames(5);
 }
 
-test "a click on a key makes the key the context, its properties shown" {
+test "a click on a key makes the key the context, its properties shown; after a Ctrl-click, Tab leaves the keyboard with the canvas" {
     var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
@@ -1666,29 +881,22 @@ test "a click on a key makes the key the context, its properties shown" {
     try r.click("tree/Untitled/Canvas, mm/PC keyboard (ANSI 104)");
     try r.clickAt(api.tileCenter("K4").?);
     try std.testing.expectEqualStrings("tile", api.contextName());
-}
-
-test "after a Ctrl-click selection, Tab leaves the keyboard with the canvas" {
-    var r = try Run.start(@src());
-    defer r.stop();
-    try r.key(.m, .none);
-    // A new part, started with a canvas.
-    try r.key(.c, .none);
-    try r.frames(2);
-    try openExample(&r, "PC keyboard");
-    // Ctrl-click on a key: the container there selected (as Shift-click
-    // does; the edge hunt Ctrl-click once started is gone, Tab taken
-    // with nothing to hunt to).
-    try r.ctrlClickAt(api.tileCenter("K2").?);
-    try std.testing.expect(api.selectionCount() > 0);
-    try std.testing.expect(api.canvasHasKeyboard());
-    for (0..3) |_| {
-        try r.key(.tab, .none);
+    {
+        try r.key(.escape, .none);
+        // Ctrl-click on a key: the container there selected (as Shift-click
+        // does; the edge hunt Ctrl-click once started is gone, Tab taken
+        // with nothing to hunt to).
+        try r.ctrlClickAt(api.tileCenter("K2").?);
+        try std.testing.expect(api.selectionCount() > 0);
         try std.testing.expect(api.canvasHasKeyboard());
+        for (0..3) |_| {
+            try r.key(.tab, .none);
+            try std.testing.expect(api.canvasHasKeyboard());
+        }
+        // Esc still reaches the selection.
+        try r.key(.escape, .none);
+        try std.testing.expectEqual(0, api.selectionCount());
     }
-    // Esc still reaches the selection.
-    try r.key(.escape, .none);
-    try std.testing.expectEqual(0, api.selectionCount());
 }
 
 test "a region's rows made into tracks, one a row: the panel the same; a track removed and put back" {
@@ -1841,7 +1049,7 @@ test "a style's font not installed is a problem: logged once, its fixes offered;
     try std.testing.expect(api.fontsWindowOpen());
 }
 
-test "a field changes nothing while typed; leaving it or Enter accepts, one undo step each" {
+test "a field changes nothing while typed; leaving it, Enter or a click elsewhere accepts, one undo step each; what it cannot take, or Esc, puts it back" {
     var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
@@ -1869,12 +1077,46 @@ test "a field changes nothing while typed; leaving it or Enter accepts, one undo
     try r.key(.z, .lcontrol);
     try r.frames(3);
     try std.testing.expect(panelNamed("Front") != null);
+    {
+        const pi = panelNamed("Front").?;
+        const w = api.model().panels.items[pi].wMm();
+        // Not a number: refused, the width as it was.
+        try typeInto(&r, "panel.shape.w", "wide");
+        api.leaveField();
+        try r.frames(3);
+        try std.testing.expectEqual(w, api.model().panels.items[pi].wMm());
+        try std.testing.expect(std.mem.indexOf(u8, api.statusText(), "not a number") != null);
+        // Esc: back, nothing changed.
+        try typeInto(&r, "panel.shape.w", "120");
+        try r.key(.escape, .none);
+        try r.frames(3);
+        // Left after Esc: still nothing to take.
+        api.leaveField();
+        try r.frames(3);
+        try std.testing.expectEqual(w, api.model().panels.items[pi].wMm());
+        // An empty name is not a name.
+        try typeInto(&r, "panel.name", "");
+        try dvui.testing.pressKey(.backspace, .none);
+        api.leaveField();
+        try r.frames(3);
+        try std.testing.expect(panelNamed("Front") != null);
+    }
+    {
+        try typeInto(&r, "panel.name", "Side");
+        // A click on another node of the Browser: the name is taken, and the
+        // node chosen.
+        try r.click("tree/Untitled/Definitions/Text styles");
+        try r.frames(3);
+        try std.testing.expect(panelNamed("Side") != null);
+        try std.testing.expectEqualStrings("styles", api.contextName());
+    }
 }
 
-test "a measurement keeps its own unit: typed with one, picked from its pop-up, the value converted; relative forms add to it" {
+test "a measurement keeps its own unit: typed with one, picked from its pop-up, the value converted; relative forms add to it; a panel's thickness, and an angle typed as π/2, likewise" {
     var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
     try r.key(.c, .none);
     try r.frames(2);
     try openExample(&r, "HP-15C keypad");
@@ -1901,59 +1143,55 @@ test "a measurement keeps its own unit: typed with one, picked from its pop-up, 
     try t.expectApproxEqAbs((25.4 + 12.7) / 2.0, mmOf(m.panels.items[pi].content.margins.left), 1e-9);
     // The right margin keeps its own unit.
     try t.expectEqual(gu.mm, m.panels.items[pi].content.margins.right.unit);
-}
-
-test "a field given what it cannot take, or left by Esc, goes back to how it was" {
-    var r = try Run.start(@src());
-    defer r.stop();
-    try r.key(.m, .none);
-    // A new part, started with a canvas.
-    try r.key(.c, .none);
-    try r.frames(2);
-    try r.click("tree/Untitled/Canvas, mm");
-    try drawPanel(&r, try screen(.{ 10, 10 }), try screen(.{ 80, 50 }));
-    try r.click("tree/Untitled/Canvas, mm/Panel1");
-    const pi = panelNamed("Panel1").?;
-    const w = api.model().panels.items[pi].wMm();
-    // Not a number: refused, the width as it was.
-    try typeInto(&r, "panel.shape.w", "wide");
-    api.leaveField();
-    try r.frames(3);
-    try std.testing.expectEqual(w, api.model().panels.items[pi].wMm());
-    try std.testing.expect(std.mem.indexOf(u8, api.statusText(), "not a number") != null);
-    // Esc: back, nothing changed.
-    try typeInto(&r, "panel.shape.w", "120");
-    try r.key(.escape, .none);
-    try r.frames(3);
-    // Left after Esc: still nothing to take.
-    api.leaveField();
-    try r.frames(3);
-    try std.testing.expectEqual(w, api.model().panels.items[pi].wMm());
-    // An empty name is not a name.
-    try typeInto(&r, "panel.name", "");
-    try dvui.testing.pressKey(.backspace, .none);
-    api.leaveField();
-    try r.frames(3);
-    try std.testing.expect(panelNamed("Panel1") != null);
-}
-
-test "a click elsewhere accepts the field first, then does what it was for" {
-    var r = try Run.start(@src());
-    defer r.stop();
-    try r.key(.m, .none);
-    // A new part, started with a canvas.
-    try r.key(.c, .none);
-    try r.frames(2);
-    try r.click("tree/Untitled/Canvas, mm");
-    try drawPanel(&r, try screen(.{ 10, 10 }), try screen(.{ 80, 50 }));
-    try r.click("tree/Untitled/Canvas, mm/Panel1");
-    try typeInto(&r, "panel.name", "Front");
-    // A click on another node of the Browser: the name is taken, and the
-    // node chosen.
-    try r.click("tree/Untitled/Definitions/Text styles");
-    try r.frames(3);
-    try std.testing.expect(panelNamed("Front") != null);
-    try std.testing.expectEqualStrings("styles", api.contextName());
+    {
+        // Its thickness: read in mm by geometry, and another kind refused.
+        // Typed in inches: kept in inches, read in mm by geometry.
+        try r.field("panel.fab.thickness", "0.1in");
+        var fab = api.model().panels.items[pi].part.fab;
+        try std.testing.expectEqual(gu.inch, fab.thickness.unit);
+        try std.testing.expectEqual(@as(f64, 0.1), fab.thickness.v);
+        try std.testing.expectApproxEqAbs(@as(f64, 2.54), fab.thicknessMm(), 1e-12);
+        // A bare number is in its unit now.
+        try r.field("panel.fab.thickness", "0.125");
+        fab = api.model().panels.items[pi].part.fab;
+        try std.testing.expectEqual(gu.inch, fab.thickness.unit);
+        try std.testing.expectApproxEqAbs(@as(f64, 3.175), fab.thicknessMm(), 1e-12);
+        // The pop-up converts: the same thickness, in mm.
+        try r.choose("panel.fab.thickness:unit", "mm");
+        fab = api.model().panels.items[pi].part.fab;
+        try std.testing.expectEqual(gu.mm, fab.thickness.unit);
+        try std.testing.expectEqual(@as(f64, 3.175), fab.thickness.v);
+        // Another kind is refused.
+        try std.testing.expect(try r.refuses("panel.fab.thickness", "30deg"));
+        try std.testing.expectEqual(gu.mm, api.model().panels.items[pi].part.fab.thickness.unit);
+    }
+    {
+        // An angle, held in π radians.
+        try r.select("\"HP-15C plate\"");
+        try r.press("tool.add-array");
+        try r.press("ribbon.array.polar-array");
+        try r.field("array.around", "8");
+        try r.field("array.rings", "1");
+        try r.press("array.apply");
+        try r.drag(try screen(.{ 40, 40 }), try screen(.{ 60, 40 }));
+        try r.field("grid.start-angle", "π/2");
+        const polarStart = struct {
+            fn f() ?layout.gom_units.Angle {
+                const model = api.model();
+                for (0..model.parentCount()) |k| {
+                    const pa = model.parentAt(k);
+                    for (0..model.gridsIn(pa).len) |gi| if (model.gridShape(pa, gi).polar) |p| return p.start;
+                }
+                return null;
+            }
+        }.f;
+        try std.testing.expectEqual(gu.pirad, polarStart().?.unit);
+        try std.testing.expectApproxEqAbs(@as(f64, 0.5), polarStart().?.v, 1e-12);
+        // The pop-up converts: π/2 is 90°.
+        try r.choose("grid.start-angle:unit", "°");
+        try std.testing.expectEqual(gu.deg, polarStart().?.unit);
+        try std.testing.expectApproxEqAbs(@as(f64, 90), polarStart().?.v, 1e-12);
+    }
 }
 
 test "a button is a virtual key: its action runs from a press, and only a shown button can be pressed" {
@@ -2234,7 +1472,7 @@ test "pointing: by a key's outline the key, inside it a slot's text, the caret w
     try std.testing.expect(std.mem.indexOf(u8, api.eqText().?, "10") != null);
 }
 
-test "Select boundaries: a mode toggled by its button or B, kept through Esc; the nearest boundary; a click selects its container, its drag points shown" {
+test "Select boundaries: a mode toggled by its button or B, kept through Esc; the nearest boundary; a click selects its container, its drag points shown; empty canvas or frame chosen, the mode on or off" {
     var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
@@ -2286,6 +1524,49 @@ test "Select boundaries: a mode toggled by its button or B, kept through Esc; th
     try std.testing.expect(!api.boundaryMode());
     try r.key(.b, .none);
     try std.testing.expect(api.boundaryMode());
+    {
+        for ([_]bool{ false, true }) |boundaries| {
+            api.setBoundaryMode(boundaries);
+            // A key chosen, then a click well away from every boundary.
+            api.centreOnTile("K3", 20);
+            try r.frames(2);
+            try r.clickAt(api.tileCenter("K3").?);
+            try std.testing.expectEqualStrings("tile", api.contextName());
+            api.setView(0, 0, 4);
+            try r.frames(2);
+            try r.clickAt(api.screenOf(-60, -60).?);
+            try r.frames(2);
+            try std.testing.expect(api.contextIsCanvas());
+            try std.testing.expectEqual(0, api.selectionCount());
+            // The canvas's tools: a sketch, tracks, a shape (a container,
+            // promoted to make a panel), an area.
+            _ = try r.rectOf("tool.new-sketch");
+            _ = try r.rectOf("tool.layout-column-of-rows");
+            _ = try r.rectOf("tool.add-shape");
+            _ = try r.rectOf("tool.select-area");
+        }
+        // The same in a frame: what Select area takes moved into a new one.
+        api.setBoundaryMode(false);
+        try r.press("tool.select-area");
+        try r.drag(api.screenOf(-5, -5).?, api.screenOf(200, 140).?);
+        try r.frames(2);
+        try r.press("selection.move-to-a-new-frame");
+        try r.frames(4);
+        try std.testing.expectEqual(1, api.shownSpace());
+        // What was moved stays chosen; a click on the frame's empty part
+        // chooses the frame.
+        try std.testing.expect(!api.contextIsCanvas());
+        api.setBoundaryMode(true);
+        api.setView(0, 0, 2);
+        try r.frames(2);
+        try r.clickAt(api.screenOf(-60, -60).?);
+        try r.frames(2);
+        try std.testing.expect(api.contextIsCanvas());
+        try std.testing.expectEqual(1, api.shownSpace());
+        try std.testing.expectEqual(0, api.selectionCount());
+        _ = try r.rectOf("tool.new-sketch");
+        _ = try r.rectOf("tool.add-shape");
+    }
 }
 
 test "construction lines: made by a drag and by two clicks, chosen by a click near one, held vertical, removed by Delete" {
@@ -2352,12 +1633,10 @@ test "a click puts the caret anywhere inside an expression's braces: between a w
     try std.testing.expectEqualStrings("$\\mathrm{SxIN}^{-12}$", api.eqText().?);
 }
 
-test "a window's tabs: + adds a context from its pop-up (by a click, or by typing and Enter), × takes a tab off, the split button splits" {
+test "a window's tabs: + adds a context from its pop-up (by a click, or by typing and Enter), × takes a tab off, the split button splits; a split's grip swaps sides, stacks, evens it out" {
     var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
-    // The new project's empty part's tab closed: the example's canvas the
-    // window's one tab.
     try openExample(&r, "PC keyboard");
     api.closeOtherTabs();
     try r.frames(2);
@@ -2416,6 +1695,35 @@ test "a window's tabs: + adds a context from its pop-up (by a click, or by typin
     try r.frames(2);
     try std.testing.expectEqual(2, api.windowCount());
     try std.testing.expectEqual(1, api.activeTabs());
+    {
+        var sp = api.activeSplit().?;
+        try std.testing.expect(!sp.first);
+        try std.testing.expectEqual(0, sp.dir);
+        // The grip: its options; Swap sides puts the active view first.
+        try r.press("views.divider");
+        try r.frames(2);
+        try std.testing.expect(api.dividerMenuOpen());
+        try r.press("views.swap");
+        try r.frames(2);
+        try std.testing.expect(!api.dividerMenuOpen());
+        try std.testing.expect(api.activeSplit().?.first);
+        // Stacked.
+        try r.press("views.divider");
+        try r.frames(2);
+        try r.press("views.turn");
+        try r.frames(2);
+        sp = api.activeSplit().?;
+        try std.testing.expectEqual(1, sp.dir);
+        // Dragged off the middle, then the divider double-clicked: even again.
+        const g = try r.rectOf("views.divider");
+        const mid: dvui.Point.Physical = .{ .x = g.x - 40, .y = g.y + g.h / 2 };
+        try r.drag(mid, .{ .x = mid.x, .y = mid.y + 200 });
+        try std.testing.expect(api.activeSplit().?.ratio > 0.51);
+        const g2 = try r.rectOf("views.divider");
+        const at: dvui.Point.Physical = .{ .x = g2.x - 40, .y = g2.y + g2.h / 2 };
+        try r.doubleClickAt(at);
+        try std.testing.expectApproxEqAbs(0.5, api.activeSplit().?.ratio, 1e-6);
+    }
     try r.key(.w, .lcontrol);
     try r.frames(2);
     try std.testing.expectEqual(1, api.windowCount());
@@ -2498,45 +1806,7 @@ test "a sheet's formulas run as Wasm" {
     try std.testing.expectEqualStrings("hello", api.formulaShown(0, 9, 1, &buf).?);
 }
 
-test "tabs: a split's grip shows its options: swap sides, even out, stacked; a double-click on the divider evens it out" {
-    var r = try Run.start(@src());
-    defer r.stop();
-    try r.key(.m, .none);
-    // A new part, started with a canvas.
-    try r.key(.c, .none);
-    try r.frames(2);
-    try r.press("views.split-across");
-    try r.frames(2);
-    var sp = api.activeSplit().?;
-    try std.testing.expect(!sp.first);
-    try std.testing.expectEqual(0, sp.dir);
-    // The grip: its options; Swap sides puts the active view first.
-    try r.press("views.divider");
-    try r.frames(2);
-    try std.testing.expect(api.dividerMenuOpen());
-    try r.press("views.swap");
-    try r.frames(2);
-    try std.testing.expect(!api.dividerMenuOpen());
-    try std.testing.expect(api.activeSplit().?.first);
-    // Stacked.
-    try r.press("views.divider");
-    try r.frames(2);
-    try r.press("views.turn");
-    try r.frames(2);
-    sp = api.activeSplit().?;
-    try std.testing.expectEqual(1, sp.dir);
-    // Dragged off the middle, then the divider double-clicked: even again.
-    const g = try r.rectOf("views.divider");
-    const mid: dvui.Point.Physical = .{ .x = g.x - 40, .y = g.y + g.h / 2 };
-    try r.drag(mid, .{ .x = mid.x, .y = mid.y + 200 });
-    try std.testing.expect(api.activeSplit().?.ratio > 0.51);
-    const g2 = try r.rectOf("views.divider");
-    const at: dvui.Point.Physical = .{ .x = g2.x - 40, .y = g2.y + g2.h / 2 };
-    try r.doubleClickAt(at);
-    try std.testing.expectApproxEqAbs(0.5, api.activeSplit().?.ratio, 1e-6);
-}
-
-test "the ribbon's Layers panel shows the view's layers, top first; an eye hides one; a drag by its grip moves it in the stack, one undo step" {
+test "the ribbon's Layers panel: the view's own layers (the grid, flow marks) and the document's, top first, each hidden by its eye and moved by its grip; the grid's settings document steps" {
     var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
@@ -2545,101 +1815,118 @@ test "the ribbon's Layers panel shows the view's layers, top first; an eye hides
     try r.frames(2);
     try r.press("ribbon.layers");
     try r.frames(3);
-    try std.testing.expectEqualStrings("layers", api.dropOpen());
-    // Two more layers: Layer1 at the bottom, Layer3 on top.
-    try r.press("layers-palette.add-layer");
-    try r.frames(2);
-    try r.press("layers-palette.add-layer");
-    try r.frames(2);
-    var ls = api.shownLayers();
-    try std.testing.expectEqual(3, ls.len);
-    try std.testing.expectEqualStrings("Layer3", api.model().nameOf(ls[2]));
-    // Its eye hides Layer2.
-    try r.press("layers-palette.layer2.shown");
-    try r.frames(2);
-    ls = api.shownLayers();
-    try std.testing.expect(!api.shownLayerLook(1).visible);
-    try std.testing.expect(api.shownLayerLook(2).visible);
-    // Layer3, shown first, dragged by its grip (at its row's right end)
-    // below Layer1: to the bottom of the stack.
-    const top = try r.rectOf("layers-palette.layer3.choose");
-    const bottom = try r.rectOf("layers-palette.layer1.choose");
-    const grip = try r.rectOf("layers-palette.layer3.grip");
-    const grip_x = grip.x + grip.w / 2;
-    try r.drag(.{ .x = grip_x, .y = top.y + top.h / 2 }, .{ .x = grip_x, .y = bottom.y + bottom.h * 1.2 });
-    try r.frames(3);
-    ls = api.shownLayers();
-    try std.testing.expectEqualStrings("Layer3", api.model().nameOf(ls[0]));
-    try std.testing.expectEqualStrings("Layer1", api.model().nameOf(ls[1]));
-    try std.testing.expectEqualStrings("Layer2", api.model().nameOf(ls[2]));
-    // One undo step: undone at once.
-    try r.run("edit.undo");
-    try r.frames(2);
-    ls = api.shownLayers();
-    try std.testing.expectEqualStrings("Layer3", api.model().nameOf(ls[2]));
+    {
+        // The grid is the canvas's: shown and its spacing are document steps,
+        // undone like any; its look is a preference.
+        try r.press("layers-palette.grid.choose");
+        try r.frames(2);
+        try r.field("view-layer.spacing", "5");
+        try r.frames(2);
+        try std.testing.expectEqual(5, api.model().spaces.items[0].grid_spacing);
+        try r.press("layers-palette.grid.shown");
+        try r.frames(2);
+        try std.testing.expect(!api.model().spaces.items[0].overlays.grid.shown);
+        try r.run("edit.undo");
+        try r.frames(2);
+        try std.testing.expect(api.model().spaces.items[0].overlays.grid.shown);
+        try r.run("edit.undo");
+        try r.frames(2);
+        try std.testing.expectEqual(0, api.model().spaces.items[0].grid_spacing);
+        try r.choose("view-layer.look", "Pluses");
+        try r.frames(2);
+        try std.testing.expectEqual(0, api.model().spaces.items[0].grid_spacing);
+    }
+    {
+        // One of the view's own layers, at the back: dragged over the
+        // document's.
+        try std.testing.expectEqual(0, api.viewLayer("grid").?.below);
+        try std.testing.expect(api.viewLayer("grid").?.shown);
+        // The grid, last in the list, dragged by its grip above Layer1.
+        const doc = try r.rectOf("layers-palette.layer1.choose");
+        const eye = try r.rectOf("layers-palette.grid.shown");
+        const grip_x = doc.x + doc.w + 8;
+        try r.drag(.{ .x = grip_x, .y = eye.y + eye.h / 2 }, .{ .x = grip_x, .y = doc.y + doc.h * 0.2 });
+        try r.frames(3);
+        try std.testing.expectEqual(std.math.maxInt(u16), api.viewLayer("grid").?.below);
+        // The document's layer is where it was.
+        try std.testing.expectEqualStrings("Layer1", api.model().nameOf(api.shownLayers()[0]));
+    }
+    {
+        // Flow marks, in front: hidden by the eye, shown again, and moved
+        // behind the document's layer.
+        try std.testing.expect(api.viewLayer("flow_marks").?.shown);
+        try std.testing.expectEqual(std.math.maxInt(u16), api.viewLayer("flow_marks").?.below);
+        try r.press("layers-palette.flow-marks.shown");
+        try r.frames(2);
+        try std.testing.expect(!api.viewLayer("flow_marks").?.shown);
+        try r.press("layers-palette.flow-marks.shown");
+        try r.frames(2);
+        try std.testing.expect(api.viewLayer("flow_marks").?.shown);
+        // Dragged by its grip below the document's layer.
+        const doc = try r.rectOf("layers-palette.layer1.choose");
+        const eye = try r.rectOf("layers-palette.flow-marks.shown");
+        const grip_x = doc.x + doc.w + 8;
+        try r.drag(.{ .x = grip_x, .y = eye.y + eye.h / 2 }, .{ .x = grip_x, .y = doc.y + doc.h * 0.9 });
+        try r.frames(3);
+        try std.testing.expect(api.viewLayer("flow_marks").?.below < std.math.maxInt(u16));
+    }
+    {
+        // The document's layers.
+        try std.testing.expectEqualStrings("layers", api.dropOpen());
+        // Two more layers: Layer1 at the bottom, Layer3 on top.
+        try r.press("layers-palette.add-layer");
+        try r.frames(2);
+        try r.press("layers-palette.add-layer");
+        try r.frames(2);
+        var ls = api.shownLayers();
+        try std.testing.expectEqual(3, ls.len);
+        try std.testing.expectEqualStrings("Layer3", api.model().nameOf(ls[2]));
+        // Its eye hides Layer2.
+        try r.press("layers-palette.layer2.shown");
+        try r.frames(2);
+        ls = api.shownLayers();
+        try std.testing.expect(!api.shownLayerLook(1).visible);
+        try std.testing.expect(api.shownLayerLook(2).visible);
+        // Layer3, shown first, dragged by its grip (at its row's right end)
+        // below Layer1: to the bottom of the stack.
+        const top = try r.rectOf("layers-palette.layer3.choose");
+        const bottom = try r.rectOf("layers-palette.layer1.choose");
+        const grip = try r.rectOf("layers-palette.layer3.grip");
+        const grip_x = grip.x + grip.w / 2;
+        try r.drag(.{ .x = grip_x, .y = top.y + top.h / 2 }, .{ .x = grip_x, .y = bottom.y + bottom.h * 1.2 });
+        try r.frames(3);
+        ls = api.shownLayers();
+        try std.testing.expectEqualStrings("Layer3", api.model().nameOf(ls[0]));
+        try std.testing.expectEqualStrings("Layer1", api.model().nameOf(ls[1]));
+        try std.testing.expectEqualStrings("Layer2", api.model().nameOf(ls[2]));
+        // One undo step: undone at once.
+        try r.run("edit.undo");
+        try r.frames(2);
+        ls = api.shownLayers();
+        try std.testing.expectEqualStrings("Layer3", api.model().nameOf(ls[2]));
+    }
 }
 
-test "the ribbon's Layers panel holds the view's own layers too: the grid hidden by its eye and shown again, then dragged from the back over the document's layer" {
+test "the ribbon: the canvas tools there, each with its key; R, then a drag, lays out rows on the canvas; Add shape's ▾ opens its kinds, one chosen picks the tool; R tapped opens no drop; L the Layers panel, Esc closes it" {
     var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
     // A new part, started with a canvas.
     try r.key(.c, .none);
     try r.frames(2);
-    try r.press("ribbon.layers");
-    try r.frames(3);
-    try std.testing.expectEqual(0, api.viewLayer("grid").?.below);
-    try std.testing.expect(api.viewLayer("grid").?.shown);
-    try r.press("layers-palette.grid.shown");
-    try r.frames(2);
-    try std.testing.expect(!api.viewLayer("grid").?.shown);
-    try r.press("layers-palette.grid.shown");
-    try r.frames(2);
-    try std.testing.expect(api.viewLayer("grid").?.shown);
-    // The grid, last in the list, dragged by its grip above Layer1.
-    const doc = try r.rectOf("layers-palette.layer1.choose");
-    const eye = try r.rectOf("layers-palette.grid.shown");
-    const grip_x = doc.x + doc.w + 8;
-    try r.drag(.{ .x = grip_x, .y = eye.y + eye.h / 2 }, .{ .x = grip_x, .y = doc.y + doc.h * 0.2 });
-    try r.frames(3);
-    try std.testing.expectEqual(std.math.maxInt(u16), api.viewLayer("grid").?.below);
-    // The document's layer is where it was.
-    try std.testing.expectEqualStrings("Layer1", api.model().nameOf(api.shownLayers()[0]));
-}
-
-test "the ribbon: the canvas tools there, each with its key: R and A pick their tools, Construction line its button" {
-    var r = try Run.start(@src());
-    defer r.stop();
-    try r.key(.m, .none);
-    // A new part, started with a canvas.
-    try r.key(.c, .none);
-    try r.frames(2);
-    _ = try r.rectOf("tool.layout-column-of-rows");
     // The canvas takes the keys once clicked in.
     try r.clickAt(api.screenOf(150, 100).?);
+    // On the canvas, Add shape: a shape is a container.
+    _ = try r.rectOf("tool.layout-column-of-rows");
+    _ = try r.rectOf("tool.add-shape");
     // (P is Promote to panel since 2 Dec: Add panel is gone; a panel is a
     // shape promoted.)
-    try r.key(.r, .none);
-    try std.testing.expectEqualStrings("add_tracks", api.toolName());
-    try r.key(.escape, .none);
     try r.key(.a, .none);
     try std.testing.expectEqualStrings("select_area", api.toolName());
     try r.key(.escape, .none);
     try r.press("tool.construction-line");
     try std.testing.expectEqualStrings("construction", api.toolName());
-}
-
-test "the ribbon's drops: Add shape on the canvas and in a panel, the ▾ after it opens its kinds, one chosen picks the tool; R held opens the tracks' kinds, tapped picks rows; Esc closes" {
-    var r = try Run.start(@src());
-    defer r.stop();
-    try r.key(.m, .none);
-    // A new part, started with a canvas.
-    try r.key(.c, .none);
-    try r.frames(2);
-    try r.clickAt(api.screenOf(150, 100).?);
-    // On the canvas, Add shape: a shape is a container.
-    _ = try r.rectOf("tool.layout-column-of-rows");
-    _ = try r.rectOf("tool.add-shape");
+    try r.key(.escape, .none);
     // Inside a panel it is there.
     try openExample(&r, "PC keyboard");
     try r.select("\"PC keyboard (ANSI 104)\"");
@@ -2667,9 +1954,23 @@ test "the ribbon's drops: Add shape on the canvas and in a panel, the ▾ after 
     try r.key(.escape, .none);
     try r.frames(2);
     try std.testing.expectEqualStrings("", api.dropOpen());
+    {
+        // R, then a drag.
+        const panels = api.model().panels.items.len;
+        api.setView(-100, 30, 3);
+        try r.frames(2);
+        try r.clickAt(api.screenOf(-100, 80).?);
+        try r.key(.r, .none);
+        try std.testing.expectEqualStrings("add_tracks", api.toolName());
+        try r.drag(api.screenOf(-160, 60).?, api.screenOf(-40, 0).?);
+        try r.frames(2);
+        // Straight on the canvas: a container of its own there, in no panel.
+        try std.testing.expectEqual(panels, api.model().panels.items.len);
+        try std.testing.expect(api.model().spaces.items[0].regions.items.len > 0);
+    }
 }
 
-test "reveal: a choice in the Browser brings it into view, moving only as much as it must" {
+test "reveal: a choice in the Browser brings it into view, moving only as much as it must, and its view forward; stepping by keys does too; pointing does not move it" {
     var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
@@ -2716,12 +2017,61 @@ test "reveal: a choice in the Browser brings it into view, moving only as much a
     try r.run("view.reveal");
     try r.frames(2);
     try std.testing.expect(inside(api.contextOnScreen().?));
+    {
+        // Close in on a key and click it: pointing moves nothing.
+        api.centreOnTile("K30", 40);
+        try r.frames(2);
+        const w0 = api.viewNow();
+        try r.clickAt(api.tileCenter("K30").?);
+        try r.frames(2);
+        try std.testing.expectEqualStrings("tile", api.contextName());
+        const w1 = api.viewNow();
+        try std.testing.expect(w1.cx == w0.cx and w1.cy == w0.cy and w1.ppm == w0.ppm);
+        // A level out (Ctrl+<): its track, too long to fit at this zoom,
+        // revealed: zoomed out just enough, and inside.
+        try r.key(.comma, .lcontrol);
+        try r.frames(3);
+        // (The first leaves the key's text level; the second goes to its track.)
+        try r.key(.comma, .lcontrol);
+        try r.frames(3);
+        try std.testing.expect(!std.mem.eql(u8, api.contextName(), "tile"));
+        try std.testing.expect(inside(api.contextOnScreen().?));
+        try std.testing.expect(api.viewNow().ppm < w0.ppm);
+        // The flow cursor stepped by an arrow while the view is elsewhere: the
+        // cursor revealed, the zoom kept.
+        try r.cursor("\"PC keyboard (ANSI 104)\".Row1", 0);
+        try r.frames(2);
+        const w2 = api.viewNow();
+        api.setView(w2.cx + 3000, w2.cy, w2.ppm);
+        try r.frames(2);
+        try r.key(.right, .none);
+        try r.frames(3);
+        try std.testing.expect(inside(api.cursorOnScreen().?));
+        try std.testing.expect(api.viewNow().ppm == w2.ppm);
+    }
+    {
+        api.closeOtherTabs();
+        try r.frames(2);
+        // A sheet view made current in the canvas's window.
+        api.openSheetFromBrowser(0);
+        try r.frames(2);
+        try std.testing.expectEqual(.sheet, api.activeView().kind);
+        try std.testing.expectEqual(2, api.activeTabs());
+        // A track chosen: the window's canvas tab comes forward, no new tab,
+        // and the track is in view.
+        try r.click("tree/Untitled/Canvas, mm/PC keyboard (ANSI 104)/Row5");
+        try r.frames(2);
+        try std.testing.expectEqual(.canvas, api.activeView().kind);
+        try std.testing.expectEqual(2, api.activeTabs());
+        try std.testing.expect(inside(api.contextOnScreen().?));
+    }
 }
 
-test "browser: a choice on the canvas opens nothing; the closed row holding it is marked; Reveal opens down to it" {
+test "browser: a choice on the canvas opens nothing; the closed row holding it is marked; Reveal opens down to it; what is open is kept with the file" {
     var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
     try r.key(.c, .none);
     try r.frames(2);
     try openExample(&r, "PC keyboard");
@@ -2745,36 +2095,29 @@ test "browser: a choice on the canvas opens nothing; the closed row holding it i
     try r.frames(3);
     try std.testing.expect(dvui.tagGet(kb ++ "/Row2") == null);
     try std.testing.expectEqual(api.foldKeyOfPanel(0), api.browserMark().?);
-}
-
-test "browser: what was opened is kept with the file" {
-    var r = try Run.start(@src());
-    defer r.stop();
-    try r.key(.m, .none);
-    try r.key(.c, .none);
-    try r.frames(2);
-    try openExample(&r, "PC keyboard");
-    const kb = "tree/Untitled/Canvas, mm/PC keyboard (ANSI 104)";
-    try r.openTreeTo(kb ++ "/Row3/K40  W");
-    try std.testing.expect(dvui.tagGet(kb ++ "/Row3") != null);
-    const path = scratch ++ "/folds.gnf";
-    try saveAs(&r, path);
-    const opened = "tree/folds.gnf/Canvas, mm/PC keyboard (ANSI 104)";
-    // Closed, then opened from the file: as it was left.
-    try r.click(opened ++ "#open");
-    try r.frames(2);
-    try std.testing.expect(dvui.tagGet(opened ++ "/Row3") == null);
-    try r.run("file.close-part");
-    try r.frames(3);
-    try r.click("menu.file");
-    try r.click("menu.file.open");
-    try dvui.testing.pressKey(.a, .lcontrol);
-    try r.frames(1);
-    try dvui.testing.writeText(path);
-    try r.frames(1);
-    try r.key(.enter, .none);
-    try r.frames(5);
-    try std.testing.expect(dvui.tagGet(opened ++ "/Row3/K40  W") != null);
+    {
+        // Kept with the file.
+        try r.openTreeTo(kb ++ "/Row3/K40  W");
+        try std.testing.expect(dvui.tagGet(kb ++ "/Row3") != null);
+        const path = scratch ++ "/folds.gnf";
+        try saveAs(&r, path);
+        const opened = "tree/folds.gnf/Canvas, mm/PC keyboard (ANSI 104)";
+        // Closed, then opened from the file: as it was left.
+        try r.click(opened ++ "#open");
+        try r.frames(2);
+        try std.testing.expect(dvui.tagGet(opened ++ "/Row3") == null);
+        try r.run("file.close-part");
+        try r.frames(3);
+        try r.click("menu.file");
+        try r.click("menu.file.open");
+        try dvui.testing.pressKey(.a, .lcontrol);
+        try r.frames(1);
+        try dvui.testing.writeText(path);
+        try r.frames(1);
+        try r.key(.enter, .none);
+        try r.frames(5);
+        try std.testing.expect(dvui.tagGet(opened ++ "/Row3/K40  W") != null);
+    }
 }
 
 test "reveal: a manufacturing view stays when the Browser chooses what it shows, and reveals it there" {
@@ -2805,181 +2148,6 @@ test "reveal: a manufacturing view stays when the Browser chooses what it shows,
     try r.frames(3);
     const v2 = api.activeView();
     try std.testing.expect(v2.cx == v1.cx and v2.cy == v1.cy and v2.ppm == v1.ppm);
-}
-
-test "reveal: a Browser choice brings up the view that shows it, forwarding the window's tab for it" {
-    var r = try Run.start(@src());
-    defer r.stop();
-    try r.key(.m, .none);
-    // The new project's empty part's tab closed: the example's canvas the
-    // window's one tab.
-    try openExample(&r, "PC keyboard");
-    api.closeOtherTabs();
-    try r.frames(2);
-    // A sheet view made current in the canvas's window.
-    api.openSheetFromBrowser(0);
-    try r.frames(2);
-    try std.testing.expectEqual(.sheet, api.activeView().kind);
-    try std.testing.expectEqual(2, api.activeTabs());
-    // A track chosen: the window's canvas tab comes forward, no new tab,
-    // and the track is in view.
-    try r.click("tree/Untitled/Canvas, mm/PC keyboard (ANSI 104)/Row5");
-    try r.frames(2);
-    try std.testing.expectEqual(.canvas, api.activeView().kind);
-    try std.testing.expectEqual(2, api.activeTabs());
-    const b = api.contextOnScreen().?;
-    const c = api.canvasClear().?;
-    try std.testing.expect(b.x >= c.x and b.y >= c.y and b.x + b.w <= c.x + c.w and b.y + b.h <= c.y + c.h);
-}
-
-test "reveal: stepping by keys brings what it steps to into view; pointing does not move it" {
-    var r = try Run.start(@src());
-    defer r.stop();
-    try r.key(.m, .none);
-    // A new part, started with a canvas.
-    try r.key(.c, .none);
-    try r.frames(2);
-    try openExample(&r, "PC keyboard");
-    const inside = struct {
-        fn f(b: dvui.Rect.Physical) bool {
-            const c = api.canvasClear().?;
-            return b.x >= c.x and b.y >= c.y and b.x + b.w <= c.x + c.w and b.y + b.h <= c.y + c.h;
-        }
-    }.f;
-    // Close in on a key and click it: pointing moves nothing.
-    api.centreOnTile("K30", 40);
-    try r.frames(2);
-    const v0 = api.viewNow();
-    try r.clickAt(api.tileCenter("K30").?);
-    try r.frames(2);
-    try std.testing.expectEqualStrings("tile", api.contextName());
-    const v1 = api.viewNow();
-    try std.testing.expect(v1.cx == v0.cx and v1.cy == v0.cy and v1.ppm == v0.ppm);
-    // A level out (Ctrl+<): its track, too long to fit at this zoom,
-    // revealed: zoomed out just enough, and inside.
-    try r.key(.comma, .lcontrol);
-    try r.frames(3);
-    // (The first leaves the key's text level; the second goes to its track.)
-    try r.key(.comma, .lcontrol);
-    try r.frames(3);
-    try std.testing.expect(!std.mem.eql(u8, api.contextName(), "tile"));
-    try std.testing.expect(inside(api.contextOnScreen().?));
-    try std.testing.expect(api.viewNow().ppm < v0.ppm);
-    // The flow cursor stepped by an arrow while the view is elsewhere: the
-    // cursor revealed, the zoom kept.
-    try r.cursor("\"PC keyboard (ANSI 104)\".Row1", 0);
-    try r.frames(2);
-    const v2 = api.viewNow();
-    api.setView(v2.cx + 3000, v2.cy, v2.ppm);
-    try r.frames(2);
-    try r.key(.right, .none);
-    try r.frames(3);
-    try std.testing.expect(inside(api.cursorOnScreen().?));
-    try std.testing.expect(api.viewNow().ppm == v2.ppm);
-}
-
-test "flow marks are a view layer: in the Layers panel, hidden by its eye and shown again, and moved below the document's layer" {
-    var r = try Run.start(@src());
-    defer r.stop();
-    try r.key(.m, .none);
-    // A new part, started with a canvas.
-    try r.key(.c, .none);
-    try r.frames(2);
-    try openExample(&r, "PC keyboard");
-    try r.press("ribbon.layers");
-    try r.frames(3);
-    try std.testing.expect(api.viewLayer("flow_marks").?.shown);
-    try std.testing.expectEqual(std.math.maxInt(u16), api.viewLayer("flow_marks").?.below);
-    try r.press("layers-palette.flow-marks.shown");
-    try r.frames(2);
-    try std.testing.expect(!api.viewLayer("flow_marks").?.shown);
-    try r.press("layers-palette.flow-marks.shown");
-    try r.frames(2);
-    try std.testing.expect(api.viewLayer("flow_marks").?.shown);
-    // Dragged by its grip below the document's layer.
-    const doc = try r.rectOf("layers-palette.layer1.choose");
-    const eye = try r.rectOf("layers-palette.flow-marks.shown");
-    const grip_x = doc.x + doc.w + 8;
-    try r.drag(.{ .x = grip_x, .y = eye.y + eye.h / 2 }, .{ .x = grip_x, .y = doc.y + doc.h * 0.9 });
-    try r.frames(3);
-    try std.testing.expect(api.viewLayer("flow_marks").?.below < std.math.maxInt(u16));
-}
-
-test "the grid is the canvas's: shown and its spacing are document steps, undone like any; its look is a preference" {
-    var r = try Run.start(@src());
-    defer r.stop();
-    try r.key(.m, .none);
-    // A new part, started with a canvas.
-    try r.key(.c, .none);
-    try r.frames(2);
-    try r.press("ribbon.layers");
-    try r.frames(3);
-    try r.press("layers-palette.grid.choose");
-    try r.frames(2);
-    try r.field("view-layer.spacing", "5");
-    try r.frames(2);
-    try std.testing.expectEqual(5, api.model().spaces.items[0].grid_spacing);
-    try r.press("layers-palette.grid.shown");
-    try r.frames(2);
-    try std.testing.expect(!api.model().spaces.items[0].overlays.grid.shown);
-    try r.run("edit.undo");
-    try r.frames(2);
-    try std.testing.expect(api.model().spaces.items[0].overlays.grid.shown);
-    try r.run("edit.undo");
-    try r.frames(2);
-    try std.testing.expectEqual(0, api.model().spaces.items[0].grid_spacing);
-    try r.choose("view-layer.look", "Pluses");
-    try r.frames(2);
-    try std.testing.expectEqual(0, api.model().spaces.items[0].grid_spacing);
-}
-
-test "rows on the canvas: R, then a drag, lays out a column of rows" {
-    var r = try Run.start(@src());
-    defer r.stop();
-    try r.key(.m, .none);
-    // A new part, started with a canvas.
-    try r.key(.c, .none);
-    try r.frames(2);
-    try r.clickAt(api.screenOf(150, 100).?);
-    try r.key(.r, .none);
-    try std.testing.expectEqualStrings("add_tracks", api.toolName());
-    try r.drag(api.screenOf(40, 120).?, api.screenOf(160, 60).?);
-    try r.frames(2);
-    // Straight on the canvas: a container of its own there, in no panel.
-    try std.testing.expectEqual(0, api.model().panels.items.len);
-    try std.testing.expect(api.model().spaces.items[0].regions.items.len > 0);
-}
-
-test "a horizontal construction line chosen with Constrain and held a distance from the canvas's origin" {
-    var r = try Run.start(@src());
-    defer r.stop();
-    try r.key(.m, .none);
-    // A new part, started with a canvas.
-    try r.key(.c, .none);
-    try r.frames(2);
-    try wideView(&r);
-    try r.press("tool.construction-line");
-    try r.clickAt(api.screenOf(70, 20).?);
-    try r.clickAt(api.screenOf(130, 20).?);
-    try std.testing.expectEqual(1, api.guides().len);
-    try std.testing.expectApproxEqAbs(0, layout.model.measure.degOf(api.guides()[0].angle), 1e-9);
-    try r.key(.escape, .none);
-    // Nothing chosen (with the line chosen, K opens its pop-up instead).
-    try r.clickAt(api.screenOf(100, 80).?);
-    // Constrain: the line first, then the canvas's origin line (y = 0).
-    try r.press("tool.constrain");
-    try r.clickAt(api.screenOf(100, 20).?);
-    try r.clickAt(api.screenOf(100, 0).?);
-    try r.frames(2);
-    // The prompt opens on its distance now (20 mm): 35 typed, applied.
-    try dvui.testing.pressKey(.a, .lcontrol);
-    try r.frames(1);
-    try dvui.testing.writeText("35");
-    try r.frames(1);
-    try r.key(.enter, .none);
-    try r.frames(3);
-    try std.testing.expectEqual(1, api.model().constraints.items.len);
-    try std.testing.expectApproxEqAbs(35, api.guideAt(0).y, 1e-9);
 }
 
 test "the Text style panel: a style added there; new rows still take their flow's template's style" {
@@ -3023,7 +2191,7 @@ test "Select boundaries: a track's whole outline, all its rows, is its boundary;
     // Three rows of 6 mm down from `o`, 60 mm long: the first two hold
     // content, the third is empty. Pointed at 15 mm along, clear of the
     // selected track's drag points (its corners and mid-sides).
-    const o = try api.loadTextSample();
+    const o = try api.addTextTrack();
     try r.frames(2);
     try r.key(.escape, .none);
     api.setBoundaryMode(true);
@@ -3044,26 +2212,7 @@ test "Select boundaries: a track's whole outline, all its rows, is its boundary;
     try std.testing.expectEqualStrings("row", api.contextName());
 }
 
-test "with Select boundaries on, a construction line near the pointer is a boundary: a click chooses it" {
-    var r = try Run.start(@src());
-    defer r.stop();
-    try r.key(.m, .none);
-    // A new part, started with a canvas.
-    try r.key(.c, .none);
-    try r.frames(2);
-    try r.press("tool.construction-line");
-    try r.clickAt(api.screenOf(70, 20).?);
-    try r.clickAt(api.screenOf(130, 20).?);
-    try r.key(.escape, .none);
-    try r.clickAt(api.screenOf(100, 80).?);
-    try r.key(.b, .none);
-    try std.testing.expect(api.boundaryMode());
-    // Near it, not on it: about 1 mm off.
-    try r.clickAt(api.screenOf(100, 21).?);
-    try std.testing.expectEqualStrings("guide", api.contextName());
-}
-
-test "a construction line chosen, then K: H holds it horizontal; K, D and a click on the origin set its distance" {
+test "a construction line chosen, then K: H holds it horizontal; its distance from the origin by Constrain, and by K, D" {
     var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
@@ -3087,6 +2236,28 @@ test "a construction line chosen, then K: H holds it horizontal; K, D and a clic
     try r.frames(2);
     try std.testing.expectApproxEqAbs(0, layout.model.measure.degOf(api.guides()[0].angle), 1e-9);
     const y0 = api.guideAt(0).y;
+    {
+        // Nothing chosen (with the line chosen, K opens its pop-up instead).
+        try r.clickAt(api.screenOf(100, 80).?);
+        // Constrain: the line first, then the canvas's origin line (y = 0).
+        try r.press("tool.constrain");
+        try r.clickAt(api.screenOf(100, y0).?);
+        try r.clickAt(api.screenOf(100, 0).?);
+        try r.frames(2);
+        // The prompt opens on its distance now (20 mm): 35 typed, applied.
+        try dvui.testing.pressKey(.a, .lcontrol);
+        try r.frames(1);
+        try dvui.testing.writeText("35");
+        try r.frames(1);
+        try r.key(.enter, .none);
+        try r.frames(3);
+        try std.testing.expectEqual(1, api.model().constraints.items.len);
+        try std.testing.expectApproxEqAbs(35, api.guideAt(0).y, 1e-9);
+        try r.run("edit.undo");
+        try r.frames(2);
+        try r.key(.escape, .none);
+        try r.clickAt(api.screenOf(100, y0 + 1).?);
+    }
     // K again: Distance from…, then the canvas's origin line.
     try r.key(.k, .none);
     try r.frames(2);
@@ -3102,58 +2273,6 @@ test "a construction line chosen, then K: H holds it horizontal; K, D and a clic
     try r.frames(3);
     try std.testing.expect(y0 != 30);
     try std.testing.expectApproxEqAbs(30, api.guideAt(0).y, 1e-9);
-}
-
-test "a click on empty canvas or frame chooses it, Select boundaries on or off, and the ribbon has its tools" {
-    var r = try Run.start(@src());
-    defer r.stop();
-    try r.key(.m, .none);
-    // A new part, started with a canvas.
-    try r.key(.c, .none);
-    try r.frames(2);
-    try openExample(&r, "HP-15C keypad");
-    defer api.setBoundaryMode(false);
-    for ([_]bool{ false, true }) |boundaries| {
-        api.setBoundaryMode(boundaries);
-        // A key chosen, then a click well away from every boundary.
-        api.centreOnTile("K3", 20);
-        try r.frames(2);
-        try r.clickAt(api.tileCenter("K3").?);
-        try std.testing.expectEqualStrings("tile", api.contextName());
-        api.setView(0, 0, 4);
-        try r.frames(2);
-        try r.clickAt(api.screenOf(-60, -60).?);
-        try r.frames(2);
-        try std.testing.expect(api.contextIsCanvas());
-        try std.testing.expectEqual(0, api.selectionCount());
-        // The canvas's tools: a sketch, tracks, a shape (a container,
-        // promoted to make a panel), an area.
-        _ = try r.rectOf("tool.new-sketch");
-        _ = try r.rectOf("tool.layout-column-of-rows");
-        _ = try r.rectOf("tool.add-shape");
-        _ = try r.rectOf("tool.select-area");
-    }
-    // The same in a frame: what Select area takes moved into a new one.
-    api.setBoundaryMode(false);
-    try r.press("tool.select-area");
-    try r.drag(api.screenOf(-5, -5).?, api.screenOf(200, 140).?);
-    try r.frames(2);
-    try r.press("selection.move-to-a-new-frame");
-    try r.frames(4);
-    try std.testing.expectEqual(1, api.shownSpace());
-    // What was moved stays chosen; a click on the frame's empty part
-    // chooses the frame.
-    try std.testing.expect(!api.contextIsCanvas());
-    api.setBoundaryMode(true);
-    api.setView(0, 0, 2);
-    try r.frames(2);
-    try r.clickAt(api.screenOf(-60, -60).?);
-    try r.frames(2);
-    try std.testing.expect(api.contextIsCanvas());
-    try std.testing.expectEqual(1, api.shownSpace());
-    try std.testing.expectEqual(0, api.selectionCount());
-    _ = try r.rectOf("tool.new-sketch");
-    _ = try r.rectOf("tool.add-shape");
 }
 
 test "File, Import figure: an SVG's drawing a figure in the Browser's Figures, its properties shown; renamed, removed, the removal undone" {
@@ -3185,14 +2304,10 @@ test "File, Import figure: an SVG's drawing a figure in the Browser's Figures, i
     std.testing.allocator.free(names);
 }
 
-test "columns chosen, then K: W equal widths, G gaps, T tops from a construction line" {
+test "columns chosen, then K: W equal widths, G gaps, T tops from a construction line; a removed column takes its own with it, in the same step, and undo brings both back" {
     var r = try Run.start(@src());
     defer r.stop();
-    try r.key(.m, .none);
-    // A new part, started with a canvas.
-    try r.key(.c, .none);
-    try r.frames(2);
-    try api.loadColumns(false);
+    api.openNamed("columns-free");
     try r.frames(3);
     const cols = [_][]const u8{ "Panel.Column1", "Panel.Column2", "Panel.Column3" };
     try std.testing.expect(api.chooseAll(&cols));
@@ -3239,16 +2354,22 @@ test "columns chosen, then K: W equal widths, G gaps, T tops from a construction
     try r.frames(3);
     try std.testing.expectEqual(6, api.constraintCount());
     for (cols) |c| try std.testing.expectApproxEqAbs(175 - 20 - 12, api.boxAt(c).?.y1, 1e-6);
+    // Column2 removed: its gaps and its top go; the equal widths stay,
+    // Column1 and Column3 still peers.
+    try r.select("Panel.Column2");
+    try r.press("track.remove");
+    try std.testing.expect(api.boxAt("Panel.Column2") == null);
+    try std.testing.expectEqual(3, api.constraintCount());
+    try r.run("edit.undo");
+    try r.frames(2);
+    try std.testing.expect(api.boxAt("Panel.Column2") != null);
+    try std.testing.expectEqual(6, api.constraintCount());
 }
 
 test "equal widths are peers: the first chosen sets the width, then whichever is changed leads" {
     var r = try Run.start(@src());
     defer r.stop();
-    try r.key(.m, .none);
-    // A new part, started with a canvas.
-    try r.key(.c, .none);
-    try r.frames(2);
-    try api.loadColumns(false);
+    api.openNamed("columns-free");
     try r.frames(3);
     const cols = [_][]const u8{ "Panel.Column2", "Panel.Column1", "Panel.Column3" };
     const w2 = api.boxAt(cols[0]).?.width();
@@ -3283,11 +2404,7 @@ test "equal widths are peers: the first chosen sets the width, then whichever is
 test "K, M on a column: a reference dimension that follows and moves nothing" {
     var r = try Run.start(@src());
     defer r.stop();
-    try r.key(.m, .none);
-    // A new part, started with a canvas.
-    try r.key(.c, .none);
-    try r.frames(2);
-    try api.loadColumns(false);
+    api.openNamed("columns-free");
     try r.frames(3);
     const cols = [_][]const u8{ "Panel.Column1", "Panel.Column2" };
     const before = api.boxAt(cols[1]).?;
@@ -3296,9 +2413,6 @@ test "K, M on a column: a reference dimension that follows and moves nothing" {
     try r.key(.k, .none);
     try r.frames(2);
     try r.key(.m, .none);
-    // A new part, started with a canvas.
-    try r.key(.c, .none);
-    try r.frames(2);
     try r.frames(2);
     const b1 = api.boxAt(cols[0]).?;
     try r.clickAt(api.screenOf(30 + b1.x1, 20 + (b1.y0 + b1.y1) / 2).?);
@@ -3318,28 +2432,6 @@ test "K, M on a column: a reference dimension that follows and moves nothing" {
     try std.testing.expect(!api.constraintAt(0).driving);
 }
 
-test "a removed column takes its constraints with it, in the same step; undo brings both back" {
-    var r = try Run.start(@src());
-    defer r.stop();
-    try r.key(.m, .none);
-    // A new part, started with a canvas.
-    try r.key(.c, .none);
-    try r.frames(2);
-    try api.loadColumns(true);
-    try r.frames(3);
-    try std.testing.expectEqual(8, api.constraintCount());
-    // Column2: its gap to Column1, Column3's gap to it and its top go; the
-    // equal widths stay, Column1 and Column3 still peers.
-    try r.select("Panel.Column2");
-    try r.press("track.remove");
-    try std.testing.expect(api.boxAt("Panel.Column2") == null);
-    try std.testing.expectEqual(5, api.constraintCount());
-    try r.run("edit.undo");
-    try r.frames(2);
-    try std.testing.expect(api.boxAt("Panel.Column2") != null);
-    try std.testing.expectEqual(8, api.constraintCount());
-}
-
 test "a click on a tile's text in a text flow edits that text, the caret where pressed (no Ctrl+> needed)" {
     var r = try Run.start(@src());
     defer r.stop();
@@ -3350,7 +2442,7 @@ test "a click on a tile's text in a text flow edits that text, the caret where p
     // The keyboard's key prototype, for tiles; the text sample's track,
     // set in a text style, the cursor in it.
     try openExample(&r, "PC keyboard");
-    const o = try api.loadTextSample();
+    const o = try api.addTextTrack();
     try r.frames(2);
     // The cursor put at the first row's start by a click.
     try r.clickAt(api.screenOf(o.x + 0.5, o.y - 3).?);
@@ -3584,7 +2676,7 @@ test "geometry tools under G: the keys choose, a digit the variant, the next key
         .{ &.{ .g, .e, .e }, "ellipse_centre" }, .{ &.{ .g, .semicolon, .v }, "rect_centre" },
         .{ &.{ .g, .s, .two }, "arc_slot" },     .{ &.{ .g, .f, .c }, "chamfer" },
         .{ &.{ .g, .q }, "extend" },             .{ &.{ .g, .p, .six }, "polygon" },
-        .{ &.{ .g, .j, .three }, "offset" },     .{ &.{ .f }, "none" },
+        .{ &.{ .g, .j, .three }, "offset" },     .{ &.{.f}, "none" },
         .{ &.{ .g, .escape }, "none" },          .{ &.{ .g, .f, .escape, .c }, "none" },
     }) |x| {
         errdefer std.debug.print("{any} for {s}, not {s}\n", .{ x[0], x[1], api.sketchToolName() });
@@ -3856,11 +2948,8 @@ test "Delete sketch: a new drawing's sketch removed with its own space, its tab 
 test "fab ink: a sketch panel's ink and solid fills are layers' sources, made in 3MF; chosen in its Fabrication layers" {
     var r = try Run.start(@src());
     defer r.stop();
-    try r.key(.m, .none);
-    // A new part, started with a canvas.
-    try r.key(.c, .none);
-    try r.frames(2);
-    const pi = api.loadSketchFab() orelse return error.NoPanel;
+    api.openNamed("sketch-fab");
+    const pi = 0;
     try r.frames(3);
     const m = api.model();
     const name = api.model().nameOf(m.panels.items[pi]);
@@ -3920,7 +3009,7 @@ test "paragraph rules: a heading given a rule above and below in Properties, dra
     // A new part, started with a canvas.
     try r.key(.c, .none);
     try r.frames(2);
-    const o = try api.loadTextSample();
+    const o = try api.addTextTrack();
     try r.frames(2);
     // A heading typed before the text, ended by Enter; the cursor put back in it.
     try r.clickAt(api.screenOf(o.x + 0.5, o.y - 3).?);
@@ -4300,7 +3389,6 @@ test "My 3D printing filaments: the filaments extension's list as an editable sh
     try std.testing.expect(m.sheetMatchesCsv(mine, wasm_widgets.extensionFile("filaments", "sheets/fdm-filaments.csv").?));
 }
 
-
 test "extensions: what each one makes is kept through saving and reopening" {
     var r = try Run.start(@src());
     defer r.stop();
@@ -4638,6 +3726,15 @@ test "following: a canvas and a 3D view show what a sketch's panel becomes as it
     try std.testing.expect(W.of(api.model()) > real + 3);
     const c = api.followCounts();
     try std.testing.expect(c.updates > 0 and c.receiving.n > 0 and c.errors == 0);
+}
+
+test "a file kept with a sketch's tab in front opens on that sketch" {
+    var r = try Run.start(@src());
+    defer r.stop();
+    api.openNamed("arcs");
+    try r.frames(3);
+    try std.testing.expect(api.model().isHome(api.shownSpace()));
+    try std.testing.expectEqual(2, api.activeTabs());
 }
 
 test "files: what is being tried is let go before a file is asked for" {

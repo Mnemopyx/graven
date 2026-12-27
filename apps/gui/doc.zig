@@ -391,9 +391,6 @@ pub var sk_an_rev: u64 = 0;
 /// Double-click: the last pick, when and on which sketch.
 pub var sk_last_pick: ?struct { ref: sketch_session.SketchRef, ns: i128 } = null;
 
-/// A sample's sketch space to open and edit at the next frame.
-pub var sample_edit_home: ?usize = null;
-
 /// A sketch's own space whose tabs close at the next frame's start.
 pub var close_home: ?usize = null;
 

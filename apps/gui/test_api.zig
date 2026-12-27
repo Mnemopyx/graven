@@ -14,7 +14,6 @@ const Model = layout.Model;
 const Parent = layout.model.Parent;
 const constrain = layout.constrain;
 const app = @import("main.zig");
-const samples = @import("samples.zig");
 const sheet_view = @import("sheet/root.zig");
 const manufacture_view = @import("manufacture_view.zig");
 const eq_edit = @import("eq_edit.zig");
@@ -22,6 +21,7 @@ const ribbon_pane = @import("ribbon_pane.zig");
 const browser_pane = @import("browser_pane.zig");
 const canvas_dims = @import("canvas/dims.zig");
 const doc = @import("doc.zig");
+const canvas_view = @import("canvas/view.zig");
 const writing = @import("writing.zig");
 const laying = @import("laying.zig");
 const signals = @import("signals.zig");
@@ -522,8 +522,6 @@ pub const testing_api = struct {
     pub fn contextName() []const u8 {
         return @tagName(doc.state.context);
     }
-    /// Adds the text sample (a track of three rows, two holding content)
-    /// on the shown canvas, as GRAVEN_SAMPLE=text does; where it starts.
     /// The paragraph rules placed in the parent shown.
     pub fn placedRules() usize {
         const p = app.shownParent() orelse return 0;
@@ -538,25 +536,34 @@ pub const testing_api = struct {
         for (pl.labels, out) |l, *o| o.* = l.box;
         return out;
     }
-    pub fn loadTextSample() !geom.Point {
-        return app.loadText();
+    /// The example named `name` opened (`openNamed`).
+    pub fn openNamed(name: []const u8) void {
+        app.openNamed(name);
     }
-    /// The columns sample (GRAVEN_SAMPLE=columns): three text columns in
-    /// a panel and two construction lines, constrained or not.
-    /// The sketch panel sample made as a plate (GRAVEN_SAMPLE=sketch-fab):
-    /// its ring's ink, a solid fill round its hole, and fabrication layers
-    /// taking them; the panel's index.
-    pub fn loadSketchFab() ?usize {
-        samples.sample_fab = true;
-        defer samples.sample_fab = false;
-        samples.loadSketchPanelSample();
-        return switch (doc.state.context) {
-            .panel => |pi| pi,
-            else => null,
+    /// A track of three rows on the shown canvas, right of what it holds:
+    /// text, an equation and text in the first two, the cursor in it; where
+    /// it starts (its first row's top left).
+    pub fn addTextTrack() !geom.Point {
+        const pi = app.shownParent() orelse return error.NoCanvas;
+        const held = canvas_view.spaceExtents();
+        const at: geom.Point = if (held.isEmpty()) .{ .x = 0, .y = 30 } else .{ .x = held.x1 + 20, .y = held.y1 };
+        const style = try app.labelStyle();
+        const pitch = 6;
+        const r = try app.act(.addTracks, .{ pi, .{ .name = "Text", .origin = at, .style = style, .count = 3, .length = 60.0 / @as(f64, pitch), .pitch = pitch } });
+        const runs = [_]layout.model.Run{
+            .{ .content = "A circle of diameter $d$ has area " },
+            .{ .content = "A = \\frac{\\pi d^2}{4}", .equation = true },
+            .{ .content = " in $\\mathrm{mm}^2$." },
         };
-    }
-    pub fn loadColumns(constrained: bool) !void {
-        return samples.loadColumnsSampleWith(constrained);
+        for (runs, 0..) |piece, k| {
+            var of = piece;
+            of.style = doc.state.model.refFor(layout.model.TextStyle, style);
+            try app.act(.insertRun, .{ pi, r, k, of });
+        }
+        doc.state.context = .{ .region = .{ .parent = pi, .region = r } };
+        writing.put(.{ .parent = pi, .region = r, .index = 1 });
+        doc.state.view.fit = .{ .x0 = at.x - 5, .y0 = at.y - 25, .x1 = at.x + 65, .y1 = at.y + 5 };
+        return at;
     }
     pub fn objectsMenuOpen() bool {
         return canvas_pointer.constrain_objects_menu;

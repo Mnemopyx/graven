@@ -21,7 +21,6 @@ const words = @import("words.zig");
 const refId = layout.model.refId;
 const skl = layout.model.sketch_;
 const glyphic = @import("graven_glyphic");
-const text_sample = @import("text_sample.zig");
 const desktop = @import("desktop.zig");
 const ghost_pane = @import("ghost.zig");
 const tips = @import("tips.zig");
@@ -90,7 +89,6 @@ const project_tool = @import("view3d/project_tool.zig");
 const faces3d = @import("view3d/faces.zig");
 const ref_planes = @import("view3d/ref_planes.zig");
 const shade3d = @import("view3d/shade3d.zig");
-const samples = @import("samples.zig");
 const test_api = @import("test_api.zig");
 const gen_objects = @import("gen_objects.zig");
 const placed_models = @import("placed_models.zig");
@@ -1957,35 +1955,6 @@ const PanelSvg = struct {
     }
 };
 
-/// Adds the text sample (a track of text with an equation in it) to the
-/// shown space's canvas, right of what it holds, with the cursor in it;
-/// where its track starts (its first row's top left).
-pub fn loadText() !geom.Point {
-    const pi = shownParent() orelse return error.NoCanvas;
-    const held = canvas_view.spaceExtents();
-    const at: geom.Point = if (held.isEmpty()) .{ .x = 0, .y = 30 } else .{ .x = held.x1 + 20, .y = held.y1 };
-    const r = try text_sample.build(&doc.state.model, pi, try labelStyle(), at);
-    try doc.hist.snapshot(&doc.state.model);
-    doc.state.context = .{ .region = .{ .parent = pi, .region = r } };
-    writing.put(.{ .parent = pi, .region = r, .index = 1 });
-    doc.state.view.fit = .{ .x0 = at.x - 5, .y0 = at.y - 25, .x1 = at.x + 65, .y1 = at.y + 5 };
-    return at;
-}
-
-/// GRAVEN_SAMPLE=typography: two tracks of the same words, ligatures off
-/// and on, on the shown canvas; the cursor in the second, after "cafe" and
-/// its accent.
-fn loadTypography() !void {
-    const pi = shownParent() orelse return error.NoCanvas;
-    const at: geom.Point = .{ .x = 0, .y = 10 };
-    const rs = try text_sample.buildTypography(&doc.state.model, pi, at);
-    try doc.hist.snapshot(&doc.state.model);
-    doc.state.context = .{ .region = .{ .parent = pi, .region = rs[1] } };
-    // "office affluent fjord: cafe" then U+0301 (2 bytes).
-    writing.put(.{ .parent = pi, .region = rs[1], .index = 0, .offset = 29 });
-    doc.state.view.fit = .{ .x0 = at.x - 5, .y0 = at.y - 30, .x1 = at.x + 145, .y1 = at.y + 26 };
-}
-
 /// Where prototype `id` is in the document's list, for dropdowns; 0 when
 /// it is none of them.
 /// The ID of space `si` (by position); `.none` without spaces (a
@@ -2763,149 +2732,13 @@ fn frame() !dvui.App.Result {
         sketch_session.newSketchInOwnSpace();
         sketch_session.followHome();
     }
-    if (doc.sample_edit_home) |home| {
-        doc.sample_edit_home = null;
-        sketch_session.openHome(home);
-        sketch_session.followHome();
-        // The deck's card face: its picture chosen.
-        if (samples.sample_pick_picture) if (sketch_session.skItem()) |it| {
-            samples.sample_pick_picture = false;
-            const pics = skl.library.pictures(it.sketch, dvui.currentWindow().arena()) catch &.{};
-            if (pics.len > 0) sketch_select.skSelectObject(it.sketch, pics[0], false, null);
-        };
-    }
-    if (samples.sample_keycap_sketch) {
-        // GRAVEN_SAMPLE=keycap-sketch: the PC keyboard; a new sketch in
-        // its own space with the DSA 1u cap's top face and its foot as
-        // external geometry, the top chosen (Properties shows the object
-        // and the faces to add).
-        samples.sample_keycap_sketch = false;
-        sketch_session.newSketchInOwnSpace();
-        sketch_session.followHome();
-        if (doc.sketch_edit != null) if (doc.state.model.reference3dByName("DSA 1u")) |ri| {
-            sketch_external.sk_ext_ref = ri;
-            if (sketch_external.refFaces(ri)) |faces| {
-                const ups = sketch_external.upFaces(dvui.currentWindow().arena(), faces);
-                if (ups.len > 0) {
-                    // The foot as construction; the dish (one closed
-                    // path) as the sketch's profile.
-                    sketch_tools.sk_construction = true;
-                    sketch_external.skAddExternalFace(ups[ups.len - 1]);
-                    sketch_tools.sk_construction = false;
-                    const dish = for (ups) |fi| {
-                        if (faces[fi].surface == .sphere) break fi;
-                    } else ups[0];
-                    sketch_external.skAddExternalFace(dish);
-                    if (sketch_session.skItem()) |it| {
-                        const n = it.sketch.geometry.items.len;
-                        if (n > 0) sketch_select.skClickSelect(.{ .curve = @intCast(n - 1) }, false);
-                    }
-                }
-            }
-        };
-        // GRAVEN_SAMPLE=keycap-tile: that sketch then applied to the key
-        // prototype, one size, placed from its tiles' centres.
-        if (samples.sample_keycap_tile) if (doc.sketch_edit) |r| {
-            samples.sample_keycap_tile = false;
-            const index = r.sketch;
-            sketch_session.finishSketch();
-            for (doc.state.model.prototypes.items) |pr| if (std.mem.eql(u8, doc.state.model.nameOf(pr), "key")) {
-                if (act(.applySketch, .{ pr.id, index, "", "", geom.Point{ .x = 0, .y = 0 } })) {
-                    actV(.setPrototypeSketchCentred, .{ pr.id, true });
-                    doc.state.context = .{ .prototype = pr.id };
-                } else |err| tell(tile_sketch.applyError(err));
-                break;
-            };
-        };
+    // GRAVEN_SKETCH_EDIT=1: the document's first sketch opened in its own
+    // space, once.
+    if (!env_sketch_done and env_sheet_frames >= 5) {
+        env_sketch_done = true;
+        if (platform.env("GRAVEN_SKETCH_EDIT") != null and doc.state.model.sketches.items.len > 0) open_sketch_pending = 0;
     }
     ref_planes.samplePoll();
-    if (samples.sample_sketch_space) {
-        samples.sample_sketch_space = false;
-        sketch_session.newSketchInOwnSpace();
-        sketch_session.followHome();
-        if (doc.sketch_edit != null) {
-            _ = sketch_session.skEdit(.{ .circle = .{ .c = .{ .x = 0, .y = 0 }, .r = 12 } });
-            _ = sketch_session.skEdit(.{ .circle = .{ .c = .{ .x = 0, .y = 0 }, .r = 5 } });
-        }
-    }
-    if (samples.sample_objects) {
-        // GRAVEN_SAMPLE=objects: a pentagon and a polar array as composite
-        // objects in a new sketch; a side of the pentagon selected, so
-        // Properties shows the object (GRAVEN_OBJECT_SIDES: its sides then
-        // changed, as from Properties).
-        samples.sample_objects = false;
-        sketch_session.newSketchInOwnSpace();
-        sketch_session.followHome();
-        if (doc.sketch_edit != null) {
-            if (sketch_session.skEdit(.{ .polygon = .{ .c = .{ .x = -18, .y = 0 }, .corner = .{ .x = -18, .y = 12 }, .sides = 5 } })) |side| sketch_select.skClickSelect(.{ .curve = side }, false);
-            _ = sketch_session.skEdit(.{ .array = .{ .polar = true, .at = .{ .x = 18, .y = 0 }, .to = .{ .x = 18, .y = 12 }, .cols = 8, .rows = 2 } });
-            if (platform.env("GRAVEN_OBJECT_SIDES")) |v| {
-                const n = std.fmt.parseFloat(f64, v) catch 5;
-                if (sketch_session.skItem()) |it| if (skSelectedObject(it)) |obj| {
-                    _ = sketch_session.skEdit(.{ .object_prop = .{ .object = obj, .name = "sides", .value = n } });
-                };
-                doc.sk_sel.clearRetainingCapacity();
-                if (sketch_session.skItem()) |it| for (it.sketch.geometry.items, 0..) |g, gi| {
-                    if (!g.removed and g.kind == .segment and !g.construction and skl.composite.objectOf(it.sketch, @intCast(gi)) != null) {
-                        sketch_select.skClickSelect(.{ .curve = @intCast(gi) }, false);
-                        break;
-                    }
-                };
-            }
-        }
-    }
-    if (samples.sample_tessellation) {
-        samples.sample_tessellation = false;
-        samples.loadTessellationSample();
-    }
-    if (samples.sample_dial) {
-        samples.sample_dial = false;
-        samples.loadDialSample();
-    }
-    if (samples.sample_nameplate) {
-        samples.sample_nameplate = false;
-        loadNameplateStarter();
-    }
-    if (guide_starter) |ci| {
-        guide_starter = null;
-        makeGuideStarter(ci);
-    }
-    if (samples.sample_round_rect) {
-        samples.sample_round_rect = false;
-        samples.loadRoundRectSample();
-    }
-    if (samples.sample_slots) {
-        samples.sample_slots = false;
-        samples.loadSlotsSample();
-    }
-    if (samples.sample_builder) {
-        samples.sample_builder = false;
-        samples.loadBuilderSample();
-    }
-    if (samples.sample_symmetry) {
-        samples.sample_symmetry = false;
-        samples.loadSymmetrySample();
-    }
-    if (samples.sample_sketch_text) {
-        samples.sample_sketch_text = false;
-        samples.loadSketchTextSample();
-    }
-    if (samples.sample_trim) {
-        samples.sample_trim = false;
-        samples.loadTrimSample();
-    }
-    if (samples.sample_fillets) {
-        samples.sample_fillets = false;
-        samples.loadFilletsSample();
-    }
-    if (samples.sample_ellipses) {
-        samples.sample_ellipses = false;
-        samples.loadEllipsesSample();
-    }
-    if (samples.sample_bezier) {
-        samples.sample_bezier = false;
-        samples.loadBezierSample();
-    }
     // New sketch from the canvas's key or button: made here, between
     // frames, so its tab opens (made amid the canvas's events, the tab
     // was taken back).
@@ -2921,26 +2754,6 @@ fn frame() !dvui.App.Result {
     if (open_sketch_pending) |ski| {
         open_sketch_pending = null;
         if (act(.homeSpace, .{ski})) |home| sketch_session.openHome(home) else |_| tell("The sketch's own space was not made. ");
-    }
-    if (samples.sample_sigils) {
-        samples.sample_sigils = false;
-        samples.loadSigilsSample();
-    }
-    if (samples.sample_wires) {
-        samples.sample_wires = false;
-        samples.loadWiresSample();
-    }
-    if (samples.sample_circles) {
-        samples.sample_circles = false;
-        samples.loadCirclesSample();
-    }
-    if (samples.sample_sketch_transforms) {
-        samples.sample_sketch_transforms = false;
-        samples.loadSketchTransformsSample();
-    }
-    if (samples.sample_arcs) {
-        samples.sample_arcs = false;
-        samples.loadArcsSample();
     }
     // GRAVEN_TRACK_TURN=degrees: every track of the sample turned so, once
     // it has some (track rotation to look at).
@@ -2992,8 +2805,6 @@ fn frame() !dvui.App.Result {
             // What the environment asks for at once is for it.
             for ([_][*:0]const u8{ "GRAVEN_FIGURE", "GRAVEN_IMPORT_SHEET", "GRAVEN_IMPORT_TEXT", "GRAVEN_IMAGE", "GRAVEN_MODEL" }) |v| if (platform.env(v) != null) files.finish();
         }
-        // GRAVEN_SAMPLE=hp15c or keyboard: a new canvas with that sample, for
-        // trying the app (and its tests) without the menus.
         exact_text = platform.env("GRAVEN_EXACT_TEXT") != null;
         // GRAVEN_FONTS_WINDOW set: the Fonts window opens at start.
         if (platform.env("GRAVEN_FONTS_WINDOW") != null) fontwin.open = true;
@@ -3007,89 +2818,10 @@ fn frame() !dvui.App.Result {
         if (platform.env("GRAVEN_DUMP_OUTLINES")) |v| dump_path = v;
         if (platform.env("GRAVEN_TEXT_GAMMA")) |v| glyphs.gamma = std.fmt.parseFloat(f64, v) catch glyphs.gamma;
         if (platform.env("GRAVEN_TEXT_DARKEN")) |v| glyphs.darken = std.fmt.parseFloat(f64, v) catch glyphs.darken;
+        // GRAVEN_SAMPLE=hp15c: that example opened as an untitled copy, by
+        // its file's name in examples/ or examples/features/.
         if (platform.env("GRAVEN_SAMPLE")) |which| {
-            if (canvas_prompt) createCanvas(.mm);
-            // The two keyboards are example files (examples/, from the
-            // repository's root), opened as untitled copies.
-            if (std.mem.eql(u8, which, "hp15c")) samples.openNow("examples/hp15c.gnf") else if (std.mem.eql(u8, which, "keyboard")) samples.openNow("examples/pc-keyboard.gnf") else if (std.mem.eql(u8, which, "text")) _ = loadText() catch {} else if (std.mem.eql(u8, which, "sketch")) samples.loadSketchSample() else if (std.mem.eql(u8, which, "diameters")) samples.loadDiametersSample() else if (std.mem.eql(u8, which, "sketch-panel")) samples.loadSketchPanelSample() else if (std.mem.eql(u8, which, "sketch-texts")) {
-                samples.sample_texts = true;
-                samples.loadSketchPanelSample();
-            } else if (std.mem.eql(u8, which, "interface")) {
-                samples.loadInterfaceSample();
-            } else if (std.mem.eql(u8, which, "connections")) {
-                samples.sample_connections = true;
-                samples.loadSketchPanelSample();
-            } else if (std.mem.eql(u8, which, "sketch-fab")) {
-                samples.sample_fab = true;
-                samples.loadSketchPanelSample();
-            } else if (std.mem.eql(u8, which, "drawing-panel")) samples.loadDrawingPanelSample() else if (std.mem.eql(u8, which, "transforms")) samples.loadTransformsSample() else if (std.mem.eql(u8, which, "faults")) samples.loadFaultsSample() else if (std.mem.eql(u8, which, "sequence")) samples.loadSequenceSample() else if (std.mem.eql(u8, which, "array")) samples.loadArraySample() else if (std.mem.eql(u8, which, "sketch-space")) {
-                samples.sample_sketch_space = true;
-            } else if (std.mem.eql(u8, which, "keycap-sketch") or std.mem.eql(u8, which, "keycap-tile")) {
-                samples.openNow("examples/pc-keyboard.gnf");
-                samples.sample_keycap_sketch = true;
-                samples.sample_keycap_tile = std.mem.eql(u8, which, "keycap-tile");
-            } else if (std.mem.eql(u8, which, "following")) {
-                samples.loadFollowingSample();
-            } else if (std.mem.eql(u8, which, "objects")) {
-                samples.sample_objects = true;
-            } else if (std.mem.eql(u8, which, "tessellation")) {
-                samples.sample_tessellation = true;
-            } else if (std.mem.eql(u8, which, "unhandled")) {
-                samples.openNow("examples/eurorack.gnf");
-                samples.addUnhandledObjects();
-            } else if (std.mem.eql(u8, which, "eurorack")) {
-                samples.loadEurorackSample();
-            } else if (std.mem.eql(u8, which, "grid-fill")) {
-                samples.loadGridFillSample();
-            } else if (std.mem.eql(u8, which, "hex-tiles")) {
-                samples.loadHexTilesSample();
-            } else if (std.mem.eql(u8, which, "deck")) {
-                samples.loadDeckSample();
-            } else if (std.mem.eql(u8, which, "deeds")) {
-                samples.loadDeedsSample();
-            } else if (std.mem.eql(u8, which, "board")) {
-                samples.loadBoardSample();
-            } else if (std.mem.eql(u8, which, "pieces")) {
-                samples.loadPiecesSample();
-            } else if (std.mem.eql(u8, which, "rulebook")) {
-                samples.loadRulebookSample();
-            } else if (std.mem.eql(u8, which, "money")) {
-                samples.loadMoneySample();
-            } else if (std.mem.eql(u8, which, "outlines")) {
-                samples.loadOutlinesSample();
-            } else if (std.mem.eql(u8, which, "faces")) {
-                samples.loadFacesSample();
-            } else if (std.mem.eql(u8, which, "dial")) {
-                samples.sample_dial = true;
-            } else if (std.mem.eql(u8, which, "round-rect")) {
-                samples.sample_round_rect = true;
-            } else if (std.mem.eql(u8, which, "slots")) {
-                samples.sample_slots = true;
-            } else if (std.mem.eql(u8, which, "builder")) {
-                samples.sample_builder = true;
-            } else if (std.mem.eql(u8, which, "symmetry")) {
-                samples.sample_symmetry = true;
-            } else if (std.mem.eql(u8, which, "sketch-text")) {
-                samples.sample_sketch_text = true;
-            } else if (std.mem.eql(u8, which, "trim")) {
-                samples.sample_trim = true;
-            } else if (std.mem.eql(u8, which, "fillets")) {
-                samples.sample_fillets = true;
-            } else if (std.mem.eql(u8, which, "ellipses")) {
-                samples.sample_ellipses = true;
-            } else if (std.mem.eql(u8, which, "bezier")) {
-                samples.sample_bezier = true;
-            } else if (std.mem.eql(u8, which, "sigils")) {
-                samples.sample_sigils = true;
-            } else if (std.mem.eql(u8, which, "wires")) {
-                samples.sample_wires = true;
-            } else if (std.mem.eql(u8, which, "sketch-transforms")) {
-                samples.sample_sketch_transforms = true;
-            } else if (std.mem.eql(u8, which, "circles")) {
-                samples.sample_circles = true;
-            } else if (std.mem.eql(u8, which, "arcs")) {
-                samples.sample_arcs = true;
-            } else if (std.mem.eql(u8, which, "columns")) samples.loadColumnsSample() catch {} else if (std.mem.eql(u8, which, "columns-free")) samples.loadColumnsSampleWith(false) catch {} else if (std.mem.eql(u8, which, "flow-turned")) samples.loadFlowTurned() catch {} else if (std.mem.eql(u8, which, "typography")) loadTypography() catch {} else if (std.mem.eql(u8, which, "shapes")) samples.loadShapesSample() catch {} else if (std.mem.eql(u8, which, "holes")) samples.loadHolesSample() catch |e| std.debug.print("holes: {s}\n", .{@errorName(e)});
+            openNamed(which);
         }
         // GRAVEN_GUIDE_CHAPTER=n: the board-game guide's nth chapter
         // started (its project made), the Guide pane open.
@@ -3103,7 +2835,7 @@ fn frame() !dvui.App.Result {
             if (canvas_prompt and n >= 1 and n <= use_cases.all.len) openUseCase(n - 1);
             // GRAVEN_GUIDE=0: its steps not shown (for pictures of it).
             if (platform.env("GRAVEN_GUIDE")) |g| if (std.mem.eql(u8, g, "0")) {
-                guide = null;
+                guide_wanted = null;
             };
         }
         // GRAVEN_FIGURE=file.svg: that drawing imported as a figure, made
@@ -3197,7 +2929,7 @@ fn frame() !dvui.App.Result {
         }
         // GRAVEN_WORK_AREA=x0,y0,x1,y1: a frame with that boundary (mm),
         // the canvas's panels moved into it, shown (the work area check).
-        if (platform.env("GRAVEN_WORK_AREA")) |v| samples.sampleWorkArea(v);
+        if (platform.env("GRAVEN_WORK_AREA")) |v| workAreaAsked(v);
         // GRAVEN_VIEW=cx,cy,ppm: the view's centre (mm) and zoom (px/mm).
         if (platform.env("GRAVEN_VIEW")) |v| {
             var it = std.mem.splitScalar(u8, v, ',');
@@ -4130,6 +3862,36 @@ pub fn openExample(path: []const u8) void {
     openAs(path, .example, null);
 }
 
+/// GRAVEN_WORK_AREA: a frame "Work area" bounded by `v` (x0,y0,x1,y1 mm)
+/// holding the canvas's panels, shown.
+fn workAreaAsked(v: []const u8) void {
+    var it = std.mem.splitScalar(u8, v, ',');
+    var c: [4]f64 = undefined;
+    for (&c) |*x| x.* = std.fmt.parseFloat(f64, it.next() orelse return) catch return;
+    const f = act(.addFrame, .{ @as([]const u8, "Work area"), @as(?geom.Box, .{ .x0 = c[0], .y0 = c[1], .x1 = c[2], .y1 = c[3] }) }) catch return;
+    var ids: std.ArrayList(layout.model.ObjectId) = .empty;
+    const cv = doc.state.model.canvasIndex() orelse return;
+    for (doc.state.model.panels.items) |pn| if (layout.model.refId(pn.space) == spaceId(cv)) ids.append(doc.state.gpa, pn.id) catch {};
+    if (ids.items.len > 0) _ = act(.moveToSpace, .{ @as([]const layout.model.ObjectId, ids.items), f }) catch {};
+    doc.shown_space = f;
+    doc.state.context = .{ .space = f };
+    doc.state.view.fit = .{ .x0 = c[0] - 20, .y0 = c[1] - 20, .x1 = c[2] + 20, .y1 = c[3] + 20 };
+}
+
+/// The example named `name` (its file's name, in examples/ or
+/// one of its folders) opened here and now, as an untitled copy: at start
+/// and in tests.
+pub fn openNamed(name: []const u8) void {
+    var buf: [256]u8 = undefined;
+    const path = for ([_][]const u8{ "examples", "examples/features", "examples/starters" }) |dir| {
+        const p = std.fmt.bufPrint(&buf, "{s}/{s}" ++ doc_ext, .{ dir, name }) catch return;
+        std.Io.Dir.cwd().access(dvui.io, p, .{}) catch continue;
+        break p;
+    } else return std.log.err("no example named \"{s}\" in examples/, its features/ or its starters/", .{name});
+    openExample(path);
+    files.finish();
+}
+
 /// The document at `path` read off the event thread, then made the one
 /// open; `said` in place of "Opened."
 fn openAs(path: []const u8, what: Opening.What, said: ?[]const u8) void {
@@ -4243,6 +4005,8 @@ const Opening = struct {
     }
 
     pub fn refused(w: *Opening, _: *files.Job, why: []const u8) void {
+        // No steps for what did not open.
+        if (w.what == .example) guide_wanted = null;
         tell(if (w.what == .example and std.mem.eql(u8, why, "That file could not be read. "))
             "The example is not there: Graven looks for it in examples/, from where it was started. "
         else
@@ -4456,6 +4220,9 @@ fn install(opened: *history.Opened, path: ?[]const u8, came: *Came) void {
     doc.hist.deinit();
     doc.hist = opened.history;
     canvas_prompt = false;
+    // The steps are for the document they came with.
+    guide = guide_wanted;
+    guide_wanted = null;
     doc.shown_space = 0;
     doc.shown_space = doc.state.model.canvasIndex() orelse 0;
     doc.state.context = if (doc.state.model.spaces.items.len > 0) .{ .space = doc.shown_space } else .worksheet;
@@ -6259,7 +6026,7 @@ fn overlays() !void {
         redraw.acted();
         showExtension(wasm_widgets.chosen);
         // GRAVEN_PROJECT=1: a sketch projected into the placed object.
-        if (platform.env("GRAVEN_PROJECT")) |v| if (v.len > 0 and !std.mem.eql(u8, v, "0")) samples.projectionSample(v);
+        if (platform.env("GRAVEN_PROJECT")) |v| if (v.len > 0 and !std.mem.eql(u8, v, "0")) ref_planes.projectAsked(v);
     }
     if (settings_pending) |sec| if (env_sheet_frames >= 5) {
         settings_pending = null;
@@ -7809,6 +7576,10 @@ fn loadViews(bytes: []const u8) void {
         } else view_slots[i] = .{ .view = look, .space = targetSpace(v.target) };
     }
     doc.canvas_owner = owner;
+    // The context is in the space shown: the canvas's would take the view
+    // back to it (a file kept with a sketch's tab in front opened on the
+    // canvas instead).
+    if (owner != docviews.none) doc.state.context = workspaceContext();
 }
 
 /// A view's tab label: its space's or sheet's name (numbered when two
@@ -8830,6 +8601,7 @@ var env_part_done = false;
 var env_program_done = false;
 var env_play_pending = false;
 var env_view3d_done = false;
+var env_sketch_done = false;
 var env_press_done = false;
 var env_plan_write_done = false;
 var env_plan_check_done = false;
@@ -13699,191 +13471,6 @@ pub var plink_col: [128]u8 = undefined;
 var sk_floor_buf: [160]u8 = undefined;
 var sk_floor_told: ?[2]f64 = null;
 
-/// GRAVEN_SAMPLE=deck: a deck of cards from a build sheet. A 63 × 88 mm
-/// card prototype with a title and a value, a sheet of seven rows with
-/// their quantities (ten cards), the cards in a region on the canvas and
-/// the sheet open beside.
-/// Starward Estates' face (Travis, 7 Dec 2026): Jost, a geometric sans in
-/// the 1930s-to-60s spirit, `weight` its style ("Regular", "Medium",
-/// "SemiBold"), SemiBold its bold. From fonts/ (scripts/fetch-fonts.py).
-pub fn starwardFace(style: layout.model.StyleId, weight: []const u8) void {
-    _ = act(.setStyleFace, .{ style, "text", @as(?layout.model.FontName, .{ .family = "Jost", .style = weight }) }) catch {};
-    _ = act(.setStyleFace, .{ style, "bold", @as(?layout.model.FontName, .{ .family = "Jost", .style = "SemiBold" }) }) catch {};
-}
-
-/// GRAVEN_SAMPLE=deeds: a deck of title deeds (plan 3, original names):
-/// a band across each deed's top in its colour group's colour (a colour
-/// slot, "band", set by the build sheet's band column), its title white
-/// on it, its rent in the group's colour; the station row a prototype
-/// of its own (its band at the foot), named by the sheet's design column.
-/// Starward Estates' title deeds (an original game: its own names): 16
-/// lots in eight colour groups of two, four launch stations and two
-/// utilities (drawn as stations).
-const StarwardDeed = struct {
-    name: []const u8,
-    price: u32,
-    band: []const u8,
-    station: bool = false,
-
-    /// Its title's colour on its band: dark ink on the light 1960s colours
-    /// (pink, yellow, gold, orange, turquoise), white on the deep ones,
-    /// whichever reads with more contrast.
-    pub fn ink(d: StarwardDeed) []const u8 {
-        const dark = [_][]const u8{ "#F4B8C5", "#F2D65A", "#DA9A21", "#E25A1C", "#4FA3A5" };
-        for (dark) |c| if (std.mem.eql(u8, c, d.band)) return "#1d1d1b";
-        return "#ffffff";
-    }
-
-    /// Its rent, then with 1 to 4 domes and a tower (0: none).
-    pub fn rents(d: StarwardDeed) [6]u32 {
-        if (d.station) return .{ d.price / 8, 0, 0, 0, 0, 0 };
-        const r = @max(2, d.price / 15);
-        return .{ r, 5 * r, 15 * r, 40 * r, 55 * r, 70 * r };
-    }
-};
-
-pub const starward_deeds = [_]StarwardDeed{
-    .{ .name = "Crater Row", .price = 60, .band = "#F4B8C5" },
-    .{ .name = "Dust Basin", .price = 80, .band = "#F4B8C5" },
-    .{ .name = "Orbit Avenue", .price = 100, .band = "#F2D65A" },
-    .{ .name = "Comet Court", .price = 120, .band = "#F2D65A" },
-    .{ .name = "Nebula Drive", .price = 140, .band = "#DA9A21" },
-    .{ .name = "Aurora Lane", .price = 160, .band = "#DA9A21" },
-    .{ .name = "Starlight Strip", .price = 180, .band = "#E25A1C" },
-    .{ .name = "Sunspot Square", .price = 200, .band = "#E25A1C" },
-    .{ .name = "Red Giant Road", .price = 220, .band = "#B11E2B" },
-    .{ .name = "Mars Gate", .price = 240, .band = "#B11E2B" },
-    .{ .name = "Satellite Terrace", .price = 260, .band = "#6B7B2B" },
-    .{ .name = "Halo Heights", .price = 280, .band = "#6B7B2B" },
-    .{ .name = "Biodome Gardens", .price = 300, .band = "#4FA3A5" },
-    .{ .name = "Terraform Park", .price = 320, .band = "#4FA3A5" },
-    .{ .name = "Zenith Plaza", .price = 350, .band = "#3D6FA8" },
-    .{ .name = "Galaxy Boulevard", .price = 400, .band = "#3D6FA8" },
-    .{ .name = "Polar Launch Station", .price = 200, .band = "#1d1d1b", .station = true },
-    .{ .name = "Equator Launch Station", .price = 200, .band = "#1d1d1b", .station = true },
-    .{ .name = "Lunar Launch Station", .price = 200, .band = "#1d1d1b", .station = true },
-    .{ .name = "Deep Space Station", .price = 200, .band = "#1d1d1b", .station = true },
-    .{ .name = "Solar Array", .price = 150, .band = "#5a6b7a", .station = true },
-    .{ .name = "Ice Mine", .price = 150, .band = "#5a6b7a", .station = true },
-};
-
-/// A space of the Starward Estates board: its row name, the deed it
-/// names (its title, price and colour read through from the deed's row),
-/// or a title of its own, and which kind of space it is.
-const BoardSpace = struct { key: []const u8, deed: []const u8 = "", title: []const u8 = "", kind: []const u8 = "Board lot" };
-
-/// The board, clockwise from Launch (the bottom right corner): seven
-/// spaces a side between the corners.
-pub const starward_board = [_]BoardSpace{
-    .{ .key = "Launch", .title = "LAUNCH: collect 200 cr as you pass", .kind = "Board corner" },
-    .{ .key = "Crater Row", .deed = "Crater Row" },
-    .{ .key = "Transmission 1", .title = "Transmission", .kind = "Board event" },
-    .{ .key = "Dust Basin", .deed = "Dust Basin" },
-    .{ .key = "Fuel Levy", .title = "Fuel Levy: pay 200 cr", .kind = "Board event" },
-    .{ .key = "Polar Launch Station", .deed = "Polar Launch Station", .kind = "Board station" },
-    .{ .key = "Orbit Avenue", .deed = "Orbit Avenue" },
-    .{ .key = "Comet Court", .deed = "Comet Court" },
-    .{ .key = "Quarantine Dock", .title = "QUARANTINE DOCK (just docking)", .kind = "Board corner" },
-    .{ .key = "Nebula Drive", .deed = "Nebula Drive" },
-    .{ .key = "Solar Array", .deed = "Solar Array", .kind = "Board station" },
-    .{ .key = "Aurora Lane", .deed = "Aurora Lane" },
-    .{ .key = "Equator Launch Station", .deed = "Equator Launch Station", .kind = "Board station" },
-    .{ .key = "Starlight Strip", .deed = "Starlight Strip" },
-    .{ .key = "Flight Log 1", .title = "Flight Log", .kind = "Board event" },
-    .{ .key = "Sunspot Square", .deed = "Sunspot Square" },
-    .{ .key = "Free Orbit", .title = "FREE ORBIT", .kind = "Board corner" },
-    .{ .key = "Red Giant Road", .deed = "Red Giant Road" },
-    .{ .key = "Transmission 2", .title = "Transmission", .kind = "Board event" },
-    .{ .key = "Mars Gate", .deed = "Mars Gate" },
-    .{ .key = "Lunar Launch Station", .deed = "Lunar Launch Station", .kind = "Board station" },
-    .{ .key = "Satellite Terrace", .deed = "Satellite Terrace" },
-    .{ .key = "Ice Mine", .deed = "Ice Mine", .kind = "Board station" },
-    .{ .key = "Halo Heights", .deed = "Halo Heights" },
-    .{ .key = "To Quarantine", .title = "GO TO QUARANTINE", .kind = "Board corner" },
-    .{ .key = "Biodome Gardens", .deed = "Biodome Gardens" },
-    .{ .key = "Terraform Park", .deed = "Terraform Park" },
-    .{ .key = "Flight Log 2", .title = "Flight Log", .kind = "Board event" },
-    .{ .key = "Deep Space Station", .deed = "Deep Space Station", .kind = "Board station" },
-    .{ .key = "Zenith Plaza", .deed = "Zenith Plaza" },
-    .{ .key = "Docking Fee", .title = "Docking Fee: pay 100 cr", .kind = "Board event" },
-    .{ .key = "Galaxy Boulevard", .deed = "Galaxy Boulevard" },
-};
-
-/// An original 1960s-style rocket (Starward Estates' player piece) as a
-/// binary STL: a turned body and nose on a flared skirt, three swept
-/// fins. Made here, so the sample owes nothing to anyone's model.
-pub fn rocketStl(a: std.mem.Allocator) ![]u8 {
-    var tris: std.ArrayList([3][3]f32) = .empty;
-    // The body turned from its profile (radius, height), 40 sides.
-    const profile = [_][2]f32{ .{ 0, 0 }, .{ 5.5, 0 }, .{ 6.5, 3 }, .{ 5, 6 }, .{ 5, 26 }, .{ 4.6, 31 }, .{ 3.6, 35 }, .{ 2.2, 38.5 }, .{ 0.8, 40.5 }, .{ 0, 41 } };
-    const sides = 40;
-    for (0..sides) |i| {
-        const t0 = 2 * std.math.pi * @as(f32, @floatFromInt(i)) / sides;
-        const t1 = 2 * std.math.pi * @as(f32, @floatFromInt(i + 1)) / sides;
-        for (0..profile.len - 1) |k| {
-            const p = profile[k];
-            const q = profile[k + 1];
-            const a0 = [3]f32{ p[0] * @cos(t0), p[0] * @sin(t0), p[1] };
-            const a1 = [3]f32{ p[0] * @cos(t1), p[0] * @sin(t1), p[1] };
-            const b0 = [3]f32{ q[0] * @cos(t0), q[0] * @sin(t0), q[1] };
-            const b1 = [3]f32{ q[0] * @cos(t1), q[0] * @sin(t1), q[1] };
-            if (p[0] > 0) try tris.append(a, .{ a0, a1, b1 });
-            if (q[0] > 0) try tris.append(a, .{ a0, b1, b0 });
-        }
-    }
-    // Three fins: swept back, 1.6 mm thick, from the skirt to 16 mm up.
-    const fin = [_][2]f32{ .{ 4.5, 0 }, .{ 13, 0 }, .{ 13, 4 }, .{ 4.5, 17 } };
-    for (0..3) |f| {
-        const t = 2 * std.math.pi * @as(f32, @floatFromInt(f)) / 3 + std.math.pi / 2.0;
-        const c = @cos(t);
-        const sn = @sin(t);
-        var top: [4][3]f32 = undefined;
-        var bot: [4][3]f32 = undefined;
-        for (fin, 0..) |pt, k| {
-            // Across the fin: its thickness, either side of its plane.
-            top[k] = .{ pt[0] * c - 0.8 * sn, pt[0] * sn + 0.8 * c, pt[1] };
-            bot[k] = .{ pt[0] * c + 0.8 * sn, pt[0] * sn - 0.8 * c, pt[1] };
-        }
-        try tris.append(a, .{ top[0], top[1], top[2] });
-        try tris.append(a, .{ top[0], top[2], top[3] });
-        try tris.append(a, .{ bot[0], bot[2], bot[1] });
-        try tris.append(a, .{ bot[0], bot[3], bot[2] });
-        for (0..4) |k| {
-            const n = (k + 1) % 4;
-            try tris.append(a, .{ top[k], bot[k], bot[n] });
-            try tris.append(a, .{ top[k], bot[n], top[n] });
-        }
-    }
-    const out = try a.alloc(u8, 84 + 50 * tris.items.len);
-    @memset(out, 0);
-    @memcpy(out[0..15], "Starward rocket");
-    std.mem.writeInt(u32, out[80..84], @intCast(tris.items.len), .little);
-    for (tris.items, 0..) |t, i| {
-        const o = 84 + 50 * i + 12;
-        for (t, 0..) |v, j| for (v, 0..) |x, k| {
-            std.mem.writeInt(u32, out[o + 12 * j + 4 * k ..][0..4], @bitCast(x), .little);
-        };
-    }
-    return out;
-}
-
-/// Starward Estates' rules (an original game, its rules in our own
-/// words): a heading and its text, section by section.
-pub const starward_rules = [_][2][]const u8{
-    .{ "The game", "Starward Estates is a game of trading claims on a young star system for two to six players. Each player commands a rocket that travels the ring of the board, buying lots, building domes and orbital towers, and charging rent to anyone who lands on them. The last player with credits left, or the richest when the agreed time runs out, wins." },
-    .{ "What is in the box", "The board, 22 title deeds, 16 Transmission cards, 16 Flight Log cards, six rockets, 32 domes, 12 orbital towers, two dice and a bank of credits in five values." },
-    .{ "Setting up", "Unfold the board and set the decks face down on their spaces. One player is the Banker. Each player chooses a rocket, puts it on the Launch Pad and takes 1500 credits: two of 500, four of 100, two of 50, six of 20 and five each of 10, 5 and 1. Everything else stays in the bank." },
-    .{ "Taking a turn", "Roll both dice and move your rocket that many spaces clockwise round the ring. What happens next depends on the space you land on. If you roll a double, take another turn after this one; roll three doubles in a turn and your rocket is sent to the Quarantine Bay instead." },
-    .{ "Unclaimed lots", "When you land on a lot no one owns, you may buy it for the price on its deed. Pay the bank and take the deed. If you decide not to buy it, the Banker auctions it at once to every player, starting at any price." },
-    .{ "Paying rent", "When you land on a lot another player owns, pay them the rent printed on its deed. Owning every lot of one colour doubles the rent of those lots while they have no domes. Launch stations and utilities charge more the more of them their owner holds." },
-    .{ "Domes and orbital towers", "Once you own every lot of a colour, you may build domes on them on your turn, paying the cost on the deed. Build evenly: no lot may have two domes more than another of its colour. A lot with four domes may trade them in for an orbital tower. Rent rises with every dome, and an orbital tower charges the most." },
-    .{ "Transmissions and Flight Log", "Landing on a Transmission or Flight Log space, take the top card of that deck, read it aloud and do what it says, then put it at the bottom of the deck. A card that lets you leave the Quarantine Bay may be kept until it is used, or sold to another player." },
-    .{ "The Quarantine Bay", "Your rocket goes to the Quarantine Bay when a card or a space sends it there, or after three doubles. While in quarantine you collect no rent but may still trade. Leave by rolling a double, paying 50 credits, or using a card; after three turns you must pay and move." },
-    .{ "Trading and mortgages", "Between turns, players may trade lots, cards and credits on any terms they agree. A lot with no domes may be mortgaged to the bank for half its price; it charges no rent until its owner repays the mortgage and a tenth more." },
-    .{ "Running out of credits", "If you owe more than you can pay, sell domes and towers back to the bank at half their cost and mortgage what you can. If that is still not enough, you are out of the game: what you own goes to the player you owe, or to the bank, which auctions it." },
-    .{ "Winning", "The last player left in the game wins. For a shorter game, agree on a time before you start; when it runs out, everyone adds up their credits, the prices of their lots and the costs of their buildings, and the richest player wins." },
-};
-
 /// An offset's properties: how far off its parallels are, and over to the
 /// other side.
 fn offsetProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
@@ -15609,35 +15196,20 @@ const SkTool = @import("sketch/tools.zig").SkTool;
 
 /// The use case whose steps show, while a part opened from it is shown.
 var guide: ?usize = null;
+/// The use case whose starter is being read: its steps show once it is open.
+var guide_wanted: ?usize = null;
 /// Its steps ticked off.
 var guide_done: [8]bool = @splat(false);
-/// The part the guide was opened with: another part shown hides it.
+/// Use case `k` begun: a copy of its starter opened, with its steps.
 fn openUseCase(k: usize) void {
     const uc = use_cases.all[k];
     // The board game is a guide: its own project, its chapters' parts.
-    if (uc.starter == .board_game) {
-        startGuideChapter(0);
-        return;
-    }
+    const example = uc.example orelse return startGuideChapter(0);
     // A use case is a project template (the owner, 2026-12-05): a new
     // project named after it, its starter the first part in it.
     if (!createProject(uc.title)) return;
-    switch (uc.starter) {
-        .front_panel => leave(.{ .example = "examples/eurorack.gnf" }),
-        .game_tiles => leave(.{ .example = "examples/hex-tiles.gnf" }),
-        .keypad => leave(.{ .example = "examples/hp15c.gnf" }),
-        .dial => {
-            createCanvas(.mm);
-            samples.sample_dial = true;
-        },
-        .nameplate => {
-            createCanvas(.mm);
-            samples.sample_nameplate = true;
-        },
-        .board_game => {},
-    }
-    if (canvas_prompt) return;
-    guide = k;
+    leave(.{ .example = example });
+    guide_wanted = k;
     guide_done = @splat(false);
 }
 
@@ -15742,60 +15314,6 @@ fn useCaseGuide() void {
     }
 }
 
-/// The nameplate use case's starter: a 100 × 32 mm plate with two 4 mm
-/// screw holes, a border inked 4 mm in, and a name centred on it in an
-/// 8 mm capital height; made as a 3 mm plate, the border and name
-/// engraved. The cursor is left at the name's end, so typing goes on it.
-fn loadNameplateStarter() void {
-    const m = &doc.state.model;
-    const index = act(.addSketchFrom, .{ layout.model.ShapeSketch.rectangle, @as([]const u8, "Nameplate") }) catch return;
-    const W: f64 = 100;
-    const H: f64 = 32;
-    _ = act(.editSketch, .{ index, layout.model.SketchEdit{ .param = .{ .name = "w", .expr = "100" } } }) catch {};
-    _ = act(.editSketch, .{ index, layout.model.SketchEdit{ .param = .{ .name = "h", .expr = "32" } } }) catch {};
-    // Screw holes, 4 mm, 6 mm in from the ends.
-    for ([_]f64{ -W / 2 + 6, W / 2 - 6 }) |x| {
-        if (act(.editSketch, .{ index, layout.model.SketchEdit{ .circle = .{ .c = .{ .x = x, .y = 0 }, .r = 2 } } }) catch null) |g|
-            _ = act(.setFill, .{ index, @as([]const u32, &.{g}), true, true }) catch {};
-    }
-    // The border: a round-rect 3 mm in, inside the holes' line it rings.
-    if (act(.editSketch, .{ index, layout.model.SketchEdit{ .round_rect = .{ .variant = .corners, .b = .{ .x0 = -W / 2 + 11, .y0 = -H / 2 + 3, .x1 = W / 2 - 11, .y1 = H / 2 - 3 }, .r = 2.5 } } }) catch null) |first| {
-        const sk = &m.sketches.items[index].sketch;
-        if (skl.composite.objectOf(sk, first)) |obj| {
-            if (sk.groups.get(obj)) |grp| {
-                var gs: [8]u32 = undefined;
-                var n: usize = 0;
-                for (grp.geometry.items) |g| {
-                    if (n == gs.len) break;
-                    if (sk.geometry.items[g].kind == .point) continue;
-                    gs[n] = g;
-                    n += 1;
-                }
-                for (gs[0..n]) |g| _ = act(.setInk, .{ index, g, true }) catch {};
-            } else |_| {}
-        }
-    }
-    const pi_panel = act(.insertSketchPanel, .{ doc.shown_space, index, geom.Point{ .x = W / 2, .y = H / 2 } }) catch return;
-    _ = act(.renamePanel, .{ pi_panel, @as([]const u8, "Nameplate") }) catch {};
-    const cap: f64 = 8;
-    const style = act(.addStyle, .{ "Name", layout.model.StyleSize{ .cap_height = cap } }) catch return;
-    const P = layout.model.Parent{ .panel = pi_panel };
-    const tw: f64 = 70;
-    const pitch = cap * 1.9;
-    const base = H / 2 - cap / 2;
-    const r = act(.addTracks, .{ P, .{ .name = "Name", .origin = .{ .x = W / 2 - tw / 2, .y = base + cap * 1.35 }, .style = style, .count = 1, .length = tw / pitch, .pitch = pitch } }) catch return;
-    _ = act(.setTrackFlow, .{ P, r, layout.model.Align.centre, @as(f64, 0), @as(f64, 0) }) catch {};
-    _ = act(.insertRun, .{ P, r, @as(usize, 0), layout.model.Run{ .style = m.refFor(layout.model.TextStyle, style), .content = "YOUR NAME" } }) catch {};
-    _ = act(.setPanelFab, .{ pi_panel, layout.model.Fab{ .thickness = layout.model.lengthMm(3), .layers = &.{
-        .{ .name = "Plate", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = layout.model.measure.mm(3), .op = .{ .add = .{ .name = "brass", .color = .hex("#c8a24a") } } },
-        .{ .name = "Holes", .source = .cutouts, .op = .subtract },
-        .{ .name = "Border", .source = .{ .ink = "" }, .depth = layout.model.measure.mm(0.3), .op = .subtract },
-        .{ .name = "Name", .source = .{ .text = "" }, .depth = layout.model.measure.mm(0.3), .op = .subtract },
-    } } }) catch {};
-    doc.state.context = .{ .panel = pi_panel };
-    doc.state.view.fit = m.panels.items[pi_panel].box(doc.state.model.posOf(m.panels.items[pi_panel]));
-}
-
 // The Guide pane (plan 11) ------------------------------------------------
 //
 // A guide (guide.zig) is followed in one project: each chapter makes a
@@ -15810,11 +15328,6 @@ fn loadNameplateStarter() void {
 pub var guide_open = false;
 /// The chapter shown when the part shown is none of the guide's.
 var guide_chapter: usize = 0;
-/// A chapter whose starter the samples' step makes this frame.
-var guide_starter: ?usize = null;
-/// Set while a guide's starter is made: the loaders leave out what the
-/// chapter teaches (its plan, its folds).
-pub var starter_unfinished = false;
 /// The element "Show me" pulses, and since when.
 var guide_pulse: ?[]const u8 = null;
 var guide_pulse_at: i128 = 0;
@@ -15886,8 +15399,8 @@ fn guideChapterShown() ?usize {
 }
 
 /// Chapter `ci` shown: its part brought forward, opened from the project,
-/// or made from its starter (the guide's project made first when there is
-/// none).
+/// or a copy of its starter, an example file (the guide's project made
+/// first when there is none).
 fn startGuideChapter(ci: usize) void {
     const g = activeGuide();
     if (ci >= g.chapters.len) return;
@@ -15908,31 +15421,7 @@ fn startGuideChapter(ci: usize) void {
         closePart();
         ensureProject();
     }
-    createCanvas(.mm);
-    if (canvas_prompt) return;
-    guide_starter = ci;
-}
-
-fn guideChapterOf(st: guides.Starter) ?usize {
-    for (activeGuide().chapters, 0..) |c, i| if (c.starter == st) return i;
-    return null;
-}
-
-/// The samples' step: chapter `ci`'s starter made in the new part, kept in
-/// the project as `<chapter key>.gnf`, its making not undoable.
-fn makeGuideStarter(ci: usize) void {
-    const c = activeGuide().chapters[ci];
-    starter_unfinished = true;
-    defer starter_unfinished = false;
-    switch (c.starter) {
-        .board => samples.loadBoardSample(),
-        .money => samples.loadMoneySample(),
-        .cards => samples.loadDeckSample(),
-        .deeds => samples.loadDeedsSample(),
-        .pieces => samples.loadPiecesSample(),
-        .rulebook => samples.loadRulebookSample(),
-    }
-    doc.hist.reset(&doc.state.model) catch {};
+    openExample(g.chapters[ci].example);
 }
 
 /// Whether the document shows step check `c` done; null: no check.

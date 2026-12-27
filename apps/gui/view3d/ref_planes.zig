@@ -426,6 +426,60 @@ pub fn sectionCurves(a: std.mem.Allocator, id: ObjectId) []const []const geom.Po
     return out.items;
 }
 
+/// GRAVEN_PROJECT: a sketch (a round hole and a slanted slot) projected from the chosen
+/// generated object's front, a second like it placed behind it; the mode
+/// `how` names: `through` (this object only, what it removes
+/// kept in its own colour; stopped by the one behind), `through-all`,
+/// `single-wall`, `first-hit` (1 deep), `follow` (1 deep), `follow-out`
+/// (built out 1).
+pub fn projectAsked(how: []const u8) void {
+    const gid = switch (doc.state.context) {
+        .generated => |id| id,
+        else => return,
+    };
+    const g = (doc.state.model.generatedPtr(gid) orelse return).*;
+    const si = gen_objects.spaceOfGenerated(gid) orelse return;
+    const gc = gen_objects.genCache(g) orelse return;
+    const b = gen_objects.genBox3(gc);
+    // For the tool the sketch is about its origin (where the click puts it).
+    const mid = if (std.mem.eql(u8, how, "tool")) 0 else (b.lo[2] + b.hi[2]) / 2;
+    _ = app.act(.addGenerated, .{ si, doc.state.model.nameOf(g), g.extension, g.operation, g.args, geom.Point{ .x = g.at.x, .y = g.at.y + (b.hi[1] - b.lo[1]) + 8 } }) catch {};
+    const idx = app.act(.addSketchSpace, .{"Front cut"}) catch return;
+    _ = app.act(.editSketch, .{ idx, layout.model.SketchEdit{ .circle = .{ .c = .{ .x = if (mid == 0) -6 else -9, .y = mid }, .r = 4.5 } } }) catch return;
+    _ = app.act(.editSketch, .{ idx, layout.model.SketchEdit{ .slot = .{ .c0 = .{ .x = if (mid == 0) 2 else 4, .y = mid + 3 }, .c1 = .{ .x = if (mid == 0) 10 else 12, .y = mid - 3 }, .r = 2.5 } } }) catch return;
+    // `tool`: no projection; the sketch left for the tool (5 in 3D).
+    if (std.mem.eql(u8, how, "tool")) return;
+    // `plane`: a reference plane stood upright across both bins, along y,
+    // then (once their depth is built) a new sketch with its section as
+    // external geometry.
+    // `plane-props`: the same plane chosen, its Properties shown.
+    if (std.mem.eql(u8, how, "plane") or std.mem.eql(u8, how, "plane-props")) {
+        const rp: layout.model.RefPlane = .{ .origin = .{ g.at.x + (b.lo[0] + b.hi[0]) / 2, g.at.y + (b.hi[1] - b.lo[1]) / 2 + 4, (b.lo[2] + b.hi[2]) / 2 }, .x = .{ 0, 1, 0 }, .y = .{ 0, 0, 1 }, .size = 40 };
+        const id = app.act(.addRefPlane, .{ si, rp }) catch return;
+        doc.state.context = .{ .ref_plane = id };
+        if (std.mem.eql(u8, how, "plane")) pending_section = id;
+        return;
+    }
+    const sk = doc.state.model.sketches.items[idx].id;
+    const gc2 = gen_objects.genCache(g) orelse return;
+    var p = gen_objects.projectionOn(sk, .front, g, gc2, .through);
+    p.keep = gen_objects.kept_colour;
+    if (std.mem.eql(u8, how, "through-all")) {
+        p.targets = &.{};
+    } else if (std.mem.eql(u8, how, "single-wall")) {
+        p.mode = .single_wall;
+    } else if (std.mem.eql(u8, how, "first-hit")) {
+        p.mode = .first_hit;
+        p.depth = layout.model.measure.mm(1);
+    } else if (std.mem.eql(u8, how, "follow") or std.mem.eql(u8, how, "follow-out")) {
+        p.mode = .follow;
+        p.depth = layout.model.measure.mm(1);
+        p.raise = std.mem.eql(u8, how, "follow-out");
+    }
+    if (p.mode != .through) p.targets = &.{};
+    _ = app.act(.addProjection, .{ si, p }) catch |e| std.log.warn("projection: {s}", .{@errorName(e)});
+}
+
 /// `GRAVEN_PROJECT=plane`: the plane whose section goes into a new sketch
 /// once the space's depth is built (`samplePoll`).
 pub var pending_section: ?ObjectId = null;

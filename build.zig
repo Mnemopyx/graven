@@ -457,7 +457,7 @@ pub fn build(b: *std.Build) void {
     // The GUI driven without a screen: Graven's frames under DVUI's testing
     // backend, its widgets found by tag (apps/gui/harness_test.zig).
     const gui_test_step = b.step("gui-test", "Drive the GUI headless: a quick set of tests (gui-test-all: every one)");
-    const gui_test_all_step = b.step("gui-test-all", "Drive the GUI headless: every test, the examples made in it among them (slow)");
+    const gui_test_all_step = b.step("gui-test-all", "Drive the GUI headless: every test (slow)");
     // Only the GUI tests whose names hold this text (`-Dgui-filter=tabs`):
     // a change to the interface runs the tests about it.
     const gui_filter = b.option([]const u8, "gui-filter", "Run only the GUI tests whose names contain this");
@@ -655,13 +655,6 @@ pub fn build(b: *std.Build) void {
     // The interface's own models: the ribbon's tracks; the views' splits
     // and tabs.
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .filters = filters, .root_module = ui_mod })).step);
-    // The GUI's text sample.
-    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{
-        .root_source_file = b.path("apps/gui/text_sample.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{.{ .name = "graven_layout", .module = layout }},
-    }) })).step);
     // The example documents, read as files.
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .filters = filters, .root_module = b.createModule(.{
         .root_source_file = b.path("examples/examples_test.zig"),

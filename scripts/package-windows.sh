@@ -19,8 +19,10 @@ d="$pre/$name"
 mkdir -p "$d/examples"
 for f in "$pre"/inst/bin/*.exe; do case $f in *-test.exe) ;; *) cp "$f" "$d/" ;; esac; done
 cp -r fonts "$d/fonts"
-# The example parts (read-only), their fonts and keycap models.
+# The example parts (read-only), the ones the start screen and its guide
+# open, their fonts and keycap models.
 cp examples/*.gnf "$d/examples/"
+cp -r examples/starters "$d/examples/"
 cp -r examples/fonts examples/keycaps "$d/examples/"
 cp -r examples/figures "$d/examples/"
 cp packaging/windows/TESTING.md packaging/windows/*.bat "$d/"

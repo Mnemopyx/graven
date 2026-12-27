@@ -7,7 +7,6 @@ const prompts = @import("../prompts.zig");
 const layout = @import("graven_layout");
 const skl = layout.model.sketch_;
 const glyphic = @import("graven_glyphic");
-const text_sample = @import("../text_sample.zig");
 const desktop = @import("../desktop.zig");
 const ghost_pane = @import("../ghost.zig");
 const settings_file = @import("../settings.zig");
@@ -57,7 +56,6 @@ const project_tool = @import("../view3d/project_tool.zig");
 const faces3d = @import("../view3d/faces.zig");
 const ref_planes = @import("../view3d/ref_planes.zig");
 const shade3d = @import("../view3d/shade3d.zig");
-const samples = @import("../samples.zig");
 const test_api = @import("../test_api.zig");
 const gen_objects = @import("../gen_objects.zig");
 const sheet_view = @import("../sheet/root.zig");
@@ -342,17 +340,6 @@ pub const For = union(enum) {
 /// what image fills paint with.
 pub fn importImage(path: []const u8, what: For) void {
     files.read(Keep, path, .{ .what = what });
-}
-
-/// As `importImage`, here and now, for samples: its index, or null (said
-/// why).
-pub fn importImageNow(path: []const u8) ?usize {
-    const n = doc.state.model.image_files.items.len;
-    const chosen = doc.state.context;
-    defer doc.state.context = chosen;
-    importImage(path, .browser);
-    files.finish();
-    return if (doc.state.model.image_files.items.len > n) n else null;
 }
 
 /// An image file read: its bytes as they are.

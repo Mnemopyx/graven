@@ -19,7 +19,7 @@
 //! fits counts). Beats tick from what the user does, in order; one done
 //! ahead ticks those before it.
 //!
-//! Only data here; what each check reads and how a starter is made is in
+//! Only data here; what each check reads and how a chapter is opened is in
 //! main.zig (`guideCheck`, `startGuideChapter`).
 
 /// What the document must hold for a step to be done.
@@ -82,16 +82,14 @@ pub const Step = struct {
     beats: []const Beat = &.{},
 };
 
-/// What a chapter's part starts as (main.zig makes it).
-pub const Starter = enum { board, money, cards, deeds, pieces, rulebook };
-
 pub const Chapter = struct {
     /// Its key: the part's file stem, and the saved ticks' prefix.
     key: []const u8,
     title: []const u8,
     /// One line on what it makes.
     line: []const u8,
-    starter: Starter,
+    /// What its part starts as: the example file opened, as an untitled copy.
+    example: []const u8,
     steps: []const Step,
 };
 
@@ -112,7 +110,7 @@ pub const board_game = Guide{
             .key = "board",
             .title = "The board",
             .line = "A square board of 32 spaces round a closed track, folded in four and printed in tiles",
-            .starter = .board,
+            .example = "examples/starters/board.gnf",
             .steps = &.{
                 .{ .text = "The board's spaces come from its build sheet, open beside: each row makes one space round the track. Change a space's title there and watch its lot follow." },
                 .{ .text = "Lot rows name a deed's row in the project's Deeds part: their title, price and colour are read through from it. Open the deeds part, change a deed's band colour in its Deed sheet, and the board's lots change too." },
@@ -144,7 +142,7 @@ pub const board_game = Guide{
             .key = "money",
             .title = "The money",
             .line = "Credit notes in seven values, each its own colour, made from one build sheet",
-            .starter = .money,
+            .example = "examples/starters/money.gnf",
             .steps = &.{
                 .{ .text = "Every note is one row of the Note sheet. Change a value's colour in its tint column: the note's band and value follow." },
                 .{ .text = "Make more of a value: its Quantity says how many copies are made. Add a row for a 1000 credit note.", .check = .{ .sheet_rows = .{ .sheet = "Note", .at_least = 8 } }, .element = "sheet.cell.insert-rows", .where = "Click a row of the Note sheet, open beside the canvas: Insert rows is on the ribbon (Ctrl++)." },
@@ -156,7 +154,7 @@ pub const board_game = Guide{
             .key = "cards",
             .title = "The cards",
             .line = "The Transmission deck: a card per row, its picture from the art column",
-            .starter = .cards,
+            .example = "examples/starters/cards.gnf",
             .steps = &.{
                 .{ .text = "Each card is a row of the Card sheet: its title, what it does, how many, and its picture by name." },
                 .{ .text = "\u{201c}Asteroid claim\u{201d} names a picture, Nebula, the project lacks: it is flagged. Name one it has, such as Forest." },
@@ -168,7 +166,7 @@ pub const board_game = Guide{
             .key = "deeds",
             .title = "The title deeds",
             .line = "22 deeds, a band in each colour group's colour, a rent table on every one",
-            .starter = .deeds,
+            .example = "examples/starters/deeds.gnf",
             .steps = &.{
                 .{ .text = "The band column sets each deed's colour slot: the band across its top and its rent's colour." },
                 .{ .text = "The rent table on each deed reads its values from the deed's row: change a rent in the sheet." },
@@ -180,7 +178,7 @@ pub const board_game = Guide{
             .key = "pieces",
             .title = "The playing pieces",
             .line = "Rockets, domes and towers, 3D printed, laid out on the printer's bed by Graven",
-            .starter = .pieces,
+            .example = "examples/starters/pieces.gnf",
             .steps = &.{
                 .{ .text = "The rocket is a 3D reference (an STL file): Graven reads it, never edits it. Domes and towers are flat pieces given a height." },
                 .{ .text = "Each piece's build sheet says how many and in what colour." },
@@ -192,7 +190,7 @@ pub const board_game = Guide{
             .key = "rulebook",
             .title = "The rulebook",
             .line = "The rules set on pages from a page layout, printed and folded as a booklet",
-            .starter = .rulebook,
+            .example = "examples/starters/rulebook.gnf",
             .steps = &.{
                 .{ .text = "The rules are one flow, set page after page from the article's page layout: its running head and folio are fields, {page} and {article}." },
                 .{ .text = "Add a rule of your own at the end: when the text runs over, a page is added.", .check = .{ .pages = 3 } },

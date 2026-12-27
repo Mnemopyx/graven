@@ -10,7 +10,6 @@ const icons = @import("../icons.zig");
 const docviews = @import("graven_ui").views;
 const i18n = @import("../i18n.zig");
 const camera3d = @import("../view3d/camera3d.zig");
-const samples = @import("../samples.zig");
 const style_props = @import("../style_props.zig");
 const doc = @import("../doc.zig");
 const writing = @import("../writing.zig");

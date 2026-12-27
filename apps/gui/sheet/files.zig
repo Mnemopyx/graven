@@ -363,19 +363,8 @@ pub fn makeInterfaceSheet() void {
     } else |_| app.tell("The sheet was not made. ");
 }
 
-/// GRAVEN_SAMPLE=tessellation: a new sketch with three closed paths, each
-/// filled by a tessellation: hexagons cut to a D of segments and an arc,
-/// squares turned 15° in a square, whole tiles only, a 2 mm margin, and
-/// triangles in a circle, cut, a 1.5 mm margin. The last is chosen, so
-/// Properties shows it.
-/// GRAVEN_SAMPLE=dial: a new sketch with two dials: a clock face (all the
-/// way round clockwise from the top, 12 hours, 4 minute ticks between,
-/// upright labels 12, 1 … 11 from a sheet's Hours column) and a gauge
-/// (270° clockwise from bottom left, 10 intervals, 1 small tick between,
-/// labels 0 … 100 along its tangent). The gauge is chosen, so Properties
-/// shows it.
 /// A build sheet making pieces of prototype `proto` (Make pieces from a
-/// sheet…, and the deck sample): a region of rows on the shown canvas,
+/// sheet…): a region of rows on the shown canvas,
 /// right of what it holds, three pieces across and `rows` deep, its flow
 /// the sheet's; the sheet chosen and opened beside. Returns its ID.
 pub fn startBuildSheet(proto: layout.model.PrototypeId, rows: usize) ?layout.model.ObjectId {

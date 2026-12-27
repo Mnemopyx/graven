@@ -3,7 +3,7 @@
 `app.name` for a name that has now moved on from main.zig. Rewrites those
 to the new file's alias and adds its import.
 
-    python3 scripts/move-decls-followup.py plan.txt apps/gui/view3d/*.zig apps/gui/samples.zig
+    python3 scripts/move-decls-followup.py plan.txt apps/gui/view3d/*.zig
 """
 import os
 import re

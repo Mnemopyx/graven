@@ -62,6 +62,19 @@ test "the PC keyboard: 104 keys in 22.5 × 6.5 u, nothing overflowing, its legen
         if (!std.mem.startsWith(u8, m.nameOf(st), "legend")) continue;
         try testing.expectEqualStrings("Inter", st.face("text").?.family);
     }
+    // No style left over that nothing uses, one legend sheet, one plan.
+    for (m.styles.items) |st| try testing.expect(!std.mem.eql(u8, m.nameOf(st), "Label"));
+    try testing.expectEqual(1, m.sheets.items.len);
+    try testing.expectEqual(1, m.plans.items.len);
+    // Its keycaps: eight 3D references standing up along y, one for each
+    // size the key prototype comes in.
+    try testing.expectEqual(8, m.references3d.items.len);
+    for (m.references3d.items) |ref| try testing.expectEqual(.y, ref.up);
+    var key: ?usize = null;
+    for (m.prototypes.items, 0..) |pt, i| if (std.mem.eql(u8, m.nameOf(pt), "key")) {
+        key = i;
+    };
+    try testing.expectEqual(9, m.prototypes.items[key.?].solids.len);
     // A legend sheet made over the panel (each row is a flow of its own):
     // a column a slot.
     const id = try m.makeSheet("Keyboard legends", m.panels.items[p].id);
@@ -103,6 +116,7 @@ test "the HP-15C: 39 keys and holes at 11.43 mm, ENTER over two rows, gold legen
         const pr = m.processOf(p).?;
         try testing.expectEqualStrings("Generic FDM, 0.2 mm nozzle", pr.name);
         try testing.expectEqual(0.2, layout.model.measure.mmOf(pr.params.fdm.nozzle));
+        try testing.expectEqual(@as(?f64, 0.1), pr.limits().layer);
     }
     // Its legends from a worksheet, a row a grid point (K1 to K40):
     // each tile reads it by its point's number (2026-12-12), so a key and
@@ -617,6 +631,41 @@ test "the examples hold nothing this Graven does not know" {
         defer close(&o);
         try testing.expect(o.model.kept.isEmpty());
         try testing.expectEqual(0, o.model.kept_parts.len);
+    }
+}
+
+test "every feature example and starter opens, holds nothing unknown, and is the same saved and read back" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    for ([_][]const u8{ "examples/features", "examples/starters" }) |folder| {
+        var dir = try std.Io.Dir.cwd().openDir(io, folder, .{ .iterate = true });
+        defer dir.close(io);
+        var files: usize = 0;
+        var it = dir.iterate();
+        while (try it.next(io)) |e| {
+            if (!std.mem.endsWith(u8, e.name, ".gnf")) continue;
+            files += 1;
+            errdefer std.debug.print("example: {s}/{s}\n", .{ folder, e.name });
+            const bytes = try dir.readFileAlloc(io, e.name, gpa, .unlimited);
+            defer gpa.free(bytes);
+            var o = try open(bytes);
+            defer close(&o);
+            // (`unhandled` is there for what this Graven does not know.)
+            if (!std.mem.eql(u8, e.name, "unhandled.gnf")) {
+                try testing.expect(o.model.kept.isEmpty());
+                try testing.expectEqual(0, o.model.kept_parts.len);
+            }
+            const whole = try layout.native.encode(gpa, &o.model);
+            defer gpa.free(whole);
+            const saved = try layout.history.archiveBytes(&o.history, &o.model, gpa);
+            defer gpa.free(saved);
+            var again = try open(saved);
+            defer close(&again);
+            const back = try layout.native.encode(gpa, &again.model);
+            defer gpa.free(back);
+            try testing.expectEqualSlices(u8, whole, back);
+        }
+        try testing.expect(files > 0);
     }
 }
 
