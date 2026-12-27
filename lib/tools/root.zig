@@ -47,6 +47,8 @@ pub const canvas = @import("canvas/root.zig");
 pub const sheet = @import("sheet/root.zig");
 /// The tools that work on the window's views and their tabs.
 pub const views = @import("views/root.zig");
+/// Text typed in a field.
+pub const text = @import("text/root.zig");
 pub const Made = @import("job.zig").Made;
 pub const Conditions = @import("job.zig").Conditions;
 pub const Options = @import("job.zig").Options;
@@ -451,4 +453,5 @@ test {
     _ = @import("canvas/laws_test.zig");
     _ = @import("sheet/laws_test.zig");
     _ = @import("views/laws_test.zig");
+    _ = @import("text/laws_test.zig");
 }

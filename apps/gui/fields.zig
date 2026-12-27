@@ -1,9 +1,14 @@
-//! Fields that change nothing while they are typed in (the owner's rule,
-//! 2026-11-20). An edit begins when a field takes the keyboard; what is
-//! typed stays the field's own. Enter, or the keyboard leaving the field,
-//! offers the text: complete and valid, the caller takes it (one undo
-//! step); otherwise the field goes back to what it held when the edit
-//! began. Esc goes back too, and leaves the field.
+//! Fields that change nothing while they are typed in (Mnemopyx,
+//! 2026-11-20 and 12-26), a tool of the kit (`lib/tools/text`,
+//! docs/tools.md); this is the window's side of it. An edit begins when a
+//! field takes the keyboard; what is typed is a trial, the field's own,
+//! read as it is typed. Enter, or the keyboard leaving the field, offers
+//! the text: complete and valid, the caller makes one action of it;
+//! otherwise it is said why not, and the field goes back to what it held
+//! when the edit began. Esc goes back too, and leaves the field.
+//!
+//! A new kind of field is a `textEntry` given to `take` with a function
+//! that reads its text.
 //!
 //! A press elsewhere while a field holds an unaccepted edit could change
 //! what the panes show (a node chosen in the Browser, an object on the
@@ -15,13 +20,21 @@
 const std = @import("std");
 const dvui = @import("dvui");
 const redraw = @import("redraw.zig");
+const doc = @import("doc.zig");
+const i18n = @import("i18n.zig");
+const off_thread = @import("off_thread.zig");
+const kit = @import("graven_tools").text;
 const menus = @import("menus.zig");
 const units = @import("graven_layout").units;
 const gunits = @import("graven_layout").gom_units;
 
-/// Called when a field offers its text, before the caller takes it: the
-/// app starts a new undo step for it.
+/// Called when a field's text is accepted, before the caller makes an
+/// action of it: the app starts a new undo step for it.
 pub var on_accept: ?*const fn () void = null;
+/// Says why text was refused.
+pub var tell: ?*const fn ([]const u8) void = null;
+/// The line under text that would be refused.
+pub var wont_colour: dvui.Color = .black;
 
 /// The unit the label of the field about to be drawn names (set with the
 /// label, taken by the next number field): every field so labelled reads
@@ -53,17 +66,9 @@ pub fn setScripted(id: []const u8, text: []const u8) void {
     script_refused = false;
 }
 
-/// The field being edited, as last drawn.
-var editing: ?struct {
-    id: dvui.Id,
-    subwindow: dvui.Id,
-    rect: dvui.Rect.Physical,
-    /// Its text differs from where the edit began.
-    dirty: bool,
-} = null;
-
-/// The field that took a script's text last.
-var last_offered: ?dvui.Id = null;
+/// Why text was refused, said again once what it was left for has been done
+/// (a press says something else, or nothing).
+var said: ?struct { why: []const u8, frames: u8 = 3 } = null;
 
 /// Button events held back a frame, in order.
 const Held = struct { button: dvui.enums.Button, action: dvui.Event.Mouse.Action };
@@ -72,6 +77,13 @@ var held_n: usize = 0;
 
 /// Call at the start of each frame, before any widget.
 pub fn beginFrame() void {
+    if (said) |*x| if (x.frames > 0) {
+        x.frames -= 1;
+        redraw.ask();
+    } else {
+        if (std.mem.indexOf(u8, doc.state.status, i18n.text(x.why)) == null) if (tell) |f| f(x.why);
+        said = null;
+    };
     const cw = dvui.currentWindow();
     if (held_n > 0) {
         // What was held back, then this frame's own buttons after it, so
@@ -97,7 +109,11 @@ pub fn beginFrame() void {
         held_n = 0;
         return;
     }
-    const ed = editing orelse return;
+    // Gone with what it was of: its text with it.
+    if (edit) |*e| if (!e.drawn) deinit() else {
+        e.drawn = false;
+    };
+    const ed = &(edit orelse return);
     if (!ed.dirty) return;
     var outside = false;
     for (dvui.events()) |e| {
@@ -124,84 +140,192 @@ pub fn beginFrame() void {
     redraw.ask();
 }
 
+/// What a field makes of text offered to it.
+pub fn Reading(comptime T: type) type {
+    return union(enum) {
+        value: T,
+        /// It is what the field has already.
+        same,
+        /// Why it will not do: a constant.
+        no: []const u8,
+    };
+}
+
+pub const not_a_number = "That is not a number, or its unit is of another kind. ";
+pub const out_of_range = "That is out of range here. ";
+
 /// Keeps text entry `te` to the rule: while it is not being edited it
-/// shows `value`; returns the text it offers (Enter, or the keyboard
-/// leaving it) when that differs from where the edit began, for the
-/// caller to take or `reject`.
-pub fn accept(te: *dvui.TextEntryWidget, value: []const u8) ?[]const u8 {
+/// shows `value`; gives what `read` makes of the text offered (Enter, or
+/// the keyboard leaving it), once, for the caller to make one action of.
+/// Refused, it says why and goes back by itself; while such text is typed
+/// the field is underlined. `read` is called as it is typed too: it only
+/// reads.
+pub fn take(comptime T: type, te: *dvui.TextEntryWidget, value: []const u8, ctx: anytype, comptime read: fn (@TypeOf(ctx), []const u8) Reading(T)) ?T {
+    const C = @TypeOf(ctx);
+    const text = offer(te, value, .{ .of = @ptrCast(&ctx), .f = struct {
+        fn f(of: *const anyopaque, t: []const u8) ?[]const u8 {
+            return switch (read(@as(*const C, @ptrCast(@alignCast(of))).*, t)) {
+                .no => |why| why,
+                else => null,
+            };
+        }
+    }.f }) orelse return null;
+    switch (read(ctx, text)) {
+        .value => |v| {
+            if (on_accept) |f| f();
+            return v;
+        },
+        else => return null,
+    }
+}
+
+/// `take` for text as it is typed, whatever it is.
+pub fn takeText(te: *dvui.TextEntryWidget, value: []const u8) ?[]const u8 {
+    return take([]const u8, te, value, {}, struct {
+        fn f(_: void, t: []const u8) Reading([]const u8) {
+            return .{ .value = t };
+        }
+    }.f);
+}
+
+/// Whether the text offered to the field drawn last was refused.
+pub var refused = false;
+
+/// The edit under way: the kit's one tool for text (`lib/tools/text`), of
+/// the field that has the keyboard.
+const Edit = struct {
+    id: dvui.Id,
+    subwindow: dvui.Id,
+    rect: dvui.Rect.Physical = .{},
+    session: kit.Session,
+    /// What it held when the edit began, or was last accepted.
+    held: std.ArrayList(u8) = .empty,
+    /// Its text differs from that.
+    dirty: bool = false,
+    /// Drawn since the last `beginFrame`.
+    drawn: bool = true,
+
+    fn begin(id: dvui.Id, value: []const u8) Edit {
+        const gpa = doc.state.gpa;
+        var e: Edit = .{ .id = id, .subwindow = dvui.subwindowCurrentId(), .session = .init(gpa, off_thread.host()) };
+        e.held.appendSlice(gpa, value) catch {};
+        e.session.choose(&kit.field);
+        return e;
+    }
+
+    fn end(e: *Edit) void {
+        e.session.deinit();
+        e.held.deinit(doc.state.gpa);
+    }
+
+    /// What is typed: why it will not do, if so.
+    fn aim(e: *Edit, text: []const u8, read: kit.Read) ?[]const u8 {
+        const h: kit.Held = .{ .text = e.held.items };
+        const v = e.view(&h, read);
+        e.session.aim(v, .of(text), 0);
+        _ = e.session.tick(v);
+        return e.session.wont;
+    }
+
+    /// The text offered: it, on the frame's arena, when it is accepted and
+    /// changes something; the field goes back when it is not.
+    fn answer(e: *Edit, te: *dvui.TextEntryWidget, read: kit.Read) ?[]const u8 {
+        const h: kit.Held = .{ .text = e.held.items };
+        const v = e.view(&h, read);
+        const text = dvui.currentWindow().arena().dupe(u8, te.textGet()) catch return null;
+        if (e.session.answer(v, .of(text)) != null) return null;
+        switch (e.session.tick(v) orelse return null) {
+            .refused => |why| {
+                refused = true;
+                if (tell) |f| f(why);
+                said = .{ .why = why };
+                te.textSet(e.held.items, false);
+                return null;
+            },
+            .made => |m| {
+                if (m.text) |t| {
+                    e.held.clearRetainingCapacity();
+                    e.held.appendSlice(doc.state.gpa, t) catch {};
+                }
+                const now: kit.Held = .{ .text = e.held.items };
+                e.session.handedOver(e.view(&now, read));
+                return m.text;
+            },
+        }
+    }
+
+    fn view(_: *const Edit, h: *const kit.Held, read: kit.Read) kit.Session.View {
+        return .{ .of = h, .rev = std.hash.Wyhash.hash(0, h.text), .conditions = .{ .read = read } };
+    }
+};
+
+var edit: ?Edit = null;
+
+/// At the end, before the host it works on.
+pub fn deinit() void {
+    if (edit) |*e| e.end();
+    edit = null;
+}
+
+/// The keyboard and what it types given to the machine; the text it
+/// accepts.
+fn offer(te: *dvui.TextEntryWidget, value: []const u8, read: kit.Read) ?[]const u8 {
     const id = te.data().id;
+    refused = false;
     // A script's text, as if typed and accepted here.
     if (script) |sc| if (std.mem.eql(u8, sc.id, current_id)) {
         script = null;
-        dvui.dataSet(null, id, "editing", false);
-        dvui.dataSetSlice(null, id, "orig", value);
-        te.textSet(sc.text, false);
         redraw.ask();
-        if (std.mem.eql(u8, sc.text, value)) return null;
-        const out = dvui.currentWindow().arena().dupe(u8, sc.text) catch return null;
-        if (on_accept) |f| f();
-        // Refused, the field goes back (`reject`) and says so.
-        last_offered = id;
+        var e: Edit = .begin(id, value);
+        defer e.end();
+        te.textSet(sc.text, false);
+        const out = e.answer(te, read);
+        script_refused = refused;
         return out;
     };
     const focused = dvui.focusedWidgetId() == id;
-    const was = dvui.dataGet(null, id, "editing", bool) orelse false;
-    if (focused and !was) {
-        dvui.dataSet(null, id, "editing", true);
-        dvui.dataSetSlice(null, id, "orig", value);
+    if (edit) |*e| if (e.id != id and focused) {
+        // The field the keyboard was in offers its text first, when it is
+        // next drawn.
+        redraw.ask();
+        return null;
+    };
+    if (edit == null and focused) edit = .begin(id, value);
+    const mine = if (edit) |*e| (if (e.id == id) e else null) else null;
+    const e = mine orelse {
+        // It shows the value (an undo, another field's change).
+        if (!std.mem.eql(u8, te.textGet(), value)) te.textSet(value, false);
+        return null;
+    };
+    e.drawn = true;
+    e.rect = te.data().borderRectScale().r;
+    e.dirty = !std.mem.eql(u8, te.textGet(), e.held.items);
+    if (!focused) {
+        defer deinit();
+        const out = if (e.dirty) e.answer(te, read) else null;
+        // Refused, or nothing to accept: the value again.
+        if (out == null and !std.mem.eql(u8, te.textGet(), value)) te.textSet(value, false);
+        return out;
     }
-    const orig: []const u8 = dvui.dataGetSlice(null, id, "orig", []u8) orelse value;
-    if (focused) {
-        for (dvui.events()) |*e| {
-            if (e.handled or e.evt != .key) continue;
-            if (e.evt.key.code != .escape or e.evt.key.action != .down) continue;
-            if (!dvui.eventMatchSimple(e, te.data())) continue;
-            // Back to how it was, and out of the field.
-            e.handle(@src(), te.data());
-            te.textSet(orig, false);
-            dvui.dataSet(null, id, "editing", false);
-            editing = null;
-            dvui.focusWidget(null, null, null);
-            return null;
-        }
-        const text = te.textGet();
-        editing = .{ .id = id, .subwindow = dvui.subwindowCurrentId(), .rect = te.data().borderRectScale().r, .dirty = !std.mem.eql(u8, text, orig) };
-        if (te.enter_pressed and !std.mem.eql(u8, text, orig)) {
-            const out = dvui.currentWindow().arena().dupe(u8, text) catch return null;
-            // The next edit begins from what was offered.
-            dvui.dataSetSlice(null, id, "orig", out);
-            if (on_accept) |f| f();
-            return out;
-        }
+    for (dvui.events()) |*ev| {
+        if (ev.handled or ev.evt != .key) continue;
+        if (ev.evt.key.code != .escape or ev.evt.key.action != .down) continue;
+        if (!dvui.eventMatchSimple(ev, te.data())) continue;
+        // Back to how it was, and out of the field.
+        ev.handle(@src(), te.data());
+        _ = e.session.escape(.deselect);
+        te.textSet(e.held.items, false);
+        deinit();
+        dvui.focusWidget(null, null, null);
         return null;
     }
-    if (was) {
-        dvui.dataSet(null, id, "editing", false);
-        if (editing) |ed| if (ed.id == id) {
-            editing = null;
-        };
-        const text = te.textGet();
-        if (!std.mem.eql(u8, text, orig)) {
-            const out = dvui.currentWindow().arena().dupe(u8, text) catch return null;
-            if (on_accept) |f| f();
-            return out;
-        }
+    if (te.enter_pressed and e.dirty) return e.answer(te, read);
+    if (e.aim(te.textGet(), read) != null) {
+        const c = te.data().contentRectScale().r;
+        const s = dvui.windowNaturalScale();
+        (dvui.Rect.Physical{ .x = c.x, .y = c.y + c.h - 2 * s, .w = c.w, .h = 2 * s }).fill(.{}, .{ .color = .{ .color = wont_colour } });
     }
-    // Not being edited: it shows the value (an undo, another field's
-    // change, a value refused last frame).
-    if (!std.mem.eql(u8, te.textGet(), value)) te.textSet(value, false);
     return null;
-}
-
-/// The text offered is not taken: the field goes back to where its edit
-/// began (while it still has the keyboard; else it shows the value again
-/// by itself).
-pub fn reject(te: *dvui.TextEntryWidget) void {
-    const id = te.data().id;
-    if (last_offered) |lo| if (lo == id) {
-        script_refused = true;
-    };
-    if (dvui.dataGetSlice(null, id, "orig", []u8)) |orig| te.textSet(orig, false);
 }
 
 /// A number field: returns a new value, accepted and within `min` and
@@ -221,18 +345,18 @@ pub fn numberField(src: std.builtin.SourceLocation, comptime T: type, value: T, 
     const shown = std.fmt.bufPrint(&buf, "{d}", .{value}) catch "";
     var te = dvui.textEntry(src, .{ .text_initial = shown }, opts);
     defer te.deinit();
-    const text = accept(te, shown) orelse return null;
-    const read = units.read(text, @floatCast(value), null, min < 0) orelse {
-        reject(te);
-        return null;
+    const N = struct {
+        value: T,
+        min: T,
+        max: T,
+        fn read(n: @This(), text: []const u8) Reading(T) {
+            const t = units.read(text, @floatCast(n.value), null, n.min < 0) orelse return .{ .no = not_a_number };
+            const v: T = @floatCast(t.v);
+            if (!(v >= n.min and v <= n.max)) return .{ .no = out_of_range };
+            return if (v == n.value) .same else .{ .value = v };
+        }
     };
-    const v: T = @floatCast(read.v);
-    if (!(v >= min and v <= max)) {
-        reject(te);
-        return null;
-    }
-    if (v == value) return null;
-    return v;
+    return take(T, te, shown, N{ .value = value, .min = min, .max = max }, N.read);
 }
 
 /// Measurements' own units (the owner, 2026-11-26: every measurement
@@ -246,7 +370,6 @@ pub fn numberField(src: std.builtin.SourceLocation, comptime T: type, value: T, 
 /// kept per field went; a stored measurement keeps its own unit).
 pub var part_length: ?*const fn () units.Unit = null;
 pub var set_part_length: ?*const fn (units.Unit) void = null;
-
 
 /// The measure defaults new measurements take (Settings, Default units;
 /// Mnemopyx 2026-12-21), kept in the layout library (`measure.fresh`).
@@ -381,19 +504,19 @@ pub fn unitNumberField(src: std.builtin.SourceLocation, value: f64, min: f64, ma
     if (mid != null and te_opts.min_size_content == null) te_opts.min_size_content = dvui.TextEntryWidget.defaults.min_sizeM(6, 1).min_size_content;
     if (mid != null) te_opts = unitJoined(te_opts);
     var te = dvui.textEntry(src, .{ .text_initial = shown }, te_opts);
-    const typed = accept(te, shown);
-    var out: ?f64 = null;
-    if (typed) |text| blk: {
-        const v = typedValue(text, value, own_base, shown_unit, min < 0) orelse {
-            reject(te);
-            break :blk;
-        };
-        if (!(v >= min and v <= max)) {
-            reject(te);
-            break :blk;
+    const N = struct {
+        value: f64,
+        min: f64,
+        max: f64,
+        own_base: f64,
+        shown: ?units.Unit,
+        fn read(n: @This(), text: []const u8) Reading(f64) {
+            const v = typedValue(text, n.value, n.own_base, n.shown, n.min < 0) orelse return .{ .no = not_a_number };
+            if (!(v >= n.min and v <= n.max)) return .{ .no = out_of_range };
+            return if (v == n.value) .same else .{ .value = v };
         }
-        if (v != value) out = v;
-    }
+    };
+    const out = take(f64, te, shown, N{ .value = value, .min = min, .max = max, .own_base = own_base, .shown = shown_unit }, N.read);
     te.deinit();
     // The pop-up: the part's lengths for a plain length; else its unit
     // (u for a field in u).
@@ -466,7 +589,6 @@ pub fn measureField(src: std.builtin.SourceLocation, comptime M: type, value: M,
     const mid = measure_id;
     measure_id = null;
     label_unit = null;
-    const work = gunits.bareUnit(M.interface);
     var buf: [64]u8 = undefined;
     // π radians are shown as π/2, 3π/4 (typed so too).
     const shown = if (value.unit == gunits.pirad) value.quantity().format(&buf) else formatValue(&buf, value.v);
@@ -474,22 +596,18 @@ pub fn measureField(src: std.builtin.SourceLocation, comptime M: type, value: M,
     if (mid != null and te_opts.min_size_content == null) te_opts.min_size_content = dvui.TextEntryWidget.defaults.min_sizeM(6, 1).min_size_content;
     if (mid != null) te_opts = unitJoined(te_opts);
     var te = dvui.textEntry(src, .{ .text_initial = shown }, te_opts);
-    var out: ?M = null;
-    if (accept(te, shown)) |text| blk: {
-        const nl = measureText(M, text, value, min < 0) orelse {
-            reject(te);
-            break :blk;
-        };
-        const v = nl.in(work) catch {
-            reject(te);
-            break :blk;
-        };
-        if (!(v >= min and v <= max)) {
-            reject(te);
-            break :blk;
+    const N = struct {
+        value: M,
+        min: f64,
+        max: f64,
+        fn read(n: @This(), text: []const u8) Reading(M) {
+            const nl = measureText(M, text, n.value, n.min < 0) orelse return .{ .no = not_a_number };
+            const v = nl.in(gunits.bareUnit(M.interface)) catch return .{ .no = not_a_number };
+            if (!(v >= n.min and v <= n.max)) return .{ .no = out_of_range };
+            return if (nl.v == n.value.v and nl.unit == n.value.unit) .same else .{ .value = nl };
         }
-        if (nl.v != value.v or nl.unit != value.unit) out = nl;
-    }
+    };
+    var out = take(M, te, shown, N{ .value = value, .min = min, .max = max }, N.read);
     te.deinit();
     if (mid) |id| {
         // The units of its kind a pop-up offers, then one it holds that
@@ -656,23 +774,18 @@ pub fn quantityField(src: std.builtin.SourceLocation, q: ?units.Quantity, defaul
     if (mid != null and te_opts.min_size_content == null) te_opts.min_size_content = dvui.TextEntryWidget.defaults.min_sizeM(6, 1).min_size_content;
     if (mid != null) te_opts = unitJoined(te_opts);
     var te = dvui.textEntry(src, .{ .text_initial = shown }, te_opts);
-    var out: ?QuantityEdit = null;
-    if (accept(te, shown)) |text| blk: {
-        const t = std.mem.trim(u8, text, " ");
-        if (std.ascii.eqlIgnoreCase(t, "auto")) {
-            out = .auto;
-            break :blk;
+    const N = struct {
+        unit: units.Unit,
+        reference: ?f64,
+        fn read(n: @This(), text: []const u8) Reading(QuantityEdit) {
+            const t = std.mem.trim(u8, text, " ");
+            if (std.ascii.eqlIgnoreCase(t, "auto")) return .{ .value = .auto };
+            const nq = units.Quantity.parse(t, n.unit) orelse return .{ .no = not_a_number };
+            if (nq.resolve(n.reference) == null) return .{ .no = "There is nothing here for that to be a share of. " };
+            return .{ .value = .{ .quantity = nq } };
         }
-        const nq = units.Quantity.parse(t, if (cur) |c| c.unit else default) orelse {
-            reject(te);
-            break :blk;
-        };
-        if (nq.resolve(reference) == null) {
-            reject(te);
-            break :blk;
-        }
-        out = .{ .quantity = nq };
-    }
+    };
+    var out = take(QuantityEdit, te, shown, N{ .unit = if (cur) |c| c.unit else default, .reference = reference }, N.read);
     te.deinit();
     if (mid) |id| {
         var listed: [16]gunits.Unit = undefined;
@@ -762,8 +875,8 @@ pub fn draftNumber(src: std.builtin.SourceLocation, value: *f64, unit: ?units.Un
 }
 
 /// A text field: returns the new text, trimmed, when it is accepted and
-/// `valid` takes it; anything else goes back.
-pub fn textField(src: std.builtin.SourceLocation, value: []const u8, opts: dvui.Options, init: dvui.TextEntryWidget.InitOptions, comptime valid: fn ([]const u8) bool) ?[]const u8 {
+/// `no` has nothing against it.
+pub fn textField(src: std.builtin.SourceLocation, value: []const u8, opts: dvui.Options, init: dvui.TextEntryWidget.InitOptions, comptime no: fn ([]const u8) ?[]const u8) ?[]const u8 {
     // Not a measurement: a unit its label named is not for a field after.
     label_unit = null;
     measure_id = null;
@@ -771,22 +884,21 @@ pub fn textField(src: std.builtin.SourceLocation, value: []const u8, opts: dvui.
     o.text_initial = value;
     var te = dvui.textEntry(src, o, opts);
     defer te.deinit();
-    const typed = accept(te, value) orelse return null;
-    const t = std.mem.trim(u8, typed, " ");
-    if (!valid(t)) {
-        reject(te);
-        return null;
-    }
-    if (std.mem.eql(u8, t, value)) return null;
-    return t;
+    return take([]const u8, te, value, value, struct {
+        fn read(was: []const u8, text: []const u8) Reading([]const u8) {
+            const t = std.mem.trim(u8, text, " ");
+            if (no(t)) |why| return .{ .no = why };
+            return if (std.mem.eql(u8, t, was)) .same else .{ .value = t };
+        }
+    }.read);
 }
 
 /// Any text but empty.
-pub fn nonEmpty(t: []const u8) bool {
-    return t.len > 0;
+pub fn nonEmpty(t: []const u8) ?[]const u8 {
+    return if (t.len == 0) "It cannot be left empty. " else null;
 }
 
 /// Any text at all, empty included.
-pub fn anyText(_: []const u8) bool {
-    return true;
+pub fn anyText(_: []const u8) ?[]const u8 {
+    return null;
 }

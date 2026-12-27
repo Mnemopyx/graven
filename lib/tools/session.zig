@@ -30,6 +30,8 @@ pub fn Session(comptime W: type) type {
         shown: ?W.Made = null,
         /// Counts what `shown` has been.
         shown_turn: u64 = 0,
+        /// Why the newest preview would be refused, as an answer (a constant).
+        wont: ?[]const u8 = null,
         /// What the newest preview asked for is of.
         aimed: ?Aimed = null,
         /// What the tools are set to, as last seen.
@@ -270,6 +272,7 @@ pub fn Session(comptime W: type) type {
                 if (s.shown) |*x| x.drop();
                 s.shown = m;
                 s.shown_turn += 1;
+                s.wont = m.refused;
                 if (m.refused != null) s.unshow();
                 return null;
             }
@@ -329,6 +332,7 @@ pub fn Session(comptime W: type) type {
         fn stopPreviews(s: *Self) void {
             if (s.aimed != null or s.shown != null or s.lane.busy()) s.lane.cancel();
             s.aimed = null;
+            s.wont = null;
             s.unshow();
         }
 

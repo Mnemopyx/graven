@@ -2007,6 +2007,7 @@ fn deinit(_: *dvui.Window) void {
     canvas_run.deinit();
     sheet_view.run.deinit();
     tabs.deinit();
+    accepted.deinit();
     manufacture_view.deinitJobs();
     // (What is being saved or exported is finished.)
     files.deinit();
@@ -2580,6 +2581,8 @@ fn frame() !dvui.App.Result {
     base_group = "";
     // A press away from a field being edited ends the edit first.
     accepted.on_accept = newFieldStep;
+    accepted.tell = if (doc.sketch_edit != null) sketch_session.tellKept else tell;
+    accepted.wont_colour = colors.overflow;
     accepted.part_length = partLength;
     accepted.set_part_length = setPartLength;
     accepted.space_angle = spaceAngle;
@@ -8044,6 +8047,7 @@ fn viewArea(max_w: f32) void {
         part_start_pending = null;
         partStart(k);
     }
+    sheet_view.edit.leaveDraft();
     keepWorkedPreview();
     // The whole central region (the panes are placed in it), then the
     // views' part of it, narrowed by the side panes pinned in.
@@ -11760,7 +11764,7 @@ const handlers_sketch = [_]ButtonHandler{
     }.f),
     handler("sketch.physical.set", struct {
         fn f(_: i32) void {
-            skSetPhysicalWhen();
+            // Pressed, the field is left, and so accepted.
         }
     }.f),
     handler("sketch.parameters.remove-parameter", struct {
@@ -11773,7 +11777,7 @@ const handlers_sketch = [_]ButtonHandler{
     }.f),
     handler("sketch.parameters.set", struct {
         fn f(_: i32) void {
-            skSetParam();
+            // Pressed, the field is left, and so accepted.
         }
     }.f),
     // A sketch's view, a sketch, a panel made from one.
@@ -12114,36 +12118,6 @@ pub fn contextSpace() usize {
         .panel => |pi| doc.state.model.spaceOf(pi),
         else => 0,
     };
-}
-
-/// The parameter that turns the selected construction curve's output on
-/// set from its field (Enter there, or its Set button).
-pub fn skSetPhysicalWhen() void {
-    const g = doc.sk_pw_for orelse return;
-    const name = std.mem.trim(u8, std.mem.sliceTo(&sketch_properties.sk_pw_text, 0), " ");
-    if (name.len > 0 and !skl.expr.validName(name)) {
-        tell("Not a parameter name. ");
-        return;
-    }
-    _ = sketch_session.skEdit(.{ .physical_when = .{ .g = g, .param = name } });
-}
-
-/// A sketch parameter set from its field, "name = expression" (Enter
-/// there, or its Set button).
-pub fn skSetParam() void {
-    const line = std.mem.sliceTo(&sketch_properties.sk_param_text, 0);
-    const eq = std.mem.indexOfScalar(u8, line, '=') orelse {
-        tell("Write a parameter as name = expression. ");
-        return;
-    };
-    const name = std.mem.trim(u8, line[0..eq], " ");
-    const text = std.mem.trim(u8, line[eq + 1 ..], " ");
-    if (!skl.expr.validName(name)) {
-        tell("A parameter's name is a letter or _, then letters, digits or _ (not a function's name). ");
-        return;
-    }
-    _ = sketch_session.skEdit(.{ .param = .{ .name = name, .expr = text } });
-    @memset(&sketch_properties.sk_param_text, 0);
 }
 
 /// The context prototype.
@@ -13026,7 +13000,7 @@ fn tileProperties(id: TileId) !void {
             .id_extra = @as(usize, @truncate(@backingInt(id))) *% 64 +% k,
         });
         // Taken when the field is left (Enter is a line break here).
-        const offered = accepted.accept(te, text);
+        const offered = accepted.takeText(te, text);
         const focused = te.data().id == dvui.focusedWidgetId();
         te.deinit();
         if (focused) doc.expr_track = tt.id;
@@ -14342,21 +14316,19 @@ pub fn sizesProp(name: []const u8, shown: []const u8, n: usize) ?[]const f64 {
     const value = if (std.mem.eql(u8, shown, "any")) "" else std.mem.trimEnd(u8, shown, " u");
     var te = dvui.textEntry(@src(), .{ .text_initial = value }, .{ .expand = .horizontal, .id_extra = title_bar.nameId(name, @intCast(n)) });
     defer te.deinit();
-    const typed = accepted.accept(te, value) orelse return null;
-    var list: std.ArrayList(f64) = .empty;
-    var it = std.mem.tokenizeAny(u8, typed, ", ");
-    while (it.next()) |tok| {
-        const v = std.fmt.parseFloat(f64, tok) catch {
-            accepted.reject(te);
-            return null;
-        };
-        if (!(v > 0)) {
-            accepted.reject(te);
-            return null;
+    return accepted.take([]const f64, te, value, {}, struct {
+        fn read(_: void, typed: []const u8) accepted.Reading([]const f64) {
+            const no = "Sizes are written as 1, 1.25, 2. ";
+            var list: std.ArrayList(f64) = .empty;
+            var it = std.mem.tokenizeAny(u8, typed, ", ");
+            while (it.next()) |tok| {
+                const v = std.fmt.parseFloat(f64, tok) catch return .{ .no = no };
+                if (!(v > 0)) return .{ .no = no };
+                list.append(dvui.currentWindow().arena(), v) catch return .same;
+            }
+            return .{ .value = list.items };
         }
-        list.append(dvui.currentWindow().arena(), v) catch return null;
-    }
-    return list.items;
+    }.read);
 }
 
 /// Four insets, left, right, top and bottom, mm. Returns them when one

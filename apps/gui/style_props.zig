@@ -625,14 +625,14 @@ pub fn styleProperties(sid: layout.model.StyleId) !void {
         const shown: []const u8 = if (st.line_pitch) |lp| std.fmt.bufPrint(&buf, "{d}", .{lp}) catch "" else "";
         var te = dvui.textEntry(@src(), .{ .text_initial = shown, .placeholder = "from its face" }, .{ .expand = .horizontal, .id_extra = 3 });
         defer te.deinit();
-        if (accepted.accept(te, shown)) |offered| {
-            const typed = std.mem.trim(u8, offered, " ");
-            if (typed.len == 0) {
-                app.act(.setLinePitch, .{ sid, @as(?f64, null) }) catch {};
-            } else if (std.fmt.parseFloat(f64, typed)) |v| {
-                if (v > 0) app.act(.setLinePitch, .{ sid, @as(?f64, v) }) catch {} else accepted.reject(te);
-            } else |_| accepted.reject(te);
-        }
+        if (accepted.take(?f64, te, shown, {}, struct {
+            fn read(_: void, text: []const u8) accepted.Reading(?f64) {
+                const typed = std.mem.trim(u8, text, " ");
+                if (typed.len == 0) return .{ .value = null };
+                const v = std.fmt.parseFloat(f64, typed) catch return .{ .no = accepted.not_a_number };
+                return if (v > 0) .{ .value = v } else .{ .no = accepted.out_of_range };
+            }
+        }.read)) |v| app.act(.setLinePitch, .{ sid, v }) catch {};
     }
     app.heading("Faces", .{}, 20);
     const text_face = st.face("text");
@@ -687,7 +687,7 @@ fn styleFeatureProps(sid: layout.model.StyleId) void {
         app.propName("OpenType features");
         var te = dvui.textEntry(@src(), .{ .text_initial = ft.value.name, .placeholder = "smcp onum ss01 -kern" }, .{ .expand = .horizontal, .id_extra = 42, .font = app.styled(.theme(.body), !ft.own) });
         defer te.deinit();
-        if (accepted.accept(te, ft.value.name)) |typed| {
+        if (accepted.takeText(te, ft.value.name)) |typed| {
             const t = std.mem.trim(u8, typed, " ");
             app.act(.setStyleRule, .{ sid, @as(?glyphic.Kind, null), glyphic.Param.features, @as(?glyphic.Value, if (t.len == 0) null else .{ .name = t }) }) catch {};
         }
@@ -808,19 +808,17 @@ pub fn colourEntry(name: []const u8, colour: ?layout.art.Color, allow_none: bool
     const text: []const u8 = if (colour) |c| c.format(&buf) else "";
     var te = dvui.textEntry(@src(), .{ .text_initial = text }, .{ .expand = .horizontal, .font = .theme(.mono), .id_extra = title_bar.nameId(name, @intCast(n)) });
     defer te.deinit();
-    const offered = accepted.accept(te, text) orelse return null;
-    const typed = std.mem.trim(u8, offered, " ");
-    if (typed.len == 0) {
-        if (allow_none and colour != null) return @as(?layout.art.Color, null);
-        accepted.reject(te);
-        return null;
-    }
-    const c = layout.art.Color.parse(typed) orelse {
-        accepted.reject(te);
-        return null;
+    const C = struct {
+        colour: ?layout.art.Color,
+        allow_none: bool,
+        fn read(f: @This(), offered: []const u8) accepted.Reading(?layout.art.Color) {
+            const typed = std.mem.trim(u8, offered, " ");
+            if (typed.len == 0) return if (f.allow_none and f.colour != null) .{ .value = null } else .{ .no = accepted.nonEmpty("").? };
+            const c = layout.art.Color.parse(typed) orelse return .{ .no = "That is not a color: #rrggbb. " };
+            return if (f.colour != null and std.meta.eql(c, f.colour.?)) .same else .{ .value = c };
+        }
     };
-    if (colour != null and std.meta.eql(c, colour.?)) return null;
-    return @as(?layout.art.Color, c);
+    return accepted.take(?layout.art.Color, te, text, C{ .colour = colour, .allow_none = allow_none }, C.read);
 }
 
 /// What a colour field was given: a value typed (`#rrggbb`, `rgb()`), or
@@ -861,7 +859,7 @@ pub fn namedColourEntry(name: []const u8, colour: layout.art.Color, ref: layout.
     const dc: ?layout.model.DocColour = if (m.colourIndex(ref)) |i| m.colours.items[i].* else null;
     const text: []const u8 = if (dc) |c| doc.state.model.nameOf(c) else colour.format(&buf);
     var te = dvui.textEntry(@src(), .{ .text_initial = text }, .{ .expand = .horizontal, .font = if (dc != null) null else .theme(.mono), .id_extra = title_bar.nameId(name, @intCast(n)) });
-    const offered = accepted.accept(te, text);
+    const offered = accepted.takeText(te, text);
     te.deinit();
     if (dc) |c| if (c.linked()) {
         const from = if (m.sheetIndex(refId(c.sheet))) |si| m.sheets.items[si].name else "a removed sheet";

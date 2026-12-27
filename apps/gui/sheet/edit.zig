@@ -294,6 +294,21 @@ pub fn commitDraft() void {
     setCellText(d.sheet, d.row, d.col, a.dupe(u8, t) catch return, null) catch app.tell("The cell was not changed. ");
 }
 
+/// Once a frame: the cell being edited is accepted when its sheet is left,
+/// for another view or another sheet, as it is when another cell is chosen.
+pub fn leaveDraft() void {
+    const d = draft orelse return;
+    const v = app.vl.views[app.vl.active];
+    if (v.kind == .sheet and v.target == @backingInt(d.sheet)) return;
+    const steps = doc.hist.stepCount();
+    commitDraft();
+    if (doc.hist.stepCount() == steps) return;
+    // Worked in: its tab stays (`view_preview`).
+    for (app.vl.views, 0..) |w, i| if (w.kind == .sheet and w.target == @backingInt(d.sheet)) {
+        app.view_preview[i] = false;
+    };
+}
+
 /// Drops the edit: the cell keeps what it held (Escape).
 pub fn cancelDraft() void {
     draft = null;

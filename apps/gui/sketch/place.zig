@@ -395,7 +395,8 @@ pub var sk_box_active = false;
 pub var sk_typing: ?u2 = null;
 pub var sk_typing_buf: [24]u8 = undefined;
 pub var sk_typing_len: usize = 0;
-/// Values typed for the selected element, applied on Enter.
+/// Values typed for the selected element, applied on Enter or a press
+/// elsewhere.
 pub var sk_sel_typed: [4]?f64 = .{ null, null, null, null };
 var sk_sel_of: ?sketch_pick.SkPick = null;
 
@@ -647,6 +648,8 @@ pub fn skTypingKey(k: dvui.Event.Key) bool {
             return true;
         },
         .escape => {
+            // (A step's value typed stays, to be placed with.)
+            if (box == .selection) sk_sel_typed[f] = null;
             sk_typing = null;
             return true;
         },
@@ -655,6 +658,19 @@ pub fn skTypingKey(k: dvui.Event.Key) bool {
         else => {},
     }
     return true;
+}
+
+/// A press elsewhere: values typed for what is chosen are accepted, as any
+/// field's are when it is left. Whether there were any.
+pub fn skBoxLeave() bool {
+    skTypingSync();
+    if (skBox() != .selection) return false;
+    for (sk_sel_typed) |v| if (v != null) {
+        sk_typing = null;
+        skBoxApply(.selection);
+        return true;
+    };
+    return false;
 }
 
 /// Enter: the step placed where the values put it, or the selected
