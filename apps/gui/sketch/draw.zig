@@ -199,8 +199,9 @@ fn skDrawPieces(area: dvui.Rect.Physical, it: sketch_session.SkPlace) void {
         },
         else => {},
     };
-    // Tessellate shows the area a click takes.
-    if (sketch_tools.sk_tool == .tessellate and !sketch_run.holding()) {
+    // Tessellate shows the area its pattern will fill, by where its centre
+    // goes.
+    if (sketch_tools.sk_tool == .tessellate and sketch_ink.skAreaTool() and !sketch_run.holding()) {
         skDrawAreaPreview(area, it);
         return;
     }
@@ -238,7 +239,7 @@ fn skDrawPieces(area: dvui.Rect.Physical, it: sketch_session.SkPlace) void {
 /// The area a click of the fill or tessellate tool takes, at the pointer:
 /// its path, and its level beside the pointer (Face, or Path n of m).
 fn skDrawAreaPreview(area: dvui.Rect.Physical, it: sketch_session.SkPlace) void {
-    const q = sketch_pick.sk_pointer orelse return;
+    const q = (if (sketch_tools.sk_tool == .tessellate and !sketch_run.joining()) sketch_place.skClickPoint() else sketch_pick.sk_pointer) orelse return;
     const px = dvui.windowNaturalScale();
     // A tessellation's cell, at the face level (the fill tool's).
     if (sketch_ink.sk_ink_tool == .fill and sketch_ink.sk_area_level == 0) if (sketch_ink.skCellAt(it.sketch, q)) |c| {
@@ -258,22 +259,49 @@ fn skDrawAreaPreview(area: dvui.Rect.Physical, it: sketch_session.SkPlace) void 
     const all = sketch_ink.skAreas(it.sketch, q);
     if (all.len == 0) return;
     const k = @min(sketch_ink.sk_area_level, @as(u32, @intCast(all.len - 1)));
+    if (sketch_tools.sk_tool == .tessellate) if (skRegionOf(it.sketch, all[k].found)) |r| canvas_paint.fillRegion(area, r, it.at, .{ .flat = colours.now.hover.opacity(0.18) });
     for (all[k].found) |f| {
         skDrawFound(area, it, f, colours.now.hover.opacity(0.3), 9 * px);
         skDrawFound(area, it, f, colours.now.hover.opacity(0.9), 2 * px);
     }
     var lb: [48]u8 = undefined;
-    const text = if (all[k].kind == .face) std.fmt.bufPrint(&lb, "Face  ·  Tab: larger", .{}) catch "" else std.fmt.bufPrint(&lb, "Path {d} of {d}  ·  Tab", .{ k + 1, all.len }) catch "";
+    const text = if (all[k].round) "Round the hole  ·  Tab: the hole" else if (all.len == 1) "Fills this" else if (all[k].kind == .face) std.fmt.bufPrint(&lb, "Face  ·  Tab: larger", .{}) catch "" else std.fmt.bufPrint(&lb, "Path {d} of {d}  ·  Tab", .{ k + 1, all.len }) catch "";
     skAreaLabel(area, it, q, text);
 }
 
-/// The area tools' note beside the pointer.
+/// The area pieces `found` go round, even-odd, to fill.
+fn skRegionOf(s: *const skl.Sketch, found: []const skl.pieces.Found) ?geom.fill.Region {
+    const a = dvui.currentWindow().arena();
+    var segs: std.ArrayList(geom.Segment) = .empty;
+    for (found) |f| skl.pieces.foundSegments(s, a, f, &segs) catch return null;
+    const ch = skl.Sketch.chain(a, segs.items) catch return null;
+    if (ch.wires.len == 0 or ch.open > 0) return null;
+    const loops = a.alloc([]geom.Point, ch.wires.len) catch return null;
+    for (ch.wires, loops) |w, *l| {
+        var pts: std.ArrayList(geom.Point) = .empty;
+        if (w.segments.len == 0) return null;
+        pts.append(a, w.segments[0].start()) catch return null;
+        for (w.segments) |g| app.flatten(a, &pts, g, 0.5 / doc.state.view.ppm) catch return null;
+        l.* = pts.items;
+    }
+    // Every second loop in turned the other way, so its inside is not filled.
+    for (loops, 0..) |l, i| {
+        var within = false;
+        for (ch.wires, 0..) |o, k| if (k != i and geom.boolean.contains(.{ .wires = &.{o} }, l[0])) {
+            within = !within;
+        };
+        if ((ch.wires[i].signedArea() < 0) != within) std.mem.reverse(geom.Point, l);
+    }
+    return geom.fill.nonzero(a, loops, 1e-3) catch null;
+}
+
+/// The area tools' note beside the pointer: above it, the values being below.
 fn skAreaLabel(area: dvui.Rect.Physical, it: sketch_session.SkPlace, q: geom.Point, text: []const u8) void {
     const px = dvui.windowNaturalScale();
     const at = sketch_session.skPx(area, it, q);
     const font = words.font(.small);
     const sz = font.textSize(text);
-    const r: dvui.Rect.Physical = .{ .x = at.x + 14 * px, .y = at.y + 14 * px, .w = (sz.w + 8) * px, .h = (sz.h + 4) * px };
+    const r: dvui.Rect.Physical = .{ .x = at.x + 14 * px, .y = at.y - (18 + sz.h) * px, .w = (sz.w + 8) * px, .h = (sz.h + 4) * px };
     r.fill(.all(3 * px), .{ .color = .{ .color = colours.now.readout.opacity(0.95) } });
     dvui.renderText(.{ .font = font, .text = text, .rs = .{ .r = r, .s = px }, .p = .{ .x = r.x + 4 * px, .y = r.y + 2 * px }, .color = colours.now.readout_text }) catch {};
 }
@@ -587,6 +615,7 @@ fn drawPlacing(area: dvui.Rect.Physical, it: sketch_session.SkPlace, px: f32) vo
     // place on, what is drawn shows what is being asked.
     if (clicks.len == 1 and sketch_run.asked() != .side) if (to) |p| skDashed(&.{ sketch_session.skPx(area, it, clicks[0]), sketch_session.skPx(area, it, p) }, colours.now.assist, px);
     if (sketch_run.shown()) |m| {
+        if (m.guide) |g| skDashed(&.{ sketch_session.skPx(area, it, g[0]), sketch_session.skPx(area, it, g[1]) }, colours.now.assist, px);
         for (m.lit) |g| if (g < it.sketch.geometry.items.len) skDrawGeometry(area, it, it.sketch.geometry.items[g], colours.now.hover.opacity(0.55), 4 * px, false);
         if (m.gone.len > 0) {
             for (m.gone) |f| skDrawFound(area, it, f, colours.now.removed, 3.5 * px);

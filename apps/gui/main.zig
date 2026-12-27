@@ -152,6 +152,7 @@ const canvas_unhandled = @import("canvas/unhandled.zig");
 const canvas_insets = @import("canvas/insets.zig");
 const canvas_snap = @import("canvas/snap.zig");
 const canvas_events = @import("canvas/events.zig");
+const canvas_magnify = @import("canvas/magnify.zig");
 const canvas_navigate = @import("canvas/navigate.zig");
 const canvas_arrays = @import("canvas/arrays.zig");
 const canvas_ribbon = @import("canvas/ribbon.zig");
@@ -11479,6 +11480,11 @@ const handlers_sketch = [_]ButtonHandler{
     handler("polygon.octagon", struct {
         fn f(arg: i32) void {
             sketch_tools.skSides(.polygon, arg);
+        }
+    }.f),
+    handler("sketch.magnify", struct {
+        fn f(_: i32) void {
+            canvas_magnify.toggle();
         }
     }.f),
     handler("sketch.transform", struct {

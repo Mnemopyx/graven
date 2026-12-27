@@ -44,7 +44,15 @@ pub fn Kit(comptime W: type) type {
             /// What `make` holds of the answer, if it is accepted: offered
             /// while it is being placed, never made without (`Taken`).
             offers: W.Offers = .{},
+            /// Its answer is given closer up than what the tool works on is
+            /// seen: magnifying the view there is offered (Mnemopyx,
+            /// 2026-12-27), never done unasked.
+            fine: ?Fine = null,
         };
+
+        /// What to magnify: about `at`, a place `across` wide, mm (null: not
+        /// known yet).
+        pub const Fine = struct { at: @FieldType(W.Answer, "at"), across: ?f64 = null };
 
         pub const Tool = struct {
             /// As its action and icon are called.
@@ -61,7 +69,8 @@ pub fn Kit(comptime W: type) type {
             gather: ?*const fn (s: *const W.Subject, c: *const W.Conditions, a: W.Answer) Gather = null,
             /// Whether what `a` is on can hold what its question offers to
             /// hold there, given the answers before; null: always. Quick:
-            /// asked on the event thread, for what is offered.
+            /// asked on the event thread, for what is offered. A held one is
+            /// asked only once something is held.
             holds: ?*const fn (s: *const W.Subject, given: []const W.Answer, a: W.Answer) bool = null,
             /// Shows something from before its first answer, though that is
             /// not its last (`Maker.n` says how many there are).
@@ -91,6 +100,8 @@ pub fn Kit(comptime W: type) type {
             /// Changes only what is chosen, not what it works on: no undo
             /// step.
             only_chooses: bool = false,
+            /// Some question of it is `fine`: its options have Magnify.
+            fine: bool = false,
             /// Answers that make something of the example, for the tests,
             /// and what is chosen for them.
             example: []const W.Answer,

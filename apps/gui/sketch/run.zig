@@ -9,6 +9,7 @@ const layout = @import("graven_layout");
 const tools = @import("graven_tools");
 const app = @import("../main.zig");
 const doc = @import("../doc.zig");
+const i18n = @import("../i18n.zig");
 const following = @import("../following.zig");
 const off_thread = @import("../off_thread.zig");
 const sketch_tools = @import("tools.zig");
@@ -21,6 +22,8 @@ const sketch_events = @import("events.zig");
 const sketch_ink = @import("ink.zig");
 const canvas_select = @import("../canvas/select.zig");
 const canvas_snap = @import("../canvas/snap.zig");
+const canvas_magnify = @import("../canvas/magnify.zig");
+const ribbon_pane = @import("../ribbon_pane.zig");
 const canvas_dims = @import("../canvas/dims.zig");
 const canvas_transform = @import("../canvas/transform.zig");
 const canvas_events = @import("../canvas/events.zig");
@@ -128,7 +131,8 @@ fn options(more: bool) tools.Options {
     o.sectors = app.array_tool.around;
     o.rings = app.array_tool.rings;
     o.area = sketch_ink.sk_area_level;
-    o.joins = if (more) sketch_ink.sk_area_tess else null;
+    // (Part way through a pattern of its own, it joins nothing.)
+    o.joins = if (more and (clicks().len == 0 or made.?.making)) sketch_ink.sk_area_tess else null;
     o.zero = canvas_snap.snapTol();
     o.reach = canvas_dims.dimReach();
     o.stand_off = sketch_annotate.skStandOff();
@@ -260,7 +264,17 @@ pub fn click(p: geom.Point, l: sketch_place.SkLanding) void {
         s.gathered = null;
         alsoChosen(it.sketch, g);
     }
-    if (!s.making) if (s.question()) |now| sketch_session.tellKept(now.ask);
+    if (!s.making) if (s.question()) |now| {
+        var kb: [48]u8 = undefined;
+        const key = if (now.fine != null and !canvas_magnify.shown()) ribbon_pane.badgeText(&kb, "sketch.tool.magnify", 0) else null;
+        // (What is kept up is not copied.)
+        const S = struct {
+            var said: [320]u8 = undefined;
+        };
+        var w: std.Io.Writer = .fixed(&S.said);
+        if (key) |x| if (i18n.print(&w, "{s}{s}: magnify. ", .{ i18n.text(now.ask), x })) return sketch_session.tellKept(w.buffered()) else |_| {};
+        sketch_session.tellKept(now.ask);
+    };
 }
 
 /// Geometry `g`, or the object it is of, chosen with what is.
@@ -396,6 +410,28 @@ pub fn clicks() []const geom.Point {
     return S.at[0..s.run.n];
 }
 
+/// Whether a click now joins an area to the last tessellation.
+pub fn joining() bool {
+    return ctrlHeld() and sketch_ink.sk_area_tess != null;
+}
+
+/// Where the answer asked for is given closer up than the sketch is seen,
+/// if it is.
+pub fn fine() @FieldType(tools.Question, "fine") {
+    const s = if (made) |*x| x else return null;
+    return if (s.making) null else (s.question() orelse return null).fine;
+}
+
+/// Whether the tool chosen asks for something to be placed finely.
+pub fn finely() bool {
+    return (kitTool(sketch_tools.sk_tool) orelse return false).fine;
+}
+
+/// Whether what the tool was given is being made.
+pub fn making() bool {
+    return if (made) |*s| s.making else false;
+}
+
 /// What kind of thing is asked for now.
 pub fn asked() ?tools.Kind {
     const s = if (made) |*x| x else return null;
@@ -419,7 +455,7 @@ pub fn canHold(at: geom.Point, on: sketch_pick.SkPick) bool {
     // (Nothing passes through the place it is drawn from.)
     if (s.run.n > 0 and !t.held and tools.dist(s.run.given[s.run.n - 1].at, at) < 1e-6) return false;
     const f = t.holds orelse return true;
-    if (s.run.n == 0 or !f(it.sketch, s.run.given[0..s.run.n], .{ .at = at, .on = landed(on) })) return false;
+    if ((t.held and s.run.n == 0) or !f(it.sketch, s.run.given[0..s.run.n], .{ .at = at, .on = landed(on) })) return false;
     const m = shown() orelse return true;
     // Held, it may give a little.
     if (s.taken.on != .nothing) return true;

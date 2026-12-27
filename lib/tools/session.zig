@@ -144,9 +144,9 @@ pub fn Session(comptime W: type) type {
             if (!W.admits(q.kind, view.of, &view.conditions, a)) return s.stopPreviews();
             var given = s.run.given;
             given[s.run.n] = a;
-            if (t.check) |f| if (f(view.of, given[0 .. s.run.n + 1]) != null) return s.stopPreviews();
             // Before the first answer, only what one answer makes.
             if (s.run.n == 0 and !t.early and t.next(given[0..1], &s.options) != null) return;
+            if (t.check) |f| if (f(view.of, given[0 .. s.run.n + 1]) != null) return s.stopPreviews();
             const now: Aimed = .{ .at = a, .n = s.run.n, .rev = view.rev, .key = W.key(&view.conditions) };
             if (s.aimed) |was| if (std.meta.eql(was, now)) return;
             t.stand(&given, s.run.n);

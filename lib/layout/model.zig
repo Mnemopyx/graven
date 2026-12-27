@@ -2984,21 +2984,18 @@ pub const SketchEdit = union(enum) {
     /// two large.
     dial: struct { c: geom.Point, radii: [4]f64, t: [2]f64, large: u32, small: u32 },
     /// A tessellation, a macro object (`sketch_.composite.addTessellation`):
-    /// the smallest closed path of the sketch's curves round `at` filled
-    /// with tiles of `sides` (3, 4, 6), one centred at `at`, `spacing` mm
-    /// apart centre to centre (0: a fifth of the area's smaller side).
-    /// `level`: which of the areas round `at` it fills
-    /// (`sketch_.pieces.areasAround`, smallest first: 0 the face there,
-    /// then the closed paths round it); past the last, the last.
-    tessellate: struct { at: geom.Point, sides: u32 = 6, spacing: f64 = 0, whole: bool = false, level: u32 = 0 },
+    /// an area filled with tiles of `sides` (3, 4, 6), one centred at `at`,
+    /// `spacing` mm apart centre to centre (0: a fifth of the area's
+    /// smaller side), `gap` between them (null: the usual web). `level`:
+    /// which of the areas a pattern centred there may fill
+    /// (`sketch_.pieces.tileAreas`: 0 the face there less its holes, or in
+    /// a hole what is round it); past the last, the last.
+    tessellate: struct { at: geom.Point, sides: u32 = 6, spacing: f64 = 0, whole: bool = false, level: u32 = 0, gap: ?f64 = null },
     /// Tessellation geometry `g`'s area with the area round `at` (at
-    /// `level`, as `tessellate`'s) added, or taken out where it has its
+    /// `level` of `tileAreas`, `joining`) added, or taken out where it has its
     /// pieces already (even-odd: a face beside it joined, a path inside it
     /// a hole).
     tessellate_area: struct { g: u32, at: geom.Point, level: u32 = 0 },
-    /// A tessellation filling the closed paths pieces `found` make
-    /// (chosen first: combined even-odd), one tile centred in their box.
-    tessellate_pieces: struct { found: []const sketch_.pieces.Found, sides: u32 = 6, whole: bool = false },
     /// A regular polygon (see `sketch_.polygon`) of `sides`, centred at
     /// `c`, a corner at `corner`.
     polygon: struct { c: geom.Point, corner: geom.Point, sides: u32, construction: bool = false },
@@ -14890,11 +14887,15 @@ pub const Model = struct {
                 };
             },
             .tessellate => |e| {
-                const areas = try sketch_.pieces.areasAround(sk, al, e.at);
+                const areas = try sketch_.pieces.tileAreas(sk, al, e.at, false);
                 if (areas.len == 0) return error.NotEnclosed;
                 out = try tessellateFound(sk, al, areas[@min(e.level, areas.len - 1)].found, e.at, e.sides, e.spacing, e.whole);
+                if (e.gap) |x| {
+                    const obj = sketch_.composite.objectOf(sk, out) orelse return error.BadSize;
+                    var remap: sketch_.composite.Remap = .{};
+                    sketch_.composite.setProp(sk, al, obj, "gap", x, &remap) catch |err| return compositeError(err);
+                }
             },
-            .tessellate_pieces => |e| out = try tessellateFound(sk, al, e.found, null, e.sides, 0, e.whole),
             .tessellate_area => |e| {
                 if (e.g >= sk.geometry.items.len) return error.NoSuchItem;
                 const t = switch (sk.geometry.items[e.g].kind) {
@@ -14902,7 +14903,7 @@ pub const Model = struct {
                     else => return error.NoSuchItem,
                 };
                 if (t.outline >= sk.tilings.items.len) return error.NoSuchItem;
-                const areas = try sketch_.pieces.areasAround(sk, al, e.at);
+                const areas = try sketch_.pieces.tileAreas(sk, al, e.at, true);
                 if (areas.len == 0) return error.NotEnclosed;
                 var add: std.ArrayList(sketch_.pieces.Piece) = .empty;
                 for (areas[@min(e.level, areas.len - 1)].found) |f| if (try sketch_.pieces.attach(sk, al, f, true)) |p| try add.append(al, p);
@@ -22362,9 +22363,9 @@ test "several drawings over one sketch: the editor inks in the current one, a pa
 /// outside it are made and edited as any others. Dragging is a transform
 /// and goes through; where a dimension is drawn is not a change to it.
 /// A tessellation of the closed paths pieces `found` make in `sk`, one
-/// tile centred at `at` (null: their box's centre), `spacing` apart (0: a
+/// tile centred at `at`, `spacing` apart (0: a
 /// fifth of the box's smaller side): its geometry.
-fn tessellateFound(sk: *sketch_.Sketch, al: std.mem.Allocator, found: []const sketch_.pieces.Found, at: ?geom.Point, sides: u32, spacing_in: f64, whole: bool) Model.Error!u32 {
+fn tessellateFound(sk: *sketch_.Sketch, al: std.mem.Allocator, found: []const sketch_.pieces.Found, at: geom.Point, sides: u32, spacing_in: f64, whole: bool) Model.Error!u32 {
     var ps: std.ArrayList(sketch_.pieces.Piece) = .empty;
     for (found) |f| if (try sketch_.pieces.attach(sk, al, f, true)) |p| try ps.append(al, p);
     if (ps.items.len == 0) return error.NotEnclosed;
@@ -22376,8 +22377,7 @@ fn tessellateFound(sk: *sketch_.Sketch, al: std.mem.Allocator, found: []const sk
     for (segs.items) |sg| b = b.join(sg.bounds());
     var spacing = spacing_in;
     if (!(spacing > 0)) spacing = if (b.isEmpty()) 10 else @max(0.5, @min(b.width(), b.height()) / 5);
-    const c = at orelse geom.Point{ .x = (b.x0 + b.x1) / 2, .y = (b.y0 + b.y1) / 2 };
-    const obj = sketch_.composite.addTessellation(sk, al, ps.items, c, sides, spacing, whole) catch |err| return compositeError(err);
+    const obj = sketch_.composite.addTessellation(sk, al, ps.items, at, sides, spacing, whole) catch |err| return compositeError(err);
     return sketch_.composite.macroGeometry(sk, obj) orelse return error.BadSize;
 }
 

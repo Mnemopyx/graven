@@ -218,8 +218,6 @@ pub fn skChooseTool(t: SkTool) void {
     doc.sk_lock = null;
     sk_xf = false;
     if (skGeoOf(t)) |g| sk_geo_last[@backingInt(g)] = t;
-    // Selection first: closed paths chosen are tessellated at once.
-    if (t == .tessellate) sketch_ink.skTessellateSelection();
 }
 
 /// A digit: the variant of the tool that is on, before its first click (a

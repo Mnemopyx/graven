@@ -1,10 +1,12 @@
 const std = @import("std");
+const words = @import("../words.zig");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
 const skl = layout.model.sketch_;
 const icons = @import("../icons.zig");
 const canvas_theme = @import("../canvas/theme.zig");
+const canvas_magnify = @import("../canvas/magnify.zig");
 const keymap = @import("../keymap.zig");
 const kact = keymap.act;
 const kmode = keymap.mode;
@@ -385,6 +387,13 @@ fn skToolOverlay(g: sketch_tools.SkGeo, key: dvui.Rect.Physical) void {
         .tessellate => skTessOptions(),
         .copy => if (sketch_tools.sk_tool == .offset) skOffsetOptions() else skRadialOptions(),
         else => {},
+    }
+    if (sketch_run.finely()) {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{});
+        defer row.deinit();
+        app.keyButton(@src(), "magnify", 0, .{ .margin = .all(1), .padding = .{ .x = 6, .w = 6, .y = 3, .h = 3 }, .color_fill = if (canvas_magnify.shown()) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null });
+        var kb: [48]u8 = undefined;
+        if (ribbon_pane.badgeText(&kb, "sketch.tool.magnify", 0)) |by| dvui.labelNoFmt(@src(), by, .{}, .{ .font = words.font(.small), .gravity_y = 0.5 });
     }
 }
 

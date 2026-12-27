@@ -1,16 +1,63 @@
-//! The area round a place filled with tiles; or that area joined to a
-//! tessellation there is (`Options.joins`), or taken out of it.
+//! An area filled with tiles, in three steps (Mnemopyx, 2026-12-27): the
+//! centre of one of them, in an enclosed area, nothing of the pattern
+//! shown yet; how far apart they are, centre to centre; and, pulled back
+//! from there, the lattice left between them, which may be nothing. Or an
+//! area joined to a tessellation there is (`Options.joins`), or taken out
+//! of it, with the one click.
 
+const std = @import("std");
 const tools = @import("root.zig");
+const skl = tools.skl;
 
 pub const tool: tools.Tool = .{
     .name = "tessellate",
-    .next = tools.asks(&.{.{ .kind = .free, .ask = "Click inside a closed path to fill it. " }}),
-    .stand = tools.standHere,
+    .next = next,
+    .check = check,
+    .holds = holds,
+    .stand = stand,
     .make = make,
     .after = .stay,
-    .example = &.{.{ .at = .{ .x = 85, .y = 10 } }},
+    .fine = true,
+    .example = &.{ .{ .at = .{ .x = 85, .y = 10 } }, .{ .at = .{ .x = 89, .y = 10 } }, .{ .at = .{ .x = 88, .y = 10 } } },
 };
+
+const outside = "The center goes inside an enclosed area: a face, or a hole to fill round. ";
+
+/// Finer than this over its area, a pattern is refused.
+const most_tiles = 20_000;
+
+fn next(given: []const tools.Answer, o: *const tools.Options) ?tools.Question {
+    if (o.joins != null) return if (given.len == 0) .{ .kind = .free, .ask = "Click inside an area to join it to the tessellation, or to take it out. " } else null;
+    return switch (given.len) {
+        0 => .{ .kind = .place, .ask = "Click the center of the pattern, inside an enclosed area. ", .offers = .{ .on = .held } },
+        1 => .{ .kind = .side, .ask = "Move out to the distance between centers and click, or Tab to type it. ", .fine = .{ .at = given[0].at } },
+        2 => .{ .kind = .side, .ask = "Pull back for the thickness of the lattice and click, or Tab to type it; click again where you are for none. ", .fine = .{ .at = given[0].at, .across = 2.6 * apart(given) } },
+        else => null,
+    };
+}
+
+/// Centre to centre.
+fn apart(c: []const tools.Answer) f64 {
+    return if (c[1].typed) |t| @abs(t) else tools.dist(c[0].at, c[1].at);
+}
+
+fn check(s: *const skl.Sketch, given: []tools.Answer) ?[]const u8 {
+    if (given.len != 1) return null;
+    var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer arena.deinit();
+    const areas = skl.pieces.tileAreas(s, arena.allocator(), given[0].at, false) catch return outside;
+    return if (areas.len == 0) outside else null;
+}
+
+/// A centre goes on points and crossings; a curve bounds what is filled.
+fn holds(_: *const skl.Sketch, _: []const tools.Answer, a: tools.Answer) bool {
+    return a.on != .curve;
+}
+
+/// The lattice not given yet: none.
+fn stand(c: *tools.Answers, n: usize) void {
+    if (n == 1) c[2] = .{ .at = c[1].at };
+}
 
 fn make(m: *tools.Maker, c: tools.Answers) tools.Maker.Error!void {
     const o = &m.options;
@@ -19,6 +66,36 @@ fn make(m: *tools.Maker, c: tools.Answers) tools.Maker.Error!void {
         m.note = "Tessellation changed: the area joined to it, or taken out of it. ";
         return;
     }
-    m.choose = try m.doOr(.{ .tessellate = .{ .at = c[0].at, .sides = o.tile, .whole = o.whole, .level = o.area } }, "No closed path round that place to fill. ");
-    m.note = "Tessellation made: Ctrl+click adds more areas to it; drag its center to move the pattern; its spacing, turn and margin are in Properties. ";
+    if (m.n < 2) return m.refuse(outside);
+    const spacing = apart(&c);
+    m.guide = .{ c[0].at, c[1].at };
+    m.size = spacing;
+    if (!(spacing > o.zero) or !(spacing > 1e-9)) return m.refuse("Tiles need a distance between their centers. ");
+    var gap: f64 = 0;
+    if (m.n > 2) {
+        // Of the pointer's own way back, the distance typed or not; a click
+        // where it was is none.
+        const pulled = tools.dist(c[0].at, c[1].at) - tools.dist(c[0].at, c[2].at);
+        gap = if (c[2].typed) |t| @abs(t) else if (pulled > @max(o.zero / 2, 1e-9)) pulled else 0;
+        m.guide = .{ c[1].at, c[2].at };
+        m.size = gap;
+        if (gap >= spacing * (1 - 1e-6)) return m.refuse("That leaves nothing of the tiles: pull back less. ");
+    }
+    const areas = try skl.pieces.tileAreas(m.sketch, m.a, c[0].at, false);
+    if (areas.len == 0) return m.refuse(outside);
+    // (What a tile covers, its share of the lattice too, over the spacing
+    // squared.)
+    const share: f64 = switch (o.tile) {
+        3 => 3 * @sqrt(3.0) / 4.0,
+        4 => 1,
+        else => @sqrt(3.0) / 2.0,
+    };
+    if (areas[@min(o.area, areas.len - 1)].area / (share * spacing * spacing) > most_tiles) return m.refuse("Too fine for this area: more than 20,000 tiles. Move further out. ");
+    const g = try m.doOr(.{ .tessellate = .{ .at = c[0].at, .sides = o.tile, .spacing = spacing, .whole = o.whole, .level = o.area, .gap = gap } }, outside);
+    try m.join(.{ .geom = g, .role = .centre }, c[0]);
+    // Its tiles worked out here, not when they are first drawn.
+    var segs: std.ArrayList(tools.Segment) = .empty;
+    try m.sketch.appendSegments(m.a, m.sketch.geometry.items[g], &segs);
+    m.choose = g;
+    m.note = "Tessellation made: Ctrl+click adds more areas to it; drag its center to move the pattern; its spacing, gap, turn and margin are in Properties. ";
 }
