@@ -229,8 +229,8 @@ pub fn transferSelection(dest: ?usize, copy: bool) void {
         return;
     };
     var arrived_size: usize = 0;
-    if (doc.state.model.findGroup(g)) |at| for (doc.state.model.spaces.items[at.space].groups.items[at.index].members.items) |id| {
-        arrived_size += idLeafCount(id);
+    if (doc.state.model.findGroup(g)) |at| for (doc.state.model.spaces.items[at.space].groups.items[at.index].members.items) |mb| {
+        arrived_size += idLeafCount(mb.id());
     };
     const dropped = if (copy) 0 else constraints_before -| doc.state.model.constraints.items.len;
     doc.selection.clearRetainingCapacity();
@@ -257,7 +257,7 @@ var transfer_dropped_buf: [96]u8 = undefined;
 fn idLeafCount(id: layout.model.ObjectId) usize {
     if (doc.state.model.findGroup(id)) |at| {
         var n: usize = 0;
-        for (doc.state.model.spaces.items[at.space].groups.items[at.index].members.items) |mb| n += idLeafCount(mb);
+        for (doc.state.model.spaces.items[at.space].groups.items[at.index].members.items) |mb| n += idLeafCount(mb.id());
         return n;
     }
     return 1;
@@ -274,7 +274,7 @@ fn selectionExtents() geom.Box {
 pub fn idBox(id: layout.model.ObjectId) geom.Box {
     if (doc.state.model.group(id)) |g| {
         var b: geom.Box = .empty;
-        for (g.members.items) |mb| b = b.join(idBox(mb));
+        for (g.members.items) |mb| b = b.join(idBox(mb.id()));
         return b;
     }
     const loc = doc.state.model.locate(id) orelse return .empty;

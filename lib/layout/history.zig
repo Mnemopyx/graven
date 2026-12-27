@@ -151,6 +151,7 @@ pub fn apply(m: *Model, op: Op) Error!void {
     // Core IDs for what it made, as the first time (`Model.giveIds`).
     _ = try m.giveIds();
     try m.syncLogic();
+    try m.syncGeometry();
     // The keys show their sheets, whatever the op changed.
     try m.syncSheets();
     try constrain.solve(m, m.arena.child_allocator, null);
@@ -175,6 +176,12 @@ pub fn applyOnly(m: *Model, op: Op) Error!void {
             }
         },
     }
+}
+
+/// Whether an argument of type `T` is kept naming placed objects by their
+/// IDs (`Constraint.namedById`).
+fn namesById(comptime T: type) bool {
+    return @typeInfo(T) == .@"struct" and @hasDecl(T, "namedById");
 }
 
 /// `op` with its arguments copied into `a`.
@@ -506,6 +513,7 @@ pub const History = struct {
     pub fn reset(h: *History, m: *Model) Allocator.Error!void {
         _ = try m.giveIds();
         try m.syncLogic();
+        try m.syncGeometry();
         const bytes = try native.encode(h.gpa, m);
         h.replaceMemory(bytes, .init(h.gpa));
         h.log.clearRetainingCapacity();
@@ -579,11 +587,21 @@ pub const History = struct {
         // the op does.
         _ = try m.giveIds();
         try m.syncLogic();
+        try m.syncGeometry();
         try m.syncSheets();
         try constrain.solve(m, h.gpa, null);
         core_id.active = before;
         // The arguments, copied: what the caller passed may not outlive it.
-        const bytes = try native.encodeValue(h.gpa, Args(@tagName(tag)), args);
+        var plain: std.heap.ArenaAllocator = .init(h.gpa);
+        defer plain.deinit();
+        var kept: Args(@tagName(tag)) = args;
+        inline for (@typeInfo(@TypeOf(kept)).@"struct".field_names) |arg| {
+            // Placed objects named by their IDs: a reference to one would
+            // hold a copy of it.
+            const F = @TypeOf(@field(kept, arg));
+            if (comptime namesById(F)) @field(kept, arg) = try @field(kept, arg).namedById(plain.allocator());
+        }
+        const bytes = try native.encodeValue(h.gpa, Args(@tagName(tag)), kept);
         defer h.gpa.free(bytes);
         const copy = try native.decodeValueIn(h.arena.allocator(), Args(@tagName(tag)), bytes, m);
         try h.record(@unionInit(Op, @tagName(tag), copy), @intCast(bytes.len), mode);
@@ -1193,6 +1211,8 @@ fn nested(comptime T: type, comptime d: usize, held: anytype, named: anytype) !v
                 inline for (space_list.child_classes) |C| if (comptime T.gom_ref_target == C) try named.put(@typeName(C.Data), {});
                 return;
             }
+            // Kept naming what it holds by ID (`namesById`).
+            if (comptime namesById(T)) return;
             inline for (s.field_types) |F| try nested(F, d + 1, held, named);
         },
         .optional => |o| try nested(o.child, d + 1, held, named),
@@ -1407,4 +1427,86 @@ test "sheet blocks undone by inverse edits reach each state again, then redo" {
     try testing.expectEqual(@as(u32, 0), h.replayed_undos);
     for (blocks) |_| try testing.expect(try h.redoStep(&m));
     try testing.expectEqual(end, try modelHash(testing.allocator, &m));
+}
+
+test "what constraints, groups, projections and formulas hold: the objects themselves, by ID once gone" {
+    const gpa = testing.allocator;
+    var m: Model = .init(gpa);
+    defer m.deinit();
+    var h: History = .init(gpa);
+    defer h.deinit();
+    _ = try m.startCanvas(.mm);
+    const style = try m.addStyle("Body", .{ .cap_height = 3 });
+    var ids: [3]model.ObjectId = undefined;
+    for (&ids, 0..) |*id, k| {
+        const pi = try m.placePanel("P", .{ .space = m.spaceRef(0), .w = model.measure.mm(20), .h = model.measure.mm(10) }, .{ .x = 30 * @as(f64, @floatFromInt(k)), .y = 0 });
+        id.* = m.panels.items[pi].id;
+    }
+    _ = try m.addTracks(.{ .space = 0 }, .{ .name = "t", .origin = .{ .x = 0, .y = 50 }, .style = style, .count = 1, .length = 10, .pitch = 5 });
+    const track = m.regionsIn(.{ .space = 0 })[0].id;
+    try h.reset(&m);
+    _ = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = .by(ids[1]), .feature = .left }, .b = .{ .object = .by(track), .feature = .right }, .value = 5 }});
+    _ = try h.do(&m, .addEqualSet, .{ &ids, false });
+    const inner = try h.do(&m, .makeGroup, .{ ids[0..2], "inner" });
+    const outer = try h.do(&m, .makeGroup, .{ &.{ inner, track }, "outer" });
+    const gen = try h.do(&m, .addGenerated, .{ 0, "made", "none", "none", "", .{ .x = 0, .y = 0 } });
+    const si = try h.do(&m, .addSketchSpace, .{"cutter"});
+    const proj = try h.do(&m, .addProjection, .{ 0, .{ .sketch = m.refFor(model.SketchItem, m.sketches.items[si].id), .targets = &.{.by(gen)} } });
+    try h.do(&m, .setTrackSize, .{ .{ .space = 0 }, 0, "length", "=4*u" });
+
+    const Check = struct {
+        fn all(x: *Model, panels: [3]model.ObjectId, tr: model.ObjectId, groups: [2]model.ObjectId, gn: model.ObjectId, pr: model.ObjectId) !void {
+            const c = x.constraints.items[0];
+            try testing.expectEqual(x.panels.items[1], space_list.deref(model.Panel, c.a.object.panel).?);
+            try testing.expectEqual(x.regionsIn(.{ .space = 0 })[0], space_list.deref(model.TileRegion, c.b.object.track).?);
+            for (x.constraints.items[1].peers.items, panels, 0..) |g, id, i| {
+                try testing.expectEqual(id, g.id());
+                try testing.expectEqual(x.panels.items[i], space_list.deref(model.Panel, g.panel).?);
+            }
+            const o = x.group(groups[1]).?;
+            try testing.expectEqual(x.group(groups[0]).?, space_list.deref(model.Group, o.members.items[0].group).?);
+            try testing.expectEqual(tr, o.members.items[1].id());
+            try testing.expect(o.members.items[1] == .track);
+            const t = x.projectionPtr(pr).?.targets;
+            try testing.expectEqual(x.generatedPtr(gn).?, space_list.deref(model.Generated, t[0].generated).?);
+            for (x.bindings.items) |b| if (b.target == .field) try testing.expect(b.target.field.object == .track);
+        }
+    };
+    try Check.all(&m, ids, track, .{ inner, outer }, gen, proj);
+    // Saved and read, and made again from the log: the objects of the
+    // document they are in.
+    const bytes = try native.encode(gpa, &m);
+    defer gpa.free(bytes);
+    var back = try native.decode(gpa, bytes);
+    defer back.deinit();
+    try Check.all(&back, ids, track, .{ inner, outer }, gen, proj);
+    try testing.expect(try h.undo(&m));
+    try testing.expect(try h.undo(&m));
+    try testing.expect(try h.redoStep(&m));
+    try testing.expect(try h.redoStep(&m));
+    try Check.all(&m, ids, track, .{ inner, outer }, gen, proj);
+    // A projection given back as it is, changed: it holds the object, no
+    // copy of it, when done again.
+    var p = m.projectionPtr(proj).?.*;
+    p.raise = true;
+    try h.do(&m, .setProjection, .{ proj, p });
+    try testing.expect(try h.undo(&m));
+    try testing.expect(try h.redoStep(&m));
+    try Check.all(&m, ids, track, .{ inner, outer }, gen, proj);
+
+    // A panel gone: its constraint names it still, by ID, and says it has
+    // lost it; the set keeps the rest; undone, it is the panel again.
+    try h.do(&m, .removePanel, .{1});
+    try testing.expectEqual(ids[1], m.constraints.items[0].a.object.by_id);
+    try testing.expect(constrain.abandoned(&m, m.constraints.items[0].*));
+    try testing.expect(!constrain.abandoned(&m, m.constraints.items[1].*));
+    try testing.expectEqual(@as(usize, 1), m.group(inner).?.members.items.len);
+    const without = try native.encode(gpa, &m);
+    defer gpa.free(without);
+    var lost = try native.decode(gpa, without);
+    defer lost.deinit();
+    try testing.expectEqual(ids[1], lost.constraints.items[0].a.object.by_id);
+    try testing.expectEqual(@as(usize, 2), lost.panels.items.len);
+    try testing.expect(try h.undo(&m));
+    try Check.all(&m, ids, track, .{ inner, outer }, gen, proj);
 }

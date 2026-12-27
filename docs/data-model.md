@@ -206,10 +206,15 @@ The title and description are kept here and nowhere else (2026-12-27). The archi
 
 ## What names an object refers to it (2026-12-27)
 
-Mnemopyx, 2026-12-27: "We'll finish the file format." Model version 9 (versions 7 and 8 open; earlier Gravens refuse 9, as they would draw it without its fills).
+Mnemopyx, 2026-12-27: "We'll finish the file format." Model version 10 (versions 7 to 9 open; earlier Gravens refuse it, as they would draw it without its fills or lose its constraints).
 
 - **Objects, no longer values in lists:** groups, generated objects, insets, images and panel art (`space_list.child_classes`). A list of them holds pointers: take a copy with `.*`, and move one to another list with `takeObject` and `appendObject`, so what refers to it still does.
 - **References, no longer IDs:** a fill's and an ink's style, a picture's image, a builder's prototype and flow (`Generator.Build`), a binding's target (`BoundTo`), a plan's sheets and panels, the sketch a prototype's is copied from, a sort's prototype. Files with IDs there are read into references by gom4z.
+- **An object of any kind is a `Geometry`** (Mnemopyx, 2026-12-27: "Your Geometry union, now"): what a constraint's end and an equal set's peers, a group's members, a projection's targets and a formula's field name. A union with a reference for each kind placed in a space or on a panel (`panel`, `track`, `art`, `table`, `grid`, `figure`, `image`, `sketch`, `inset`, `guide`, `group`, `model`, `generated`, `reference_plane`, `projection`; `control_point`: the track and the point's ID in its path), `none` (a constraint's parent) and `by_id`.
+  - A kind that comes later (faces, composites) is another field of the union: files stay readable, and a Graven without it keeps what it does not know.
+  - Compare and look up with `.id()` or `.is(id)`; make one with `.by(id)`. `Model.syncGeometry` finds the objects after every action and on opening, so code that changes a model through actions never has to.
+  - One whose object is gone goes back to `by_id`: a constraint that lost an end still says so (`constrain.abandoned`), and undo gives it its object again.
+  - Files with IDs there are read by each type's `_upgrade`. An action's argument holding some (`Constraint`, `Projection`) is recorded by ID (`namedById`).
 - **Actions still name objects by ID** (`BindTarget`, `SheetBuild`), as their arguments are recorded; `Model.boundTo`, `refFor` and `refsFor` make references of them.
 - **An object removed is let go:** `Model.dropRefs(id)` makes every reference to it none, and takes it out of lists of references; `removeStyle` moves them to the other style. A reference left would keep the object, unseen, and files would save it. Whatever removes an object that others may refer to calls it.
 - **Still IDs:** rows, columns and flow items (they are values in lists), and a sketch connection's style (zparades' own field, which knows nothing of Graven).

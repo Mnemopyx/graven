@@ -119,17 +119,124 @@ pub const Feature = enum {
     }
 };
 
+/// An object placed in a space or on a panel, whatever its kind: what a
+/// constraint's end, a group's member, a projection's target or a formula's
+/// field names (Mnemopyx, 2026-12-27: they refer to the objects
+/// themselves). A kind added later is another field here: a Graven without
+/// it keeps what it does not know as it was.
+pub const Geometry = union(enum) {
+    /// No object: for a constraint's end, the parent the other end's is in.
+    none,
+    /// Known only by its ID: what an action was given, and what an older
+    /// file named; the object it refers to is found after each action
+    /// (`Model.syncGeometry`). One gone, or of a kind not listed here,
+    /// stays so.
+    by_id: ObjectId,
+    panel: space_list_.RefOf(Panel),
+    track: space_list_.RefOf(TileRegion),
+    art: space_list_.RefOf(PanelArt),
+    table: space_list_.RefOf(CanvasTable),
+    grid: space_list_.RefOf(Grid),
+    figure: space_list_.RefOf(FigurePlace),
+    image: space_list_.RefOf(Image),
+    sketch: space_list_.RefOf(SketchInset),
+    inset: space_list_.RefOf(Inset),
+    guide: space_list_.RefOf(Guide),
+    group: space_list_.RefOf(Group),
+    model: space_list_.RefOf(PlacedModel),
+    generated: space_list_.RefOf(Generated),
+    reference_plane: space_list_.RefOf(RefPlane),
+    projection: space_list_.RefOf(Projection),
+    /// A point of a track's path (a value in it, named by its ID there).
+    control_point: struct { track: space_list_.RefOf(TileRegion), id: ObjectId },
+
+    /// The object with ID `x`, not yet looked for.
+    pub fn by(x: ObjectId) Geometry {
+        return if (x == .none) .none else .{ .by_id = x };
+    }
+
+    /// The same by ID only (for an action's arguments, which outlive the
+    /// objects of the document they were made in).
+    pub fn byId(g: Geometry) Geometry {
+        return .by(g.id());
+    }
+
+    pub fn id(g: Geometry) ObjectId {
+        return switch (g) {
+            .none => .none,
+            .by_id => |x| x,
+            .control_point => |c| c.id,
+            inline else => |r| refId(r),
+        };
+    }
+
+    pub fn is(g: Geometry, x: ObjectId) bool {
+        return g.id() == x;
+    }
+
+    pub fn eql(a: Geometry, b: Geometry) bool {
+        return a.id() == b.id();
+    }
+
+    /// Where object `x` is in `gs`.
+    pub fn indexIn(gs: []const Geometry, x: ObjectId) ?usize {
+        for (gs, 0..) |g, i| if (g.is(x)) return i;
+        return null;
+    }
+
+    /// Objects `xs`, by ID.
+    pub fn slice(al: Allocator, xs: []const ObjectId) Allocator.Error![]Geometry {
+        const out = try al.alloc(Geometry, xs.len);
+        for (xs, out) |x, *g| g.* = .by(x);
+        return out;
+    }
+
+    /// Objects `gs` in a new slice, by ID.
+    pub fn sliceById(al: Allocator, gs: []const Geometry) Allocator.Error![]Geometry {
+        const out = try al.alloc(Geometry, gs.len);
+        for (gs, out) |x, *g| g.* = x.byId();
+        return out;
+    }
+
+    /// The ID a file from before 27 Dec held where a `Geometry` is now;
+    /// null when `x` is not one.
+    fn wasId(x: ?std.json.Value) ?ObjectId {
+        const j = x orelse return null;
+        return switch (j) {
+            .integer, .number_string, .string => switch (LegendSheet.legacyId(j)) {
+                .none => null,
+                else => |i| i,
+            },
+            else => null,
+        };
+    }
+
+    /// The same for a list of them.
+    fn wasIds(al: Allocator, x: ?std.json.Value) Allocator.Error!?[]Geometry {
+        const j = x orelse return null;
+        if (j != .array or j.array.items.len == 0) return null;
+        var out: std.ArrayList(Geometry) = .empty;
+        for (j.array.items) |e| try out.append(al, .by(wasId(e) orelse return null));
+        return out.items;
+    }
+};
+
 /// One end of a constraint: a feature of an object, or (object `.none`)
 /// of the parent the other end's object sits in: the space (its origin,
 /// and its boundary's edges when it has one) or the panel (its outline and
 /// its object origin, in its own frame).
 pub const ConstraintEnd = struct {
-    object: ObjectId = .none,
+    object: Geometry = .none,
     feature: Feature,
     /// With `object` a sketch view: the point of its sketch this end is
     /// (its `origin_x` or `origin_y`, as a construction line's point). It
     /// follows the sketch, and is never moved for the constraint.
     point: ?sketch_.PointRef = null,
+
+    /// Its object named by its ID (before 27 Dec).
+    pub fn _upgrade(e: *ConstraintEnd, old: *const space_list_.gom.serial.Old) !void {
+        if (Geometry.wasId(old.get("object"))) |id| e.object = .by(id);
+    }
 };
 
 /// A parametric constraint: adding it, or changing its value, moves what
@@ -170,7 +277,7 @@ pub const Constraint = struct {
     /// features give the axis). A member removed leaves the rest equal.
     /// (A pair kept in `a` and `b`, as older files have them, holds `a`
     /// to `b`; reading a file folds those into sets: `foldEqualSets`.)
-    peers: std.ArrayList(ObjectId) = .empty,
+    peers: std.ArrayList(Geometry) = .empty,
     /// A set's size as last solved, which its members shared: a member
     /// whose size now differs has been changed, and leads. Below 0 before
     /// the first solve: then the first member leads, so the first chosen
@@ -182,20 +289,47 @@ pub const Constraint = struct {
         return c.kind == .equal_size and c.peers.items.len > 0;
     }
 
-    /// The objects it names: a set's members, or its ends' objects.
-    pub fn objects(c: *const Constraint, buf: *[2]ObjectId) []const ObjectId {
-        if (c.isSet()) return c.peers.items;
-        buf[0] = c.a.object;
-        if (c.b.object == .none or c.b.object == c.a.object) return buf[0..1];
-        buf[1] = c.b.object;
-        return buf[0..2];
+    /// The objects it names, in order: a set's members, or its ends'
+    /// objects.
+    pub fn objects(c: *const Constraint) Objects {
+        return .{ .c = c };
     }
+
+    pub const Objects = struct {
+        c: *const Constraint,
+        i: usize = 0,
+
+        pub fn next(it: *Objects) ?ObjectId {
+            const c = it.c;
+            defer it.i += 1;
+            if (c.isSet()) return if (it.i < c.peers.items.len) c.peers.items[it.i].id() else null;
+            if (it.i == 0) return c.a.object.id();
+            if (it.i > 1 or c.b.object == .none or c.b.object.eql(c.a.object)) return null;
+            return c.b.object.id();
+        }
+    };
 
     /// Whether it names object `id`.
     pub fn names(c: *const Constraint, id: ObjectId) bool {
         if (id == .none) return false;
-        var buf: [2]ObjectId = undefined;
-        return std.mem.indexOfScalar(ObjectId, c.objects(&buf), id) != null;
+        var it = c.objects();
+        while (it.next()) |x| if (x == id) return true;
+        return false;
+    }
+
+    /// The same, naming its objects by their IDs, its lists in `al`: as an
+    /// action's argument is kept (`History.do`).
+    pub fn namedById(c: Constraint, al: Allocator) Allocator.Error!Constraint {
+        var out = c;
+        out.a.object = c.a.object.byId();
+        out.b.object = c.b.object.byId();
+        out.peers = .fromOwnedSlice(try Geometry.sliceById(al, c.peers.items));
+        return out;
+    }
+
+    /// Its members named by their IDs (before 27 Dec).
+    pub fn _upgrade(c: *Constraint, old: *const space_list_.gom.serial.Old) !void {
+        if (try Geometry.wasIds(old.data, old.get("peers"))) |gs| c.peers = .fromOwnedSlice(gs);
     }
 };
 
@@ -1105,6 +1239,17 @@ pub const BindTarget = union(enum) {
     }
 };
 
+/// A field of an object, by the field's name.
+pub const BoundField = struct {
+    object: Geometry,
+    name: []const u8,
+
+    /// Its object named by its ID (before 27 Dec).
+    pub fn _upgrade(f: *BoundField, old: *const space_list_.gom.serial.Old) !void {
+        if (Geometry.wasId(old.get("object"))) |id| f.object = .by(id);
+    }
+};
+
 /// What a binding sets, as the binding holds it: `BindTarget` with
 /// references to the objects it names.
 pub const BoundTo = union(enum) {
@@ -1113,8 +1258,7 @@ pub const BoundTo = union(enum) {
     track: space_list_.RefOf(TileRegion),
     dial: struct { sketch: space_list_.RefOf(SketchItem), object: u32 },
     tile_slot: struct { tile: space_list_.RefOf(Tile), track: space_list_.RefOf(TileTrack) },
-    /// Any object with fields: by its ID.
-    field: struct { object: ObjectId, name: []const u8 },
+    field: BoundField,
     hole: struct { sketch: space_list_.RefOf(SketchItem), size: HoleSize },
 
     /// The same, by ID.
@@ -1125,7 +1269,7 @@ pub const BoundTo = union(enum) {
             .track => |x| .{ .track = refId(x) },
             .dial => |x| .{ .dial = .{ .sketch = refId(x.sketch), .object = x.object } },
             .tile_slot => |x| .{ .tile_slot = .{ .tile = refId(x.tile), .track = refId(x.track) } },
-            .field => |x| .{ .field = .{ .object = x.object, .name = x.name } },
+            .field => |x| .{ .field = .{ .object = x.object.id(), .name = x.name } },
             .hole => |x| .{ .hole = .{ .sketch = refId(x.sketch), .size = x.size } },
         };
     }
@@ -3059,12 +3203,25 @@ pub const Projection = struct {
     /// follow: built out from the surface instead of pocketed.
     raise: bool = false,
     /// through: the objects it passes through (empty: every one).
-    targets: []const ObjectId = &.{},
+    targets: []const Geometry = &.{},
     /// What it removes (or builds) kept as geometry of its own, in this
     /// colour or material; null: dropped.
     keep: ?FabColour = null,
 
-        pub const named_on_core = true;
+    /// The same, naming its targets by their IDs, in `al` (as
+    /// `Constraint.namedById`).
+    pub fn namedById(p: Projection, al: Allocator) Allocator.Error!Projection {
+        var out = p;
+        out.targets = try Geometry.sliceById(al, p.targets);
+        return out;
+    }
+
+    /// Its targets named by their IDs (before 27 Dec).
+    pub fn _upgrade(p: *Projection, old: *const space_list_.gom.serial.Old) !void {
+        if (try Geometry.wasIds(old.data, old.get("targets"))) |gs| p.targets = gs;
+    }
+
+    pub const named_on_core = true;
 };
 
 /// A reference plane in a space's 3D (the owner, 2026-12-09: "These
@@ -3340,9 +3497,14 @@ pub const Group = struct {
     /// Saved, always empty, before gom4z kept what it does not know (26 Dec).
     pub const _gone = .{"unknown_fields"};
     id: ObjectId,
-    members: std.ArrayList(ObjectId) = .empty,
+    members: std.ArrayList(Geometry) = .empty,
 
-        pub const named_on_core = true;
+    /// Its members named by their IDs (before 27 Dec).
+    pub fn _upgrade(g: *Group, old: *const space_list_.gom.serial.Old) !void {
+        if (try Geometry.wasIds(old.data, old.get("members"))) |gs| g.members = .fromOwnedSlice(gs);
+    }
+
+    pub const named_on_core = true;
 };
 
 /// What a grid's instances are, as made: a part (a key, drawn as its
@@ -5220,6 +5382,56 @@ pub const Model = struct {
         };
     }
 
+    /// Every object named by a constraint, a group, a projection or a
+    /// formula's field, as a reference to it: one named by its ID (an
+    /// action's argument, an older file's) found, one whose object is no
+    /// longer there named by its ID again. After each action, and on
+    /// opening.
+    pub fn syncGeometry(m: *Model) Allocator.Error!void {
+        const gpa = m.arena.child_allocator;
+        var named: std.ArrayList(*Geometry) = .empty;
+        defer named.deinit(gpa);
+        for (m.constraints.items) |c| {
+            try named.appendSlice(gpa, &.{ &c.a.object, &c.b.object });
+            for (c.peers.items) |*g| try named.append(gpa, g);
+        }
+        for (m.spaces.items) |sp| {
+            for (sp.groups.items) |g| for (g.members.items) |*x| try named.append(gpa, x);
+            for (sp.projections.items) |p| for (@constCast(p.targets)) |*x| try named.append(gpa, x);
+        }
+        for (m.bindings.items) |b| if (b.target == .field) try named.append(gpa, &b.target.field.object);
+        if (named.items.len == 0) return;
+        var there: std.AutoHashMapUnmanaged(ObjectId, Geometry) = .empty;
+        defer there.deinit(gpa);
+        for (m.panels.items) |p| {
+            try there.put(gpa, p.id, .{ .panel = space_list_.refTo(Panel, p) });
+            try geometryIn(gpa, p, &there);
+        }
+        for (m.spaces.items) |sp| try geometryIn(gpa, sp, &there);
+        for (named.items) |g| if (g.* != .none) {
+            g.* = there.get(g.id()) orelse g.byId();
+        };
+    }
+
+    /// The objects in `holder`'s lists (a space's or a panel's) a
+    /// `Geometry` can refer to, by ID.
+    fn geometryIn(gpa: Allocator, holder: anytype, there: *std.AutoHashMapUnmanaged(ObjectId, Geometry)) Allocator.Error!void {
+        @setEvalBranchQuota(100_000);
+        const H = @typeInfo(@TypeOf(holder)).pointer.child;
+        const u = @typeInfo(Geometry).@"union";
+        inline for (@typeInfo(H).@"struct".field_names, @typeInfo(H).@"struct".field_types) |fname, F| {
+            if (comptime @typeInfo(F) != .@"struct" or !@hasDecl(F, "Elem")) continue;
+            inline for (u.field_names, u.field_types) |kind, R| {
+                if (comptime R != space_list_.RefOf(F.Elem)) continue;
+                for (@field(holder, fname).items) |x| {
+                    const ref = space_list_.refTo(F.Elem, x);
+                    try there.put(gpa, x.id, @unionInit(Geometry, kind, ref));
+                    if (F.Elem == TileRegion) for (x.path.items) |cp| try there.put(gpa, cp.id, .{ .control_point = .{ .track = ref, .id = cp.id } });
+                }
+            }
+        }
+    }
+
     pub fn syncLogic(m: *Model) Allocator.Error!void {
         try m.syncSpaceList();
         const al = m.a();
@@ -5628,7 +5840,7 @@ pub const Model = struct {
         }
         if (T == Group) {
             var b: geom.Box = .empty;
-            for (it.members.items) |id| if (m.boxOfId(space, id)) |mb| {
+            for (it.members.items) |g| if (m.boxOfId(space, g.id())) |mb| {
                 b = b.join(mb);
             };
             return if (b.isEmpty()) .everywhere else .of(b);
@@ -5667,7 +5879,7 @@ pub const Model = struct {
         for (sp.models.items) |x| if (x.id == id) return x.bounds(m.posOf(x));
         for (sp.groups.items) |g| if (g.id == id) {
             var b: geom.Box = .empty;
-            for (g.members.items) |mid| if (mid != id) if (m.boxOfId(space, mid)) |mb| {
+            for (g.members.items) |mb_| if (!mb_.is(id)) if (m.boxOfId(space, mb_.id())) |mb| {
                 b = b.join(mb);
             };
             return if (b.isEmpty()) null else b;
@@ -6309,7 +6521,7 @@ pub const Model = struct {
     /// The group directly holding `id` (an object or a group), if any.
     pub fn parentGroup(m: *const Model, id: ObjectId) ?ObjectId {
         for (m.spaces.items) |sp| for (sp.groups.items) |g| {
-            for (g.members.items) |mb| if (mb == id) return g.id;
+            if (Geometry.indexIn(g.members.items, id) != null) return g.id;
         };
         return null;
     }
@@ -6325,7 +6537,7 @@ pub const Model = struct {
     /// and its nested groups, appended to `out`.
     pub fn leaves(m: *Model, id: ObjectId, out: *std.ArrayList(ObjectId)) Allocator.Error!void {
         if (m.group(id)) |g| {
-            for (g.members.items) |mb| try m.leaves(mb, out);
+            for (g.members.items) |mb| try m.leaves(mb.id(), out);
         } else try out.append(m.a(), id);
     }
 
@@ -6352,12 +6564,12 @@ pub const Model = struct {
         const gid = m.newId();
         var g: Group = .{ .id = gid };
         try m.nameItem(&g, name);
-        try g.members.appendSlice(m.a(), ids);
+        try g.members.appendSlice(m.a(), try Geometry.slice(m.a(), ids));
         // Out of their old group, which holds the new one instead.
         const parent = m.parentGroup(ids[0]);
         for (ids) |id| m.dropMember(id);
         try m.spaces.items[space].groups.append(m.a(), g);
-        if (parent) |p| if (m.group(p)) |pg| try pg.members.append(m.a(), gid);
+        if (parent) |p| if (m.group(p)) |pg| try pg.members.append(m.a(), .by(gid));
         m.revision += 1;
         return gid;
     }
@@ -6367,7 +6579,7 @@ pub const Model = struct {
         for (m.spaces.items) |sp| for (sp.groups.items) |g| {
             var i: usize = 0;
             while (i < g.members.items.len) {
-                if (g.members.items[i] == id) _ = g.members.orderedRemove(i) else i += 1;
+                if (g.members.items[i].is(id)) _ = g.members.orderedRemove(i) else i += 1;
             }
         };
     }
@@ -6467,11 +6679,13 @@ pub const Model = struct {
             for (m.constraints.items) |c| {
                 // A set of peers: any member going takes them all.
                 if (c.isSet()) {
-                    const any = for (c.peers.items) |x| {
+                    const any = for (c.peers.items) |pg| {
+                        const x = pg.id();
                         if (std.mem.indexOfScalar(ObjectId, going.items, x) != null) break true;
                     } else false;
                     if (!any) continue;
-                    for (c.peers.items) |x| {
+                    for (c.peers.items) |pg| {
+                        const x = pg.id();
                         if (std.mem.indexOfScalar(ObjectId, going.items, x) != null) continue;
                         if (m.spaceOfId(x) != from) continue;
                         const top = m.topLevel(x);
@@ -6481,10 +6695,10 @@ pub const Model = struct {
                     }
                     continue;
                 }
-                if (c.b.object == .none or std.mem.indexOfScalar(ObjectId, going.items, c.b.object) == null) continue;
-                if (std.mem.indexOfScalar(ObjectId, going.items, c.a.object) != null) continue;
-                if (m.spaceOfId(c.a.object) != from) continue;
-                const top = m.topLevel(c.a.object);
+                if (c.b.object == .none or std.mem.indexOfScalar(ObjectId, going.items, c.b.object.id()) == null) continue;
+                if (std.mem.indexOfScalar(ObjectId, going.items, c.a.object.id()) != null) continue;
+                if (m.spaceOfId(c.a.object.id()) != from) continue;
+                const top = m.topLevel(c.a.object.id());
                 try all.append(m.a(), top);
                 try m.constrainedLeaves(top, &going);
                 grew = true;
@@ -6505,8 +6719,8 @@ pub const Model = struct {
                 const c = m.constraints.items[ci].*;
                 // A set: its copied members, as a set of their own.
                 if (c.isSet()) {
-                    var peers: std.ArrayList(ObjectId) = .empty;
-                    for (c.peers.items) |x| if (pairOf(pairs.items, x)) |nx| try peers.append(m.a(), nx);
+                    var peers: std.ArrayList(Geometry) = .empty;
+                    for (c.peers.items) |x| if (pairOf(pairs.items, x.id())) |nx| try peers.append(m.a(), .by(nx));
                     if (peers.items.len < 2) continue;
                     var cc = c;
                     cc.id = m.newId();
@@ -6514,12 +6728,12 @@ pub const Model = struct {
                     _ = try m.adopt("constraints", cc);
                     continue;
                 }
-                const na = pairOf(pairs.items, c.a.object) orelse continue;
-                const nb: ObjectId = if (c.b.object == .none) .none else pairOf(pairs.items, c.b.object) orelse continue;
+                const na = pairOf(pairs.items, c.a.object.id()) orelse continue;
+                const nb: ObjectId = if (c.b.object == .none) .none else pairOf(pairs.items, c.b.object.id()) orelse continue;
                 var cc = c;
                 cc.id = m.newId();
-                cc.a.object = na;
-                cc.b.object = nb;
+                cc.a.object = .by(na);
+                cc.b.object = .by(nb);
                 _ = try m.adopt("constraints", cc);
             }
         } else {
@@ -6532,7 +6746,8 @@ pub const Model = struct {
                 // going, or staying, it holds nothing and goes).
                 if (c.isSet()) {
                     var gone: usize = 0;
-                    for (c.peers.items) |x| {
+                    for (c.peers.items) |pg| {
+                        const x = pg.id();
                         if (std.mem.indexOfScalar(ObjectId, going.items, x) != null) gone += 1;
                     }
                     if (gone == 0 or gone == c.peers.items.len) {
@@ -6545,7 +6760,7 @@ pub const Model = struct {
                     }
                     const set = m.constraints.items[k];
                     var w: usize = 0;
-                    for (set.peers.items) |x| if (std.mem.indexOfScalar(ObjectId, going.items, x) != null) {
+                    for (set.peers.items) |x| if (std.mem.indexOfScalar(ObjectId, going.items, x.id()) != null) {
                         set.peers.items[w] = x;
                         w += 1;
                     };
@@ -6553,8 +6768,8 @@ pub const Model = struct {
                     k += 1;
                     continue;
                 }
-                const a_goes = std.mem.indexOfScalar(ObjectId, going.items, c.a.object) != null;
-                const b_goes = c.b.object == .none or std.mem.indexOfScalar(ObjectId, going.items, c.b.object) != null;
+                const a_goes = std.mem.indexOfScalar(ObjectId, going.items, c.a.object.id()) != null;
+                const b_goes = c.b.object == .none or std.mem.indexOfScalar(ObjectId, going.items, c.b.object.id()) != null;
                 if (a_goes != b_goes and !(c.b.object == .none and !a_goes)) {
                     _ = m.constraints.orderedRemove(k);
                 } else k += 1;
@@ -6563,7 +6778,7 @@ pub const Model = struct {
         const gid = m.newId();
         var g: Group = .{ .id = gid };
         try m.nameItem(&g, gname);
-        try g.members.appendSlice(m.a(), arrived.items);
+        try g.members.appendSlice(m.a(), try Geometry.slice(m.a(), arrived.items));
         try m.spaces.items[dest].groups.append(m.a(), g);
         m.revision += 1;
         return gid;
@@ -6573,7 +6788,7 @@ pub const Model = struct {
     /// panel and everything on it.
     fn constrainedLeaves(m: *Model, id: ObjectId, out: *std.ArrayList(ObjectId)) Allocator.Error!void {
         if (m.findGroup(id)) |at| {
-            for (m.spaces.items[at.space].groups.items[at.index].members.items) |mb| try m.constrainedLeaves(mb, out);
+            for (m.spaces.items[at.space].groups.items[at.index].members.items) |mb| try m.constrainedLeaves(mb.id(), out);
             return;
         }
         try out.append(m.a(), id);
@@ -6594,8 +6809,8 @@ pub const Model = struct {
     fn carry(m: *Model, id: ObjectId, dest: usize, copy: bool, pairs: *std.ArrayList([2]ObjectId)) Error!ObjectId {
         if (m.findGroup(id)) |at| {
             const g = m.spaces.items[at.space].groups.items[at.index];
-            var members: std.ArrayList(ObjectId) = .empty;
-            for (g.members.items) |mb| try members.append(m.a(), try m.carry(mb, dest, copy, pairs));
+            var members: std.ArrayList(Geometry) = .empty;
+            for (g.members.items) |mb| try members.append(m.a(), .by(try m.carry(mb.id(), dest, copy, pairs)));
             if (copy) {
                 const nid = m.newId();
                 try m.spaces.items[dest].groups.append(m.a(), .{ .id = nid, .members = members });
@@ -7647,10 +7862,9 @@ pub const Model = struct {
         var n = base;
         var k: usize = 2;
         while (m.projectionByName(n) != null) : (k += 1) n = std.fmt.bufPrint(&buf, "{s}{d}", .{ base, k }) catch return error.BadValue;
-        var q = p;
+        var q = try p.namedById(al);
         q.id = m.newId();
         try m.nameItem(&q, n);
-        q.targets = try al.dupe(ObjectId, p.targets);
         if (p.keep) |kc| q.keep = .{ .name = try al.dupe(u8, kc.name), .color = kc.color };
         try m.spaces.items[space].projections.append(al, q);
         m.revision += 1;
@@ -7663,10 +7877,9 @@ pub const Model = struct {
         if (m.sketchIndex(refId(p.sketch)) == null) return error.NoSuchObject;
         try checkProjection(p);
         const al = m.a();
-        var q = p;
+        var q = try p.namedById(al);
         q.id = at.id;
         try m.nameItem(&q, m.nameOf(at));
-        q.targets = try al.dupe(ObjectId, p.targets);
         if (p.keep) |kc| q.keep = .{ .name = try al.dupe(u8, kc.name), .color = kc.color };
         at.* = q;
         m.revision += 1;
@@ -8789,8 +9002,8 @@ pub const Model = struct {
         const cid = m.newId();
         try m.sketches.items[ski].captions.append(m.a(), .{ .id = cid, .name = m.nameOf(region), .end = lead.end, .right = lead.right, .style = m.refFor(TextStyle, style), .pitch = pitch, .length = length, .base = space_list_.refTo(TileRegion, region), .connector = @intCast(lead.connector) });
         region.caption = space_list_.refTo(SketchCaption, m.sketches.items[ski].captions.items[m.sketches.items[ski].captions.items.len - 1]);
-        _ = try m.addConstraint(.{ .a = .{ .object = rid, .feature = if (lead.right) .left else .right }, .b = .{ .object = view, .feature = .origin_x, .point = lead.end } });
-        _ = try m.addConstraint(.{ .a = .{ .object = rid, .feature = .centre_y }, .b = .{ .object = view, .feature = .origin_y, .point = lead.end } });
+        _ = try m.addConstraint(.{ .a = .{ .object = .by(rid), .feature = if (lead.right) .left else .right }, .b = .{ .object = .by(view), .feature = .origin_x, .point = lead.end } });
+        _ = try m.addConstraint(.{ .a = .{ .object = .by(rid), .feature = .centre_y }, .b = .{ .object = .by(view), .feature = .origin_y, .point = lead.end } });
         m.revision += 1;
         return .{ .parent = parent, .region = r };
     }
@@ -10226,7 +10439,7 @@ pub const Model = struct {
             .track => |x| .{ .track = m.trackRef(x) },
             .dial => |x| .{ .dial = .{ .sketch = m.refFor(SketchItem, x.sketch), .object = x.object } },
             .tile_slot => |x| .{ .tile_slot = .{ .tile = m.refFor(Tile, x.tile), .track = m.protoTrackRef(x.track) } },
-            .field => |x| .{ .field = .{ .object = x.object, .name = x.name } },
+            .field => |x| .{ .field = .{ .object = .by(x.object), .name = x.name } },
             .hole => |x| .{ .hole = .{ .sketch = m.refFor(SketchItem, x.sketch), .size = x.size } },
         };
     }
@@ -10488,8 +10701,8 @@ pub const Model = struct {
         const rid = region.id;
         try item.captions.append(m.a(), .{ .id = m.newId(), .name = m.nameOf(region), .end = p, .right = true, .leader = false, .style = m.refFor(TextStyle, style), .pitch = pitch, .length = width, .base = space_list_.refTo(TileRegion, region) });
         region.caption = space_list_.refTo(SketchCaption, item.captions.items[item.captions.items.len - 1]);
-        _ = try m.addConstraint(.{ .a = .{ .object = rid, .feature = .left }, .b = .{ .object = view, .feature = .origin_x, .point = p } });
-        _ = try m.addConstraint(.{ .a = .{ .object = rid, .feature = .baseline }, .b = .{ .object = view, .feature = .origin_y, .point = p } });
+        _ = try m.addConstraint(.{ .a = .{ .object = .by(rid), .feature = .left }, .b = .{ .object = .by(view), .feature = .origin_x, .point = p } });
+        _ = try m.addConstraint(.{ .a = .{ .object = .by(rid), .feature = .baseline }, .b = .{ .object = .by(view), .feature = .origin_y, .point = p } });
         m.revision += 1;
         return .{ .parent = parent, .region = ri };
     }
@@ -14256,8 +14469,8 @@ pub const Model = struct {
     /// Where `old` is a group's member, `new` takes its place.
     pub fn replaceMember(m: *Model, old: ObjectId, new: ObjectId) void {
         for (m.spaces.items) |sp| for (sp.groups.items) |g| {
-            for (g.members.items) |*mb| if (mb.* == old) {
-                mb.* = new;
+            for (g.members.items) |*mb| if (mb.is(old)) {
+                mb.* = .by(new);
             };
         };
     }
@@ -14433,7 +14646,7 @@ pub const Model = struct {
     /// Track `r`'s formulas in u (`=k*u`) written again for its sizes as
     /// they are at its `u` now (its `u` changed, its sizes kept).
     pub fn rebaseTrackFormulas(m: *Model, r: *TileRegion) Error!void {
-        for (m.bindings.items) |b| if (b.target == .field and b.target.field.object == r.id) {
+        for (m.bindings.items) |b| if (b.target == .field and b.target.field.object.is(r.id)) {
             if (trackSizeInU(b.formula.source) == null) continue;
             const f = r.sizeField(b.target.field.name) orelse continue;
             const now = measure.mmOf(f.*);
@@ -15689,9 +15902,9 @@ pub const Model = struct {
         if (c.a.feature.vertical() != c.b.feature.vertical()) return error.BadConstraint;
         if (!std.math.isFinite(c.value)) return error.BadConstraint;
         // Equal sizes with no difference: peers, as a set (`addEqualSet`).
-        if (c.kind == .equal_size and c.value == 0 and c.driving and c.b.object != .none and c.b.object != c.a.object and c.peers.items.len == 0)
-            return m.addEqualSet(&.{ c.b.object, c.a.object }, c.a.feature.vertical());
-        var out = c;
+        if (c.kind == .equal_size and c.value == 0 and c.driving and c.b.object != .none and !c.b.object.eql(c.a.object) and c.peers.items.len == 0)
+            return m.addEqualSet(&.{ c.b.object.id(), c.a.object.id() }, c.a.feature.vertical());
+        var out = try c.namedById(m.a());
         // A signed value given: its sign is the side.
         if (out.value < 0) {
             out.value = -out.value;
@@ -15760,14 +15973,14 @@ pub const Model = struct {
         if (list.items.len < 2) return error.BadConstraint;
         const f: Feature = if (vertical) .bottom else .left;
         const id = m.newId();
-        _ = try m.adopt("constraints", .{ .id = id, .kind = .equal_size, .a = .{ .feature = f }, .b = .{ .feature = f }, .peers = list });
+        _ = try m.adopt("constraints", .{ .id = id, .kind = .equal_size, .a = .{ .feature = f }, .b = .{ .feature = f }, .peers = .fromOwnedSlice(try Geometry.slice(m.a(), list.items)) });
         _ = try m.foldEqualSets();
         m.revision += 1;
         // The set it was folded into (the first among those it met): its
         // size set again by the first chosen.
         for (m.constraints.items) |c| if (c.isSet() and c.a.feature.vertical() == vertical and c.names(members[0])) {
-            const k = std.mem.indexOfScalar(ObjectId, c.peers.items, members[0]).?;
-            std.mem.rotate(ObjectId, c.peers.items[0 .. k + 1], k);
+            const k = Geometry.indexIn(c.peers.items, members[0]).?;
+            std.mem.rotate(Geometry, c.peers.items[0 .. k + 1], k);
             c.shared = -1;
             return c.id;
         };
@@ -15780,11 +15993,11 @@ pub const Model = struct {
         const i = m.constraintIndex(id) orelse return error.NoSuchObject;
         const c = m.constraints.items[i];
         if (!c.isSet()) return error.BadConstraint;
-        const k = std.mem.indexOfScalar(ObjectId, c.peers.items, object) orelse return error.NoSuchObject;
+        const k = Geometry.indexIn(c.peers.items, object) orelse return error.NoSuchObject;
         _ = c.peers.orderedRemove(k);
         // Members removed before are dropped with it.
         var w: usize = 0;
-        for (c.peers.items) |x| if (m.spaceOfId(x) != null) {
+        for (c.peers.items) |x| if (m.spaceOfId(x.id()) != null) {
             c.peers.items[w] = x;
             w += 1;
         };
@@ -15805,7 +16018,7 @@ pub const Model = struct {
             fn f(c: Constraint) bool {
                 if (c.kind != .equal_size or !c.driving) return false;
                 if (c.isSet()) return true;
-                return c.value == 0 and c.a.object != .none and c.b.object != .none and c.a.object != c.b.object;
+                return c.value == 0 and c.a.object != .none and c.b.object != .none and !c.a.object.eql(c.b.object);
             }
         }.f;
         var i: usize = 0;
@@ -15835,20 +16048,20 @@ pub const Model = struct {
                         j += 1;
                         continue;
                     }
-                    var buf: [2]ObjectId = undefined;
-                    const theirs: []const ObjectId = if (o.isSet()) o.peers.items else blk: {
+                    var buf: [2]Geometry = undefined;
+                    const theirs: []const Geometry = if (o.isSet()) o.peers.items else blk: {
                         buf = .{ o.b.object, o.a.object };
                         break :blk &buf;
                     };
                     const set = m.constraints.items[i];
                     const meets = for (theirs) |x| {
-                        if (std.mem.indexOfScalar(ObjectId, set.peers.items, x) != null) break true;
+                        if (Geometry.indexIn(set.peers.items, x.id()) != null) break true;
                     } else false;
                     if (!meets) {
                         j += 1;
                         continue;
                     }
-                    for (theirs) |x| if (std.mem.indexOfScalar(ObjectId, set.peers.items, x) == null) try set.peers.append(m.a(), x);
+                    for (theirs) |x| if (Geometry.indexIn(set.peers.items, x.id()) == null) try set.peers.append(m.a(), x);
                     _ = m.constraints.orderedRemove(j);
                     grew = true;
                     folded = true;
@@ -19640,7 +19853,7 @@ test "frames are spaces: moving keeps coordinates and IDs, and arrives as one gr
     const tiles_before = m.tiles.items.len;
     const cg = try m.copyToSpace(&.{pid}, 0);
     try std.testing.expectEqual(f, m.spaceOf(p));
-    const copy_id = m.group(cg).?.members.items[0];
+    const copy_id = m.group(cg).?.members.items[0].id();
     try std.testing.expect(copy_id != pid);
     try std.testing.expectEqual(0, m.spaceOfId(copy_id).?);
     try std.testing.expectEqual(tiles_before, m.tiles.items.len);

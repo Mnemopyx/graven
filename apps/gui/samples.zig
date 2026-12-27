@@ -1237,16 +1237,16 @@ pub fn loadColumnsSampleWith(constrained: bool) !void {
     if (!constrained) return;
     const C = layout.model.Constraint;
     const list = [_]C{
-        .{ .a = .{ .object = ids[0], .feature = .top }, .b = .{ .object = hid, .feature = .origin_y }, .value = 12, .side = -1 },
-        .{ .a = .{ .object = ids[0], .feature = .left }, .b = .{ .object = vid, .feature = .origin_x }, .value = 8 },
-        .{ .a = .{ .object = ids[0], .feature = .right }, .b = .{ .object = ids[0], .feature = .left }, .value = 55 },
-        .{ .a = .{ .object = ids[1], .feature = .left }, .b = .{ .object = ids[0], .feature = .right }, .value = 6 },
-        .{ .a = .{ .object = ids[2], .feature = .left }, .b = .{ .object = ids[1], .feature = .right }, .value = 6 },
-        .{ .kind = .equal_size, .a = .{ .object = ids[1], .feature = .left }, .b = .{ .object = ids[0], .feature = .left } },
+        .{ .a = .{ .object = .by(ids[0]), .feature = .top }, .b = .{ .object = .by(hid), .feature = .origin_y }, .value = 12, .side = -1 },
+        .{ .a = .{ .object = .by(ids[0]), .feature = .left }, .b = .{ .object = .by(vid), .feature = .origin_x }, .value = 8 },
+        .{ .a = .{ .object = .by(ids[0]), .feature = .right }, .b = .{ .object = .by(ids[0]), .feature = .left }, .value = 55 },
+        .{ .a = .{ .object = .by(ids[1]), .feature = .left }, .b = .{ .object = .by(ids[0]), .feature = .right }, .value = 6 },
+        .{ .a = .{ .object = .by(ids[2]), .feature = .left }, .b = .{ .object = .by(ids[1]), .feature = .right }, .value = 6 },
+        .{ .kind = .equal_size, .a = .{ .object = .by(ids[1]), .feature = .left }, .b = .{ .object = .by(ids[0]), .feature = .left } },
         // Joins the first: one set of the three (`addConstraint`).
-        .{ .kind = .equal_size, .a = .{ .object = ids[2], .feature = .left }, .b = .{ .object = ids[0], .feature = .left } },
-        .{ .a = .{ .object = ids[1], .feature = .top }, .b = .{ .object = ids[0], .feature = .top } },
-        .{ .a = .{ .object = ids[2], .feature = .top }, .b = .{ .object = ids[0], .feature = .top } },
+        .{ .kind = .equal_size, .a = .{ .object = .by(ids[2]), .feature = .left }, .b = .{ .object = .by(ids[0]), .feature = .left } },
+        .{ .a = .{ .object = .by(ids[1]), .feature = .top }, .b = .{ .object = .by(ids[0]), .feature = .top } },
+        .{ .a = .{ .object = .by(ids[2]), .feature = .top }, .b = .{ .object = .by(ids[0]), .feature = .top } },
     };
     for (list, 0..) |c, k| {
         const id = try app.act(.addConstraint, .{c});

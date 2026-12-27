@@ -14,8 +14,8 @@ pub const tool: canvas.Tool = .{
     .make = make,
     .after = .leave,
     .example = &.{
-        .{ .at = .{ .x = 0, .y = 0 }, .on = .{ .feature = .{ .object = @fromBackingInt(1), .feature = .left } } },
-        .{ .at = .{ .x = 0, .y = 0 }, .on = .{ .feature = .{ .object = @fromBackingInt(2), .feature = .left } } },
+        .{ .at = .{ .x = 0, .y = 0 }, .on = .{ .feature = .{ .object = .by(@fromBackingInt(1)), .feature = .left } } },
+        .{ .at = .{ .x = 0, .y = 0 }, .on = .{ .feature = .{ .object = .by(@fromBackingInt(2)), .feature = .left } } },
     },
 };
 

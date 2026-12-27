@@ -10585,7 +10585,7 @@ fn guideFeature(space: usize, index: usize) ?canvas_select.FeatureHit {
     const far = 1e5;
     const clip: geom.Box = if (doc.canvas_free) |cf| canvas_tracks.guideClipBox(cf.area, space) else .{ .x0 = -far, .x1 = far, .y0 = -far, .y1 = far };
     const seg = g.clip(doc.state.model.placeOf(g.id), clip) orelse return null;
-    return .{ .end = .{ .object = g.id, .feature = if (horizontal) .origin_y else .origin_x }, .parent = .{ .space = space }, .p0 = seg[0], .p1 = seg[1] };
+    return .{ .end = .{ .object = .by(g.id), .feature = if (horizontal) .origin_y else .origin_x }, .parent = .{ .space = space }, .p0 = seg[0], .p1 = seg[1] };
 }
 
 /// A button's effect, by its action (elements.zig: the button's id),

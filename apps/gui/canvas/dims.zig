@@ -98,7 +98,7 @@ pub const DimGeom = struct { ms: cdim.Measure, d: cdim.Drawn, aligned: bool };
 
 pub fn dimGeom(c: layout.model.Constraint) ?DimGeom {
     const m = &doc.state.model;
-    const parent = constrain.parentOf(m, c.a.object) orelse return null;
+    const parent = constrain.parentOf(m, c.a.object.id()) orelse return null;
     if (constrain.spaceOf(m, parent) != doc.shown_space) return null;
     const ms = constrain.dimensionOf(m, c) orelse return null;
     var tb: [32]u8 = undefined;
@@ -195,9 +195,9 @@ pub fn pickedConstraintProperties() bool {
     const what = if (c.isSet())
         setText(&b3, c)
     else if (c.kind == .equal_size)
-        std.fmt.bufPrint(&b3, "{s} size − {s}", .{ canvas_pointer.endText(&b1, c.a, null), canvas_pointer.endText(&b2, c.b, c.a.object) }) catch ""
+        std.fmt.bufPrint(&b3, "{s} size − {s}", .{ canvas_pointer.endText(&b1, c.a, null), canvas_pointer.endText(&b2, c.b, c.a.object.id()) }) catch ""
     else
-        std.fmt.bufPrint(&b3, "{s} from {s}", .{ canvas_pointer.endText(&b1, c.a, null), canvas_pointer.endText(&b2, c.b, c.a.object) }) catch "";
+        std.fmt.bufPrint(&b3, "{s} from {s}", .{ canvas_pointer.endText(&b1, c.a, null), canvas_pointer.endText(&b2, c.b, c.a.object.id()) }) catch "";
     dvui.labelNoFmt(@src(), what, .{}, .{ .expand = .horizontal, .font = words.font(.note), .id_extra = 9581 });
     const k = app.docUnits().perMm();
     {
@@ -238,10 +238,10 @@ pub fn constraintText(buf: []u8, c: layout.model.Constraint) []const u8 {
         return std.fmt.bufPrint(buf, "{s}{s}", .{ if (gone) "Abandoned: " else "", setText(&sb, c) }) catch "";
     }
     const rel = if (c.kind == .equal_size) "size equal to" else "from";
-    const what = if (c.kind == .equal_size) std.fmt.bufPrint(&b2, "{s}'s", .{canvas_pointer.objectName(c.b.object)}) catch "" else canvas_pointer.endText(&b2, c.b, c.a.object);
+    const what = if (c.kind == .equal_size) std.fmt.bufPrint(&b2, "{s}'s", .{canvas_pointer.objectName(c.b.object.id())}) catch "" else canvas_pointer.endText(&b2, c.b, c.a.object.id());
     return std.fmt.bufPrint(buf, "{s}{s} {s} {s}{s}{s}", .{
         if (gone) "Abandoned: " else "",
-        if (c.kind == .equal_size) canvas_pointer.objectName(c.a.object) else canvas_pointer.endText(&b1, c.a, null),
+        if (c.kind == .equal_size) canvas_pointer.objectName(c.a.object.id()) else canvas_pointer.endText(&b1, c.a, null),
         rel,
         what,
         if (c.kind == .equal_size) "" else ", ",
@@ -255,7 +255,8 @@ fn setText(buf: []u8, c: layout.model.Constraint) []const u8 {
     var w: std.Io.Writer = .fixed(buf);
     w.writeAll(if (c.a.feature.vertical()) "Equal heights: " else "Equal widths: ") catch return buf[0..0];
     var n: usize = 0;
-    for (c.peers.items) |id| {
+    for (c.peers.items) |g| {
+        const id = g.id();
         if (constrain.parentOf(&doc.state.model, id) == null) continue;
         if (n > 0) w.writeAll(", ") catch break;
         w.writeAll(canvas_pointer.objectName(id)) catch break;
@@ -365,8 +366,8 @@ pub fn drawConstraintsLayer(area: dvui.Rect.Physical, space: usize) void {
             },
             .equal_size => {
                 // "=" on each object's extent (each member's, of a set).
-                var ob: [2]layout.model.ObjectId = undefined;
-                for (c.objects(&ob)) |id| {
+                var named = c.objects();
+                while (named.next()) |id| {
                     const ep = constrain.parentOf(m, id) orelse continue;
                     const b = canvas_select.offsetBox(constrain.boxOf(m, id) orelse continue, constrain.frameOffset(m, ep));
                     const at: geom.Point = if (v) .{ .x = b.x1, .y = (b.y0 + b.y1) / 2 } else .{ .x = (b.x0 + b.x1) / 2, .y = b.y1 };
@@ -445,11 +446,11 @@ fn drawLayFlash(area: dvui.Rect.Physical) void {
         .{ .object = if (f.end < c.peers.items.len) c.peers.items[f.end] else return, .feature = c.a.feature }
     else if (f.end == 0) c.a else c.b;
     const other = if (c.isSet()) end else if (f.end == 0) c.b else c.a;
-    const parent = constrain.parentOf(m, if (end.object != .none) end.object else other.object) orelse return;
+    const parent = constrain.parentOf(m, if (end.object != .none) end.object.id() else other.object.id()) orelse return;
     const off = constrain.frameOffset(m, parent);
     const far = 1e5;
     const box: geom.Box = if (end.object != .none)
-        canvas_select.offsetBox(constrain.boxOf(m, end.object) orelse return, off)
+        canvas_select.offsetBox(constrain.boxOf(m, end.object.id()) orelse return, off)
     else if (parent == .panel) canvas_select.offsetBox(m.panels.items[parent.panel].box(doc.state.model.posOf(m.panels.items[parent.panel])), off) else .{ .x0 = -far, .x1 = far, .y0 = -far, .y1 = far };
     const px = dvui.windowNaturalScale();
     if (c.kind == .equal_size) {
@@ -501,20 +502,20 @@ pub fn constraintProperties() void {
         const what = if (c.isSet())
             setText(&b3, c.*)
         else if (c.kind == .equal_size)
-            std.fmt.bufPrint(&b3, "Equal size: {s} − {s}", .{ canvas_pointer.endText(&b1, c.a, id), canvas_pointer.endText(&b2, c.b, c.a.object) }) catch ""
+            std.fmt.bufPrint(&b3, "Equal size: {s} − {s}", .{ canvas_pointer.endText(&b1, c.a, id), canvas_pointer.endText(&b2, c.b, c.a.object.id()) }) catch ""
         else
-            std.fmt.bufPrint(&b3, "{s} from {s}", .{ canvas_pointer.endText(&b1, c.a, id), canvas_pointer.endText(&b2, c.b, c.a.object) }) catch "";
+            std.fmt.bufPrint(&b3, "{s} from {s}", .{ canvas_pointer.endText(&b1, c.a, id), canvas_pointer.endText(&b2, c.b, c.a.object.id()) }) catch "";
         const pad: dvui.Rect = .all(2);
         app.keyIcon(@src(), "constraint", icons.gravenAny(layConstraintIcon(c.*)) orelse dvui.entypo.link, @intCast(ci), .{ .id_extra = 0, .gravity_y = 0.5, .padding = pad, .min_size_content = .{ .w = 22, .h = 22 }, .label = .{ .text = what } });
         // A set: each member; else the two ends.
         const eb: [2]ConstraintEnd = .{ c.a, c.b };
         const n_ends = if (c.isSet()) @min(c.peers.items.len, 255) else 2;
         for (0..n_ends) |ei| {
-            if (c.isSet() and constrain.parentOf(m, c.peers.items[ei]) == null) continue;
+            if (c.isSet() and constrain.parentOf(m, c.peers.items[ei].id()) == null) continue;
             const e: ConstraintEnd = if (c.isSet()) .{ .object = c.peers.items[ei], .feature = c.a.feature } else eb[ei];
             const on = if (doc.lay_flash) |f| f.c == c.id and f.end == ei else false;
             var nb: [120]u8 = undefined;
-            const tip = if (c.kind == .equal_size) (std.fmt.bufPrint(&nb, "{s} size", .{if (e.object == .none) "The parent's" else canvas_pointer.objectName(e.object)}) catch "") else canvas_pointer.endText(&nb, e, null);
+            const tip = if (c.kind == .equal_size) (std.fmt.bufPrint(&nb, "{s} size", .{if (e.object == .none) "The parent's" else canvas_pointer.objectName(e.object.id())}) catch "") else canvas_pointer.endText(&nb, e, null);
             app.keyIcon(@src(), "constraint-object", icons.gravenAny(if (c.kind == .equal_size) .geo_edge else .geo_segment) orelse dvui.entypo.dot_single, @intCast(ci * 256 + ei), .{
                 .id_extra = 1 + ei,
                 .gravity_y = 0.5,

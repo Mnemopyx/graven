@@ -17,6 +17,7 @@ const occt3d = @import("graven_occt3d");
 const app = @import("main.zig");
 const doc = @import("doc.zig");
 const canvas_snap = @import("canvas/snap.zig");
+const Geometry = layout.model.Geometry;
 const canvas_pick = @import("canvas/pick.zig");
 
 /// Generated object `g`'s box seen from above, where it stands.
@@ -168,13 +169,19 @@ pub fn projectionOn(sketch: ObjectId, f: ProjectionFace, g: layout.model.Generat
         .normal = pl.n,
         .mode = mode,
         .depth = if (mode == .follow or mode == .first_hit) layout.model.measure.mm(1) else null,
-        .targets = if (mode == .through) (dvui.currentWindow().arena().dupe(ObjectId, &.{g.id}) catch &.{}) else &.{},
+        .targets = if (mode == .through) (dvui.currentWindow().arena().dupe(Geometry, &.{.by(g.id)}) catch &.{}) else &.{},
     };
 }
 
 fn projectionEql(a: layout.model.Projection, b: layout.model.Projection) bool {
     return a.sketch.eql(b.sketch) and std.mem.eql(f64, &a.origin, &b.origin) and std.mem.eql(f64, &a.x, &b.x) and std.mem.eql(f64, &a.normal, &b.normal) and
-        a.mode == b.mode and std.meta.eql(a.depth, b.depth) and a.raise == b.raise and std.mem.eql(ObjectId, a.targets, b.targets) and (a.keep == null) == (b.keep == null);
+        a.mode == b.mode and std.meta.eql(a.depth, b.depth) and a.raise == b.raise and sameTargets(a.targets, b.targets) and (a.keep == null) == (b.keep == null);
+}
+
+fn sameTargets(a: []const Geometry, b: []const Geometry) bool {
+    if (a.len != b.len) return false;
+    for (a, b) |x, y| if (!x.eql(y)) return false;
+    return true;
 }
 
 /// What projections keep, unless they say otherwise.
@@ -247,14 +254,14 @@ fn projectionRows(id: ObjectId, gc: *const GenCache) void {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 2 } });
             defer row.deinit();
             if (p.mode == .through) {
-                const in = p.targets.len == 0 or std.mem.indexOfScalar(ObjectId, p.targets, id) != null;
+                const in = p.targets.len == 0 or Geometry.indexIn(p.targets, id) != null;
                 var through = in;
                 if (words.checkbox(@src(), &through, "Through this object", .{ .gravity_y = 0.5 })) {
-                    var ts: std.ArrayList(ObjectId) = .empty;
+                    var ts: std.ArrayList(Geometry) = .empty;
                     if (p.targets.len == 0) {
-                        for (m.spaces.items[si].generated.items) |og| if (og.id != id) ts.append(ar, og.id) catch {};
-                    } else for (p.targets) |t| if (t != id) ts.append(ar, t) catch {};
-                    if (through) ts.append(ar, id) catch {};
+                        for (m.spaces.items[si].generated.items) |og| if (og.id != id) ts.append(ar, .by(og.id)) catch {};
+                    } else for (p.targets) |t| if (!t.is(id)) ts.append(ar, t.byId()) catch {};
+                    if (through) ts.append(ar, .by(id)) catch {};
                     next.targets = ts.items;
                 }
             }
@@ -525,7 +532,7 @@ fn spaceKey(si: usize) u64 {
         h.update(std.mem.asBytes(&d));
         h.update(&.{ @backingInt(p.mode), @intFromBool(p.raise), @intFromBool(p.keep != null) });
         if (p.keep) |kc| h.update(std.mem.asBytes(&kc.color));
-        h.update(std.mem.sliceAsBytes(p.targets));
+        for (p.targets) |t| h.update(std.mem.asBytes(&t.id()));
         const ski = doc.state.model.sketchIndex(refId(p.sketch)) orelse continue;
         const es = doc.state.model.sketches.items[ski].usedConst().edges(arena.allocator()) catch continue;
         for (es) |e| for ([_]f64{ 0, 0.25, 0.5, 1 }) |t| {
@@ -565,7 +572,7 @@ fn projectSpace(si: usize, key: u64) void {
         if (fs.len == 0 or solids.items.len == 0) continue;
         const chosen: ?[]bool = if (p.targets.len == 0) null else blk: {
             const v = a.alloc(bool, solids.items.len) catch return;
-            for (v, idx.items) |*d, gi| d.* = std.mem.indexOfScalar(ObjectId, p.targets, gens[gi].id) != null;
+            for (v, idx.items) |*d, gi| d.* = Geometry.indexIn(p.targets, gens[gi].id) != null;
             break :blk v;
         };
         const mode: occt3d.ProjectMode = switch (p.mode) {

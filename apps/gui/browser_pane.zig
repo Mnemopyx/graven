@@ -566,12 +566,12 @@ fn groupTree(id: layout.model.ObjectId, d: usize) void {
     var tb: [96]u8 = undefined;
     var nested = false;
     for (g.members.items) |mb| {
-        if (doc.state.model.group(mb) != null) nested = true;
+        if (doc.state.model.group(mb.id()) != null) nested = true;
     }
     const text = std.fmt.bufPrint(&tb, "Group “{s}” ({d})", .{ doc.state.model.nameOf(g), g.members.items.len }) catch doc.state.model.nameOf(g);
     if (!treeNode(.{ .group = id }, text, d, nested, false)) return;
     for (g.members.items) |mb| {
-        if (doc.state.model.group(mb) != null) groupTree(mb, d + 1);
+        if (doc.state.model.group(mb.id()) != null) groupTree(mb.id(), d + 1);
     }
 }
 

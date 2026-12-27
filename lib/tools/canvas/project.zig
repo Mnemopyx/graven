@@ -32,7 +32,7 @@ fn make(m: *canvas.Maker, c: canvas.Answers) canvas.Maker.Error!void {
         .x = f.plane.x,
         .normal = f.plane.normal(),
         .mode = .through,
-        .targets = try m.a.dupe(canvas.ObjectId, &.{f.of.generated}),
+        .targets = try model.Geometry.slice(m.a, &.{f.of.generated}),
     };
     _ = try m.doOr(.addProjection, .{ m.options.space, p }, "It could not be projected there. ");
     m.choose = .{ .generated = f.of.generated };

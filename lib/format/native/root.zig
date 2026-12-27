@@ -67,13 +67,15 @@ pub const model_block = "MODL".*;
 /// 9: what names another object of the document refers to it (fills' and
 /// inks' styles, pictures' images, builders, bindings, plans' sheets and
 /// panels), not by its ID; the title is the document's (2026-12-27).
-pub const model_version: u16 = 9;
+/// 10: constraints, groups, projections and formulas' fields refer to
+/// what they hold, whatever its kind (`model.Geometry`; 2026-12-27).
+pub const model_version: u16 = 10;
 /// The oldest version read.
 pub const oldest_model_version: u16 = 7;
 /// The oldest model version a reader must have for this one's files:
 /// raised only by a change older readers would get wrong (they keep what
 /// they do not know and write it back).
-pub const reads_from_model_version: u16 = 9;
+pub const reads_from_model_version: u16 = 10;
 
 pub const Error = Allocator.Error || error{ BadFile, BadChecksum, Truncated, UnknownTag, NoModel, TooNew, TooOld, BadProgram, UnknownAction };
 
@@ -399,6 +401,8 @@ pub fn finishDecoded(m: *model.Model) Error!void {
         error.OutOfMemory => return error.OutOfMemory,
         else => {},
     };
+    // What constraints, groups and projections hold, as references.
+    try m.syncGeometry();
     m.restoreDerived() catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         else => {},
@@ -794,6 +798,7 @@ test "a model writes and reads back to the same bytes, with its content" {
     const inside = sk0.groups.list.items[obj].constraints.items.len;
     try testing.expect(inside > 0 and inside < sk0.constraints.items.len);
     _ = try m.giveIds(); // as history gives them after each action
+    try m.syncGeometry();
 
     const bytes = try encode(gpa, &m);
     defer gpa.free(bytes);

@@ -167,7 +167,7 @@ pub fn featureHit(at: geom.Point) ?FeatureHit {
             if (first) |fh| if (f.vertical() != fh.end.feature.vertical()) continue;
             // A path's point has only its place: its origin.
             if (point and f != .origin_x and f != .origin_y) continue;
-            const end: ConstraintEnd = .{ .object = id, .feature = f };
+            const end: ConstraintEnd = .{ .object = .by(id), .feature = f };
             if (first) |fh| if (std.meta.eql(fh.end, end)) continue;
             const pos = (constrain.featureAt(m, parent, end) orelse continue) + if (f.vertical()) off.y else off.x;
             const line = featureLine(f, pos, box);
@@ -190,7 +190,7 @@ pub fn featureHit(at: geom.Point) ?FeatureHit {
                 if (!horizontal and !vertical_line) continue;
                 const f: Feature = if (horizontal) .origin_y else .origin_x;
                 if (first) |fh| if (f.vertical() != fh.end.feature.vertical()) continue;
-                const end: ConstraintEnd = .{ .object = g.id, .feature = f };
+                const end: ConstraintEnd = .{ .object = .by(g.id), .feature = f };
                 if (first) |fh| if (std.meta.eql(fh.end, end)) continue;
                 const seg = g.clip(doc.state.model.placeOf(g.id), clip) orelse continue;
                 consider(.{ .end = end, .parent = parent, .p0 = seg[0], .p1 = seg[1] }, at, tol, 0, &best, &best_d);
@@ -846,7 +846,7 @@ fn engageText(h: EngageHit) []const u8 {
         var b1: [120]u8 = undefined;
         var lb: [32]u8 = undefined;
         var b2: [120]u8 = undefined;
-        return std.fmt.bufPrint(&engage_text_buf, "{s}: {s} from {s} · drag {s} to place it, click to pick it", .{ canvas_events.lengthText(&lb, @abs(c.value)), canvas_pointer.endText(&b1, c.a, null), canvas_pointer.endText(&b2, c.b, c.a.object), if (h.kind == .dim_value) "the value" else "the line" }) catch "";
+        return std.fmt.bufPrint(&engage_text_buf, "{s}: {s} from {s} · drag {s} to place it, click to pick it", .{ canvas_events.lengthText(&lb, @abs(c.value)), canvas_pointer.endText(&b1, c.a, null), canvas_pointer.endText(&b2, c.b, c.a.object.id()), if (h.kind == .dim_value) "the value" else "the line" }) catch "";
     }
     const name = canvas_pointer.objectName(h.id);
     if (!engageFree(h)) {

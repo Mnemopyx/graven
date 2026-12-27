@@ -11,6 +11,7 @@
 const std = @import("std");
 const ObjectId = @import("graven_core").ObjectId;
 const space_list = @import("space_list.zig");
+const Geometry = @import("model.zig").Geometry;
 
 /// A user found: the model's list it is in (`regions`, `flows` …) and the
 /// name of the nearest named thing around it (empty if none).
@@ -90,6 +91,14 @@ fn walk(comptime T: type, p: *T, v: *Visit) void {
             v.found();
             if (v.to) |t| p.* = t;
         }
+        return;
+    }
+    // An object of any kind: one gone is named by its ID (a constraint
+    // then says it has lost it).
+    if (T == Geometry) {
+        if (v.id == .none or !p.is(v.id)) return;
+        v.found();
+        if (v.drop) p.* = p.byId();
         return;
     }
     if (comptime isRef(T)) {
@@ -173,7 +182,7 @@ fn mayHold(comptime T: type) bool {
 }
 
 fn holds(comptime T: type, comptime depth: usize) bool {
-    if (T == ObjectId or isRef(T)) return true;
+    if (T == ObjectId or T == Geometry or isRef(T)) return true;
     if (depth > 24) return true;
     return switch (@typeInfo(T)) {
         .optional => |o| holds(o.child, depth + 1),

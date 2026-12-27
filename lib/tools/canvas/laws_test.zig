@@ -33,7 +33,7 @@ const Bench = struct {
         for ([_][]const u8{ "One", "Two" }, 0..) |name, i| _ = try b.h.do(m, .addTracks, .{ .{ .space = 0 }, .{ .name = name, .origin = .{ .x = 0, .y = 100 - 20 * @as(f64, @floatFromInt(i)) }, .major = .row, .kind = .region, .prototype = null, .style = st, .count = 1, .length = 10, .pitch = 5 } });
         _ = try b.h.do(m, .setPanelPromoted, .{ p, true });
         b.chosen = .{ m.panels.items[p].id, m.panels.items[q].id };
-        _ = try b.h.do(m, .addConstraint, .{.{ .a = .{ .object = b.chosen[1], .feature = .bottom }, .b = .{ .object = b.chosen[0], .feature = .bottom }, .value = 0 }});
+        _ = try b.h.do(m, .addConstraint, .{.{ .a = .{ .object = .by(b.chosen[1]), .feature = .bottom }, .b = .{ .object = .by(b.chosen[0]), .feature = .bottom }, .value = 0 }});
         const f = try b.h.do(m, .addFigure, .{ "Square", &.{.{ .subpaths = &.{.{ .segments = &.{
             .{ .line = .{ .{ .x = 0, .y = 0 }, .{ .x = 10, .y = 0 } } },
             .{ .line = .{ .{ .x = 10, .y = 0 }, .{ .x = 10, .y = 10 } } },
@@ -62,7 +62,7 @@ const Bench = struct {
             .object => |*o| o.id = b.object(o.id),
             .edges => |*o| o.id = b.object(o.id),
             .panel => |*id| id.* = b.object(id.*),
-            .feature => |*f| f.object = b.object(f.object),
+            .feature => |*f| f.object = .by(b.object(f.object.id())),
             .dimension => |*d| d.id = b.m.constraints.items[0].id,
             else => {},
         }

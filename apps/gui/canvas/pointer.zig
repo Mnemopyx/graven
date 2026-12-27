@@ -367,12 +367,14 @@ pub fn drawSelection(area: dvui.Rect.Physical) void {
 
 /// A chosen group's members shown chosen, each by its boundary (a
 /// group within, by its members in turn).
-pub fn drawGroupMembers(area: dvui.Rect.Physical, members: []const layout.model.ObjectId, depth: u32) void {
+pub fn drawGroupMembers(area: dvui.Rect.Physical, members: []const layout.model.Geometry, depth: u32) void {
     if (depth > 16) return;
     const px = dvui.windowNaturalScale();
     const bds = dvui.currentWindow().arena().alloc(?Boundary, members.len) catch return;
-    canvas_tracks.boundariesOfObjects(members, bds);
-    for (members, bds) |mid, maybe| {
+    const ids = dvui.currentWindow().arena().alloc(layout.model.ObjectId, members.len) catch return;
+    for (members, ids) |g, *id| id.* = g.id();
+    canvas_tracks.boundariesOfObjects(ids, bds);
+    for (ids, bds) |mid, maybe| {
         if (doc.state.model.group(mid)) |g| {
             drawGroupMembers(area, g.members.items, depth + 1);
             continue;
@@ -415,7 +417,7 @@ fn applyBatch(to: ConstraintEnd, mm: f64) void {
     var made: usize = 0;
     switch (cb.kind) {
         .edge => for (cb.ids[0..cb.n]) |id| {
-            const a: ConstraintEnd = .{ .object = id, .feature = cb.feature };
+            const a: ConstraintEnd = .{ .object = .by(id), .feature = cb.feature };
             const measured = constrain.measure(&doc.state.model, .{ .a = a, .b = to }) orelse continue;
             _ = app.actM(key, .addConstraint, .{.{ .a = a, .b = to, .value = mm, .side = if (measured < 0) -1 else 1 }}) catch continue;
             made += 1;
@@ -426,9 +428,9 @@ fn applyBatch(to: ConstraintEnd, mm: f64) void {
             const prev = cb.ids[k - 1];
             const next = cb.ids[k];
             const c: layout.model.Constraint = if (cb.down)
-                .{ .a = .{ .object = next, .feature = .top }, .b = .{ .object = prev, .feature = .bottom }, .value = mm, .side = -1 }
+                .{ .a = .{ .object = .by(next), .feature = .top }, .b = .{ .object = .by(prev), .feature = .bottom }, .value = mm, .side = -1 }
             else
-                .{ .a = .{ .object = next, .feature = .left }, .b = .{ .object = prev, .feature = .right }, .value = mm, .side = 1 };
+                .{ .a = .{ .object = .by(next), .feature = .left }, .b = .{ .object = .by(prev), .feature = .right }, .value = mm, .side = 1 };
             _ = app.actM(key, .addConstraint, .{c}) catch continue;
             made += 1;
         },
@@ -572,7 +574,7 @@ pub fn gapsPrompt() void {
     const b1 = constrain.boxOf(&doc.state.model, cb.ids[1]).?;
     const gap = if (cb.down) b0.y0 - b1.y1 else b1.x0 - b0.x1;
     const k = app.docUnits().perMm();
-    doc.constrain_prompt = .{ .a = .{ .object = cb.ids[1], .feature = if (cb.down) .top else .left }, .b = .{ .object = cb.ids[0], .feature = if (cb.down) .bottom else .right }, .value = @round(@abs(gap) * k * 10) / 10, .batch = true };
+    doc.constrain_prompt = .{ .a = .{ .object = .by(cb.ids[1]), .feature = if (cb.down) .top else .left }, .b = .{ .object = .by(cb.ids[0]), .feature = if (cb.down) .bottom else .right }, .value = @round(@abs(gap) * k * 10) / 10, .batch = true };
 }
 
 /// Each chosen object's `f` kept to a feature: the next click picks it.
@@ -591,7 +593,7 @@ pub fn edgesPick(f: Feature) void {
         .left => .{ .{ .x = b.x0, .y = b.y0 }, .{ .x = b.x0, .y = b.y1 } },
         else => .{ .{ .x = b.x1, .y = b.y0 }, .{ .x = b.x1, .y = b.y1 } },
     };
-    canvas_run.constrainFrom(.{ .end = .{ .object = id, .feature = f }, .parent = parent, .p0 = p0, .p1 = p1 });
+    canvas_run.constrainFrom(.{ .end = .{ .object = .by(id), .feature = f }, .parent = parent, .p0 = p0, .p1 = p1 });
     app.tell(if (f.vertical()) "Click what their edges keep to: a horizontal line, an edge, a top or bottom. " else "Click what their edges keep to: a vertical line, an edge, a left or right. ");
 }
 
@@ -667,8 +669,8 @@ pub fn objectName(id: layout.model.ObjectId) []const u8 {
 /// "the right edge of Panel 1", or of "itself" when it is `self`.
 pub fn endText(buf: []u8, end: ConstraintEnd, self: ?layout.model.ObjectId) []const u8 {
     if (end.object == .none) return std.fmt.bufPrint(buf, "the parent's {s}", .{featureName(end.feature)}) catch "";
-    if (self != null and end.object == self.?) return std.fmt.bufPrint(buf, "its {s}", .{featureName(end.feature)}) catch "";
-    return std.fmt.bufPrint(buf, "{s}'s {s}", .{ objectName(end.object), featureName(end.feature) }) catch "";
+    if (self != null and end.object.id() == self.?) return std.fmt.bufPrint(buf, "its {s}", .{featureName(end.feature)}) catch "";
+    return std.fmt.bufPrint(buf, "{s}'s {s}", .{ objectName(end.object.id()), featureName(end.feature) }) catch "";
 }
 
 /// The prompt after the second pick: the relation, and its value.
@@ -684,8 +686,8 @@ pub fn constrainPromptWindow() void {
             words.label(@src(), "The {d} gaps between {d} objects, {s}", .{ cb.n - 1, cb.n, if (cb.down) "down" else "across" }, .{ .font = words.font(.note), .margin = .{ .y = 4 } })
         else
             words.label(@src(), "Each of {d} objects' {s}, against {s}", .{ cb.n, featureName(cb.feature), endText(&b2, pr.b, null) }, .{ .font = words.font(.note), .margin = .{ .y = 4 } });
-    } else words.label(@src(), "{s}, against {s}", .{ endText(&b1, pr.a, null), endText(&b2, pr.b, pr.a.object) }, .{ .font = words.font(.note), .margin = .{ .y = 4 } });
-    const two_objects = pr.b.object != pr.a.object;
+    } else words.label(@src(), "{s}, against {s}", .{ endText(&b1, pr.a, null), endText(&b2, pr.b, pr.a.object.id()) }, .{ .font = words.font(.note), .margin = .{ .y = 4 } });
+    const two_objects = pr.b.object.id() != pr.a.object.id();
     if (!pr.batch) {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 6 } });
         defer row.deinit();

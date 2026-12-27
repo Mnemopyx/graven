@@ -109,7 +109,7 @@ fn locate(m: *const Model, id: ObjectId) ?Loc {
 /// Where constraint end `end`'s object is: `locate`, with a sketch view's
 /// point.
 fn locateEnd(m: *const Model, end: model.ConstraintEnd) ?Loc {
-    var loc = locate(m, end.object) orelse return null;
+    var loc = locate(m, end.object.id()) orelse return null;
     if (loc.kind == .sketch_point) {
         loc.point = end.point;
         // The point must still be there.
@@ -147,14 +147,14 @@ fn followCaptions(m: *Model, gpa: Allocator) Allocator.Error!void {
         var xs: ?model.Constraint = null;
         var ys: ?model.Constraint = null;
         for (m.constraints.items) |c| {
-            if (c.a.object != model.refId(sc.base) or c.b.point == null) continue;
+            if (c.a.object.id() != model.refId(sc.base) or c.b.point == null) continue;
             const r = c.b.point.?;
             if (r.geom != sc.end.geom or r.role != sc.end.role) continue;
             if (c.b.feature == .origin_x) xs = c.* else if (c.b.feature == .origin_y) ys = c.*;
         }
         const cx = xs orelse continue;
         const cy = ys orelse continue;
-        const vloc = locate(m, cx.b.object) orelse continue;
+        const vloc = locate(m, cx.b.object.id()) orelse continue;
         if (vloc.kind != .sketch_point) continue;
         const v = m.spaces.items[vloc.holder].sketch_views.items[vloc.index];
         const shown = viewSketch(m, vloc.holder, si);
@@ -194,16 +194,16 @@ pub fn abandoned(m: *const Model, c: model.Constraint) bool {
     // A set of peers: abandoned when fewer than two of its members are
     // left (a member removed leaves the rest equal).
     if (c.isSet()) return liveMembers(m, c, null) < 2;
-    if (locate(m, c.a.object) == null) return true;
-    return c.b.object != .none and locate(m, c.b.object) == null;
+    if (locate(m, c.a.object.id()) == null) return true;
+    return c.b.object != .none and locate(m, c.b.object.id()) == null;
 }
 
 /// How many of set `c`'s members are still there; the first, in `first`.
 pub fn liveMembers(m: *const Model, c: model.Constraint, first: ?*ObjectId) usize {
     var n: usize = 0;
-    for (c.peers.items) |id| if (locate(m, id) != null) {
+    for (c.peers.items) |g| if (locate(m, g.id()) != null) {
         if (n == 0) if (first) |f| {
-            f.* = id;
+            f.* = g.id();
         };
         n += 1;
     };
@@ -213,7 +213,7 @@ pub fn liveMembers(m: *const Model, c: model.Constraint, first: ?*ObjectId) usiz
 /// The object whose parent constraint `c` is solved and drawn in: its
 /// constrained end's, or a set's first member still there.
 pub fn anchorOf(m: *const Model, c: model.Constraint) ObjectId {
-    if (!c.isSet()) return c.a.object;
+    if (!c.isSet()) return c.a.object.id();
     var first: ObjectId = .none;
     _ = liveMembers(m, c, &first);
     return first;
@@ -539,7 +539,8 @@ pub fn measure(m: *const Model, c: model.Constraint) ?f64 {
         const v = c.a.feature.vertical();
         var lo = std.math.inf(f64);
         var hi = -std.math.inf(f64);
-        for (c.peers.items) |id| {
+        for (c.peers.items) |g| {
+            const id = g.id();
             const b = boxOf(m, id) orelse continue;
             const sz = if (v) b.height() else b.width();
             lo = @min(lo, sz);
@@ -547,17 +548,17 @@ pub fn measure(m: *const Model, c: model.Constraint) ?f64 {
         }
         return if (hi >= lo) hi - lo else null;
     }
-    const parent = parentOf(m, c.a.object) orelse return null;
+    const parent = parentOf(m, c.a.object.id()) orelse return null;
     switch (c.kind) {
         .offset => return (featureInSpace(m, parent, c.a) orelse return null) - (featureInSpace(m, parent, c.b) orelse return null),
         .equal_size => {
             const v = c.a.feature.vertical();
-            const sa = boxOf(m, c.a.object) orelse return null;
+            const sa = boxOf(m, c.a.object.id()) orelse return null;
             const sb: geom.Box = if (c.b.object == .none) blk: {
                 const lo = parentFeature(m, parent, if (v) .bottom else .left) orelse return null;
                 const hi = parentFeature(m, parent, if (v) .top else .right) orelse return null;
                 break :blk if (v) .{ .x0 = 0, .x1 = 0, .y0 = lo, .y1 = hi } else .{ .x0 = lo, .x1 = hi, .y0 = 0, .y1 = 0 };
-            } else boxOf(m, c.b.object) orelse return null;
+            } else boxOf(m, c.b.object.id()) orelse return null;
             return if (v) sa.height() - sb.height() else sa.width() - sb.width();
         },
     }
@@ -615,7 +616,7 @@ pub fn featureInSpace(m: *const Model, parent: Parent, end: model.ConstraintEnd)
 /// Null for equal sizes (drawn as marks) and for what cannot be measured.
 pub fn dimensionOf(m: *const Model, c: model.Constraint) ?gc.dimension.Measure {
     if (c.kind != .offset) return null;
-    const parent = parentOf(m, c.a.object) orelse return null;
+    const parent = parentOf(m, c.a.object.id()) orelse return null;
     const v = c.a.feature.vertical();
     var along: [2]f64 = undefined;
     var ext: [2]?[2]f64 = undefined;
@@ -660,7 +661,7 @@ fn acrossOf(m: *const Model, parent: Parent, end: model.ConstraintEnd, vertical:
     // on: a dimension needs no extension line along them (the owner,
     // 2026-11-24).
     _ = parent;
-    const id = end.object;
+    const id = end.object.id();
     if (id == .none) return .{ -inf, inf };
     const loc = locateEnd(m, end) orelse return null;
     if (loc.kind == .guide) return .{ -inf, inf };
@@ -714,7 +715,8 @@ fn usable(m: *const Model, gpa: Allocator, issues: ?*std.ArrayList(Issue), c: mo
         }
         const space = spaceOf(m, locate(m, first).?.parent);
         const at_space = locate(m, first).?.parent == .space;
-        for (c.peers.items) |id| {
+        for (c.peers.items) |g| {
+            const id = g.id();
             const l = locate(m, id) orelse continue;
             if (l.kind == .sketch_point) {
                 try note(gpa, issues, c.id, .no_feature);
@@ -729,7 +731,7 @@ fn usable(m: *const Model, gpa: Allocator, issues: ?*std.ArrayList(Issue), c: mo
         }
         return true;
     }
-    const la = locate(m, c.a.object) orelse {
+    const la = locate(m, c.a.object.id()) orelse {
         try note(gpa, issues, c.id, .missing_object);
         return false;
     };
@@ -817,7 +819,7 @@ fn endPoint(m: *const Model, a: Allocator, geo: *std.ArrayList(gc.geometry.Geome
         const loc = locateEnd(m, end).?;
         const off = frameOffset(m, loc.parent);
         const base = if (v) off.y else off.x;
-        if (objIndex(objs, end.object)) |k| {
+        if (objIndex(objs, end.object.id())) |k| {
             const ax = @intFromBool(v);
             const t = featureTerm(m, loc, end.feature, objs[k].shape[ax].f).?;
             co = .{ .c = base + t.c, .vars = .{ objs[k].o[ax], objs[k].s[ax] }, .k = .{ 1, t.g } };
@@ -846,7 +848,8 @@ fn solvePass(m: *Model, gpa: Allocator, a: Allocator, issues: ?*std.ArrayList(Is
     var vars: std.ArrayList(f64) = .empty;
     var fixed: std.ArrayList(bool) = .empty;
     var give: std.ArrayList(f64) = .empty;
-    for (cons.items) |ci| for (constrainedIds(m.constraints.items[ci])) |cid| {
+    for (cons.items) |ci| for (constrained(m.constraints.items[ci])) |held| {
+        const cid = held.id();
         if (cid == .none or locate(m, cid) == null) continue;
         const c = m.constraints.items[ci].*;
         const ax = @intFromBool(c.a.feature.vertical());
@@ -889,7 +892,8 @@ fn solvePass(m: *Model, gpa: Allocator, a: Allocator, issues: ?*std.ArrayList(Is
         const ax = @intFromBool(c.a.feature.vertical());
         // A member only in sets is only referred to by anything else: it
         // keeps its place, resizing about its origin, unless that cannot be.
-        for (c.peers.items) |id| {
+        for (c.peers.items) |g| {
+            const id = g.id();
             const k = objIndex(objs.items, id) orelse continue;
             const o = objs.items[k];
             if (o.driven[ax] or fixed.items[o.o[ax]]) continue;
@@ -897,7 +901,8 @@ fn solvePass(m: *Model, gpa: Allocator, a: Allocator, issues: ?*std.ArrayList(Is
             fixed.items[o.o[ax]] = true;
             try leaders.append(a, o.o[ax]);
         }
-        const lead: ?ObjectId = for (c.peers.items) |id| {
+        const lead: ?ObjectId = for (c.peers.items) |g| {
+            const id = g.id();
             const k = objIndex(objs.items, id) orelse continue;
             if (c.shared < 0) break id;
             if (@abs(vars.items[objs.items[k].s[ax]] - c.shared) > 1e-7) break id;
@@ -938,14 +943,14 @@ fn solvePass(m: *Model, gpa: Allocator, a: Allocator, issues: ?*std.ArrayList(Is
                 const hi: Feature = if (v) .top else .right;
                 // A pair's two spans, or a set's members still there: the
                 // first's span equal to each other's.
-                var pair = [2]ObjectId{ c.a.object, c.b.object };
-                const ids: []const ObjectId = if (c.isSet()) c.peers.items else &pair;
+                var pair = [2]model.Geometry{ c.a.object, c.b.object };
+                const ids: []const model.Geometry = if (c.isSet()) c.peers.items else &pair;
                 var first: ?gc.geometry.Span = null;
-                for (ids) |id| {
-                    if (c.isSet() and locate(m, id) == null) continue;
+                for (ids) |g| {
+                    if (c.isSet() and locate(m, g.id()) == null) continue;
                     const ends = [2]gc.geometry.PointRef{
-                        try endPoint(m, a, &geo, objs.items, parent, .{ .object = id, .feature = lo }),
-                        try endPoint(m, a, &geo, objs.items, parent, .{ .object = id, .feature = hi }),
+                        try endPoint(m, a, &geo, objs.items, parent, .{ .object = g, .feature = lo }),
+                        try endPoint(m, a, &geo, objs.items, parent, .{ .object = g, .feature = hi }),
                     };
                     const sp: gc.geometry.Span = if (v) .{ .y = ends } else .{ .x = ends };
                     if (first) |f|
@@ -1006,7 +1011,8 @@ fn solvePass(m: *Model, gpa: Allocator, a: Allocator, issues: ?*std.ArrayList(Is
             if (ow == own and !k.driving) break false;
         } else true;
         if (!held) continue;
-        for (c.peers.items) |id| {
+        for (c.peers.items) |g| {
+            const id = g.id();
             const k = objIndex(objs.items, id) orelse continue;
             c.shared = vars.items[objs.items[k].s[@intFromBool(c.a.feature.vertical())]];
             break;
@@ -1016,7 +1022,7 @@ fn solvePass(m: *Model, gpa: Allocator, a: Allocator, issues: ?*std.ArrayList(Is
 
 /// The objects constraint `c` may move: its constrained end's, or every
 /// member of a set (none is a reference).
-fn constrainedIds(c: *const model.Constraint) []const ObjectId {
+fn constrained(c: *const model.Constraint) []const model.Geometry {
     if (c.isSet()) return c.peers.items;
     return (&c.a.object)[0..1];
 }
@@ -1118,8 +1124,8 @@ test "a constraint moves what it constrains, exactly, and keeps it there" {
     const b_id = m.panels.items[c].art.items[1].id;
 
     // B exactly 25 mm right of A, and level with it: B moves, A stays.
-    const dx = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = b_id, .feature = .origin_x }, .b = .{ .object = a_id, .feature = .origin_x }, .value = 25 }});
-    _ = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = b_id, .feature = .origin_y }, .b = .{ .object = a_id, .feature = .origin_y } }});
+    const dx = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = .by(b_id), .feature = .origin_x }, .b = .{ .object = .by(a_id), .feature = .origin_x }, .value = 25 }});
+    _ = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = .by(b_id), .feature = .origin_y }, .b = .{ .object = .by(a_id), .feature = .origin_y } }});
     try testing.expectApproxEqAbs(@as(f64, 35.3), artAt(&m, c, 1).x, 1e-9);
     try testing.expectApproxEqAbs(@as(f64, 20.7), artAt(&m, c, 1).y, 1e-9);
     try testing.expectApproxEqAbs(@as(f64, 10.3), artAt(&m, c, 0).x, 1e-9);
@@ -1157,15 +1163,15 @@ test "sizes change about the origin, follow a resized parent, and conflicts are 
 
     // The panel's origin at its centre: a width of 120 grows both ways.
     try h.do(&m, .setObjectOrigin, .{ pid, model.OriginPoint{ .x = .mid, .y = .mid } });
-    const w = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = pid, .feature = .right }, .b = .{ .object = pid, .feature = .left }, .value = 120 }});
+    const w = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = .by(pid), .feature = .right }, .b = .{ .object = .by(pid), .feature = .left }, .value = 120 }});
     const pb = m.panels.items[p].box(m.posOf(m.panels.items[p]));
     try testing.expectApproxEqAbs(@as(f64, -10), pb.x0, 1e-9);
     try testing.expectApproxEqAbs(@as(f64, 110), pb.x1, 1e-9);
 
     // The track 10 mm in from the panel's left and right: placed and
     // sized exactly, and following the panel when it is resized.
-    _ = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = rid, .feature = .left }, .b = .{ .feature = .left }, .value = 10 }});
-    _ = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = rid, .feature = .right }, .b = .{ .feature = .right }, .value = -10 }});
+    _ = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = .by(rid), .feature = .left }, .b = .{ .feature = .left }, .value = 10 }});
+    _ = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = .by(rid), .feature = .right }, .b = .{ .feature = .right }, .value = -10 }});
     var area = m.panels.items[p].regions.items[r].softArea(m.posOf(m.panels.items[p].regions.items[r]));
     try testing.expectApproxEqAbs(@as(f64, 10), area.x0, 1e-9);
     try testing.expectApproxEqAbs(@as(f64, 110), area.x1, 1e-9);
@@ -1176,7 +1182,7 @@ test "sizes change about the origin, follow a resized parent, and conflicts are 
     try testing.expectApproxEqAbs(@as(f64, 52), area.y1, 1e-9);
 
     // A third rule on the same edge, disagreeing: flagged, left out.
-    const bad = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = rid, .feature = .left }, .b = .{ .feature = .left }, .value = 30 }});
+    const bad = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = .by(rid), .feature = .left }, .b = .{ .feature = .left }, .value = 30 }});
     try testing.expectApproxEqAbs(@as(f64, 10), m.panels.items[p].regions.items[r].softArea(m.posOf(m.panels.items[p].regions.items[r])).x0, 1e-9);
     const issues = try check(&m, gpa);
     defer gpa.free(issues);
@@ -1185,7 +1191,7 @@ test "sizes change about the origin, follow a resized parent, and conflicts are 
     try testing.expect(issues[0].kind == .conflict);
 
     // The canvas has no edges to refer to.
-    _ = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = pid, .feature = .top }, .b = .{ .feature = .top } }});
+    _ = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = .by(pid), .feature = .top }, .b = .{ .feature = .top } }});
     const more = try check(&m, gpa);
     defer gpa.free(more);
     try testing.expectEqual(2, more.len);
@@ -1260,7 +1266,7 @@ test "peers: a set held by a typed width refuses a drag; sets meeting merge" {
     for (0..4) |i| try testing.expectApproxEqAbs(@as(f64, 22), m.panels.items[i].wMm(), 1e-9);
     // The first panel's width typed as 30 mm: all follow; a drag of
     // another is then held back.
-    _ = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = ids[0], .feature = .right }, .b = .{ .object = ids[0], .feature = .left }, .value = 30 }});
+    _ = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = .by(ids[0]), .feature = .right }, .b = .{ .object = .by(ids[0]), .feature = .left }, .value = 30 }});
     for (0..4) |i| try testing.expectApproxEqAbs(@as(f64, 30), m.panels.items[i].wMm(), 1e-9);
     try h.do(&m, .setPanelSize, .{ 3, model.measure.mm(45), model.measure.mm(10) });
     for (0..4) |i| try testing.expectApproxEqAbs(@as(f64, 30), m.panels.items[i].wMm(), 1e-9);
@@ -1282,9 +1288,9 @@ test "peers: an equal pair made is a set, the first chosen setting the size" {
     const a = m.panels.items[p1].id;
     const b = m.panels.items[p2].id;
     // B as wide and tall as A, its bottom on A's.
-    _ = try h.do(&m, .addConstraint, .{.{ .kind = .equal_size, .a = .{ .object = b, .feature = .left }, .b = .{ .object = a, .feature = .left } }});
-    _ = try h.do(&m, .addConstraint, .{.{ .kind = .equal_size, .a = .{ .object = b, .feature = .bottom }, .b = .{ .object = a, .feature = .bottom } }});
-    _ = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = b, .feature = .bottom }, .b = .{ .object = a, .feature = .bottom } }});
+    _ = try h.do(&m, .addConstraint, .{.{ .kind = .equal_size, .a = .{ .object = .by(b), .feature = .left }, .b = .{ .object = .by(a), .feature = .left } }});
+    _ = try h.do(&m, .addConstraint, .{.{ .kind = .equal_size, .a = .{ .object = .by(b), .feature = .bottom }, .b = .{ .object = .by(a), .feature = .bottom } }});
+    _ = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = .by(b), .feature = .bottom }, .b = .{ .object = .by(a), .feature = .bottom } }});
     const pb = m.panels.items[p2].*;
     try testing.expectApproxEqAbs(@as(f64, 50), pb.wMm(), 1e-6);
     try testing.expectApproxEqAbs(@as(f64, 30), pb.hMm(), 1e-6);
@@ -1313,15 +1319,15 @@ test "side-by-side text columns share their first baseline" {
     const pp = m.panels.items[p].*;
     const lid = pp.regions.items[left].id;
     const rid = pp.regions.items[right].id;
-    _ = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = rid, .feature = .baseline }, .b = .{ .object = lid, .feature = .baseline } }});
+    _ = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = .by(rid), .feature = .baseline }, .b = .{ .object = .by(lid), .feature = .baseline } }});
     const parent: Parent = .{ .panel = p };
-    const bl = featureAt(&m, parent, .{ .object = lid, .feature = .baseline }).?;
-    const br = featureAt(&m, parent, .{ .object = rid, .feature = .baseline }).?;
+    const bl = featureAt(&m, parent, .{ .object = .by(lid), .feature = .baseline }).?;
+    const br = featureAt(&m, parent, .{ .object = .by(rid), .feature = .baseline }).?;
     try testing.expectApproxEqAbs(bl, br, 1e-9);
     // The left column's first baseline: its top less half its pitch and cap.
     try testing.expectApproxEqAbs(@as(f64, 85.5), bl, 1e-9);
     // A panel has no baseline.
-    _ = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = lid, .feature = .baseline }, .b = .{ .feature = .baseline } }});
+    _ = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = .by(lid), .feature = .baseline }, .b = .{ .feature = .baseline } }});
     const issues = try check(&m, gpa);
     defer gpa.free(issues);
     try testing.expectEqual(1, issues.len);
@@ -1343,17 +1349,17 @@ test "moving into a frame takes the constraint group; copying copies its constra
     const frame = try m.addFrame("Frame", null);
     try h.reset(&m);
     // B is kept 30 mm right of A; A is kept level with C.
-    _ = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = ids[1], .feature = .origin_x }, .b = .{ .object = ids[0], .feature = .origin_x }, .value = 30 }});
-    _ = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = ids[0], .feature = .origin_y }, .b = .{ .object = ids[2], .feature = .origin_y } }});
+    _ = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = .by(ids[1]), .feature = .origin_x }, .b = .{ .object = .by(ids[0]), .feature = .origin_x }, .value = 30 }});
+    _ = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = .by(ids[0]), .feature = .origin_y }, .b = .{ .object = .by(ids[2]), .feature = .origin_y } }});
 
     // A copy of A: B comes too (it keeps to A), with its constraint on the
     // copy; A's tie to C stays with the original.
     _ = try h.do(&m, .copyToSpace, .{ &[_]ObjectId{ids[0]}, frame });
     try testing.expectEqual(3, m.constraints.items.len);
     const copied = m.constraints.items[2].*;
-    try testing.expect(copied.a.object != ids[1] and copied.b.object != ids[0]);
+    try testing.expect(copied.a.object.id() != ids[1] and copied.b.object.id() != ids[0]);
     try testing.expectEqual(@as(f64, 30), copied.value);
-    try testing.expectEqual(frame, m.spaceOfId(copied.a.object).?);
+    try testing.expectEqual(frame, m.spaceOfId(copied.a.object.id()).?);
 
     // Moving A: B goes with it; A's tie to C, left behind, is dropped.
     _ = try h.do(&m, .moveToSpace, .{ &[_]ObjectId{ids[0]}, frame });
@@ -1362,8 +1368,8 @@ test "moving into a frame takes the constraint group; copying copies its constra
     try testing.expectEqual(0, m.spaceOfId(ids[2]).?);
     var kept_b = false;
     for (m.constraints.items) |k| {
-        try testing.expect(!(k.a.object == ids[0] and k.b.object == ids[2]));
-        if (k.a.object == ids[1] and k.b.object == ids[0]) kept_b = true;
+        try testing.expect(!(k.a.object.id() == ids[0] and k.b.object.id() == ids[2]));
+        if (k.a.object.id() == ids[1] and k.b.object.id() == ids[0]) kept_b = true;
     }
     try testing.expect(kept_b);
     const issues = try check(&m, gpa);
@@ -1393,8 +1399,8 @@ test "a column straight on the canvas keeps to a construction line there" {
     const rid = m.spaces.items[0].regions.items[r].id;
     // Its top 10 mm below the horizontal line, its left 7 mm right of the
     // vertical one.
-    _ = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = rid, .feature = .top }, .b = .{ .object = gid, .feature = .origin_y }, .value = -10 }});
-    _ = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = rid, .feature = .left }, .b = .{ .object = vid, .feature = .origin_x }, .value = 7 }});
+    _ = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = .by(rid), .feature = .top }, .b = .{ .object = .by(gid), .feature = .origin_y }, .value = -10 }});
+    _ = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = .by(rid), .feature = .left }, .b = .{ .object = .by(vid), .feature = .origin_x }, .value = 7 }});
     const issues = try check(&m, gpa);
     defer gpa.free(issues);
     try testing.expectEqual(0, issues.len);
@@ -1418,7 +1424,7 @@ test "a track's control point can be constrained, and the rows follow it" {
     const rid = m.panels.items[p].regions.items[r].id;
     // The point kept 30 mm right of the track's left edge: it moves there,
     // and with it the path.
-    _ = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = cp, .feature = .origin_x }, .b = .{ .object = rid, .feature = .left }, .value = 30 }});
+    _ = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = .by(cp), .feature = .origin_x }, .b = .{ .object = .by(rid), .feature = .left }, .value = 30 }});
     const region = m.panels.items[p].regions.items[r];
     try testing.expectApproxEqAbs(@as(f64, 5), region.path.items[0].along, 1e-9);
     try testing.expectApproxEqAbs(@as(f64, 4), region.path.items[0].across, 1e-9);
@@ -1446,7 +1452,7 @@ test "objects move and resize only where their constraints leave them free" {
     // Q's left edge kept 50 mm right of P's right edge: Q cannot move
     // across, nor its left edge; its right edge still resizes, and it
     // moves freely up and down.
-    _ = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = qid, .feature = .left }, .b = .{ .object = pid, .feature = .right }, .value = 50 }});
+    _ = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = .by(qid), .feature = .left }, .b = .{ .object = .by(pid), .feature = .right }, .value = 50 }});
     const f1 = try freedom(gpa, &m, qid);
     try testing.expect(!f1.x and f1.y and !f1.left and f1.right and f1.bottom and f1.top);
     // Placing it across anyway: the constraint puts it back; up is kept.
@@ -1474,7 +1480,7 @@ test "a dimension's place is kept, undone, and written with the file" {
     try h.reset(&m);
     const a_id = m.panels.items[c].art.items[0].id;
     const b_id = m.panels.items[c].art.items[1].id;
-    const k = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = b_id, .feature = .origin_x }, .b = .{ .object = a_id, .feature = .origin_x }, .value = 20 }});
+    const k = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = .by(b_id), .feature = .origin_x }, .b = .{ .object = .by(a_id), .feature = .origin_x }, .value = 20 }});
     try h.do(&m, .setConstraintPlace, .{ k, .{ .offset = 7.5, .text = 0.8, .outside = true } });
     try testing.expectEqual(7.5, m.constraints.items[0].place.offset);
     // Placing it moves nothing.
@@ -1509,8 +1515,8 @@ test "a column in a panel keeps to construction lines on the canvas; values are 
     const rid = m.panels.items[p].regions.items[r].id;
     // Its top 10 mm below the horizontal line (given signed, kept as a
     // distance and a side), its left 7 mm right of the vertical one.
-    const top = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = rid, .feature = .top }, .b = .{ .object = gid, .feature = .origin_y }, .value = -10 }});
-    _ = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = rid, .feature = .left }, .b = .{ .object = vid, .feature = .origin_x }, .value = 7 }});
+    const top = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = .by(rid), .feature = .top }, .b = .{ .object = .by(gid), .feature = .origin_y }, .value = -10 }});
+    _ = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = .by(rid), .feature = .left }, .b = .{ .object = .by(vid), .feature = .origin_x }, .value = 7 }});
     try testing.expectEqual(10, m.constraints.items[0].value);
     try testing.expectEqual(-1, m.constraints.items[0].side);
     const issues = try check(&m, gpa);
@@ -1540,7 +1546,7 @@ test "a reference dimension follows what it measures and moves nothing; made dri
     const b = m.panels.items[q].id;
     // A reference: B's left from A's right, 20 now; any value given is
     // not held.
-    const k = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = b, .feature = .left }, .b = .{ .object = a, .feature = .right }, .value = 5, .driving = false }});
+    const k = try h.do(&m, .addConstraint, .{.{ .a = .{ .object = .by(b), .feature = .left }, .b = .{ .object = .by(a), .feature = .right }, .value = 5, .driving = false }});
     try testing.expectApproxEqAbs(@as(f64, 70), m.posOf(m.panels.items[q]).x, 1e-9);
     try testing.expectApproxEqAbs(@as(f64, 20), shownValue(&m, m.constraints.items[0].*), 1e-9);
     try h.do(&m, .placeObjects, .{ &[_]ObjectId{b}, &[_]geom.Box{.{ .x0 = 80, .x1 = 120, .y0 = 0, .y1 = 30 }} });
