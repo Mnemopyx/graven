@@ -219,6 +219,67 @@ const Crowd = struct {
         return t0 < t1 or (t0 == t1 and b.a.x == b.b.x and b.a.y == b.b.y);
     }
 
+    /// Dimension `c` as drawn: its lines, and its value.
+    fn addDimension(k: *Crowd, s: *const skl.Sketch, c: skl.Constraint, mm: f64) void {
+        var tb: [64]u8 = undefined;
+        const w = strokefont.width(sketch_annotate.skDimLabel(&tb, c)) * canvas_dims.dim_cap;
+        const style = cdim.Style.screen(1 / mm, w);
+        const line, const at, var dir = if (layout.sketch_marks.measure(s, c)) |ms| blk: {
+            const d = cdim.linear(ms, sketch_annotate.skPlaceOf(c), style);
+            for (d.ext) |e| if (e) |x| k.add(.{ .a = x[0], .b = x[1], .cost = Crowd.thin });
+            break :blk .{ d.line, d.text_at, d.text_dir };
+        } else if (layout.sketch_marks.round(s, c)) |m| blk: {
+            const d = cdim.radial(m, c.place, style);
+            break :blk .{ d.line, d.text_at, d.text_dir };
+        } else if (sketch_annotate.skAngled(s, c)) |d| {
+            for (d.ext) |e| if (e) |x| k.add(.{ .a = x[0], .b = x[1], .cost = Crowd.thin });
+            for (0..8) |i| {
+                const t = @as(f64, @floatFromInt(i)) / 8;
+                k.add(.{ .a = d.at(t), .b = d.at(t + 0.125), .cost = Crowd.thin });
+            }
+            // Its value level, about its middle.
+            const h = @max(w - canvas_dims.dim_cap, 0) / 2 * mm;
+            k.add(.{ .a = .{ .x = d.text_at.x - h, .y = d.text_at.y }, .b = .{ .x = d.text_at.x + h, .y = d.text_at.y }, .r = canvas_dims.dim_cap / 2 * mm + mm, .cost = Crowd.mark });
+            return;
+        } else return;
+        k.add(.{ .a = line[0], .b = line[1], .cost = Crowd.thin });
+        // The value above its line, as `canvas_dims.alongPlace` turns it.
+        const len = @max(@sqrt(dir.x * dir.x + dir.y * dir.y), 1e-12);
+        const turn: f64 = if (dir.x / len < -1e-3 or (@abs(dir.x / len) <= 1e-3 and dir.y < 0)) -1 else 1;
+        dir = .{ .x = turn * dir.x / len, .y = turn * dir.y / len };
+        const cap = canvas_dims.dim_cap * mm;
+        const mid: geom.Point = .{ .x = at.x - dir.y * 0.95 * cap, .y = at.y + dir.x * 0.95 * cap };
+        const h = @max(w * mm - cap, 0) / 2;
+        k.add(.{ .a = .{ .x = mid.x - dir.x * h, .y = mid.y - dir.y * h }, .b = .{ .x = mid.x + dir.x * h, .y = mid.y + dir.y * h }, .r = cap / 2 + mm, .cost = Crowd.mark });
+    }
+
+    /// What dimension `d`, as the bands it is drawn in, would lie on: its
+    /// value on anything, its lines on another's value.
+    fn under(k: *const Crowd, d: Crowd) f64 {
+        var sum: f64 = 0;
+        for (k.bands.items) |b| {
+            var most: f64 = 0;
+            for (d.bands.items) |o| {
+                if (o.cost != mark and b.cost != mark) continue;
+                if (apart(o, b) < o.r + b.r) most = @max(most, if (o.cost == mark) b.cost else thin);
+            }
+            sum += most;
+        }
+        return sum;
+    }
+
+    /// How far apart two bands' lines are.
+    fn apart(a: Band, b: Band) f64 {
+        const turn = struct {
+            fn f(p: geom.Point, q: geom.Point, r: geom.Point) f64 {
+                return (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+            }
+        }.f;
+        if (turn(a.a, a.b, b.a) * turn(a.a, a.b, b.b) < 0 and turn(b.a, b.b, a.a) * turn(b.a, b.b, a.b) < 0) return 0;
+        const far = sketch_pick.segPointDist;
+        return @min(@min(far(a.a, a.b, b.a), far(a.a, a.b, b.b)), @min(far(b.a, b.b, a.a), far(b.a, b.b, a.b)));
+    }
+
     /// The best of places about `p` for a box, the nearest preferred:
     /// `offsets` are to its middle, in order of preference.
     fn place(k: *const Crowd, p: geom.Point, hw: f64, hh: f64, offsets: []const [2]f64, mm: f64) geom.Point {
@@ -238,8 +299,9 @@ const Crowd = struct {
     }
 };
 
-/// The curves and dimensions about `view` (null: all), as a crowd.
-fn crowdOf(ar: std.mem.Allocator, s: *const skl.Sketch, hidden: Tags, view: ?geom.Box, mm: f64) Crowd {
+/// The curves and dimensions about `view` (null: all), as a crowd, without
+/// constraint `but`.
+fn crowdOf(ar: std.mem.Allocator, s: *const skl.Sketch, hidden: Tags, view: ?geom.Box, mm: f64, but: ?skl.ConstraintId) Crowd {
     var k: Crowd = .{ .ar = ar };
     const inView = struct {
         fn f(v: ?geom.Box, a: geom.Point, b: geom.Point) bool {
@@ -249,6 +311,14 @@ fn crowdOf(ar: std.mem.Allocator, s: *const skl.Sketch, hidden: Tags, view: ?geo
     }.f;
     for (s.geometry.items) |g| {
         if (g.removed or g.reference or !hidden.shows(layout.tags.ofGeometry(g))) continue;
+        // A centre: a press there takes the point, not what is over it.
+        switch (g.kind) {
+            inline .circle, .arc, .ellipse => |c| {
+                const o = sketch_pick.skVal(s, c.c);
+                if (inView(view, o, o)) k.add(.{ .a = o, .b = o, .r = 4 * mm, .cost = Crowd.curve });
+            },
+            else => {},
+        }
         var pts: [25]geom.Point = undefined;
         const n: usize = switch (g.kind) {
             .segment => 1,
@@ -287,39 +357,11 @@ fn crowdOf(ar: std.mem.Allocator, s: *const skl.Sketch, hidden: Tags, view: ?geo
     }
     if (!hidden.showsTag(.dimensions)) return k;
     for (s.constraints.items, 0..) |c, ci| {
+        if (but == @as(skl.ConstraintId, @intCast(ci))) continue;
         if (c.place.hidden or sketch_annotate.skConstraintTucked(s, @intCast(ci))) continue;
         // One being dragged pushes nothing about until it is let go.
         if (sketch_run.holdsMark(@intCast(ci))) continue;
-        var tb: [64]u8 = undefined;
-        const w = strokefont.width(sketch_annotate.skDimLabel(&tb, c)) * canvas_dims.dim_cap;
-        const style = cdim.Style.screen(1 / mm, w);
-        const line, const at, var dir = if (layout.sketch_marks.measure(s, c)) |ms| blk: {
-            const d = cdim.linear(ms, sketch_annotate.skPlaceOf(c), style);
-            for (d.ext) |e| if (e) |x| k.add(.{ .a = x[0], .b = x[1], .cost = Crowd.thin });
-            break :blk .{ d.line, d.text_at, d.text_dir };
-        } else if (layout.sketch_marks.round(s, c)) |m| blk: {
-            const d = cdim.radial(m, c.place, style);
-            break :blk .{ d.line, d.text_at, d.text_dir };
-        } else if (sketch_annotate.skAngled(s, c)) |d| {
-            for (d.ext) |e| if (e) |x| k.add(.{ .a = x[0], .b = x[1], .cost = Crowd.thin });
-            for (0..8) |i| {
-                const t = @as(f64, @floatFromInt(i)) / 8;
-                k.add(.{ .a = d.at(t), .b = d.at(t + 0.125), .cost = Crowd.thin });
-            }
-            // Its value level, about its middle.
-            const h = @max(w - canvas_dims.dim_cap, 0) / 2 * mm;
-            k.add(.{ .a = .{ .x = d.text_at.x - h, .y = d.text_at.y }, .b = .{ .x = d.text_at.x + h, .y = d.text_at.y }, .r = canvas_dims.dim_cap / 2 * mm + mm, .cost = Crowd.mark });
-            continue;
-        } else continue;
-        k.add(.{ .a = line[0], .b = line[1], .cost = Crowd.thin });
-        // The value above its line, as `canvas_dims.alongPlace` turns it.
-        const len = @max(@sqrt(dir.x * dir.x + dir.y * dir.y), 1e-12);
-        const turn: f64 = if (dir.x / len < -1e-3 or (@abs(dir.x / len) <= 1e-3 and dir.y < 0)) -1 else 1;
-        dir = .{ .x = turn * dir.x / len, .y = turn * dir.y / len };
-        const cap = canvas_dims.dim_cap * mm;
-        const mid: geom.Point = .{ .x = at.x - dir.y * 0.95 * cap, .y = at.y + dir.x * 0.95 * cap };
-        const h = @max(w * mm - cap, 0) / 2;
-        k.add(.{ .a = .{ .x = mid.x - dir.x * h, .y = mid.y - dir.y * h }, .b = .{ .x = mid.x + dir.x * h, .y = mid.y + dir.y * h }, .r = cap / 2 + mm, .cost = Crowd.mark });
+        k.addDimension(s, c, mm);
     }
     return k;
 }
@@ -345,14 +387,48 @@ fn ticksOf(s: *const skl.Sketch, c: skl.Constraint) u32 {
     return if (others) before + 1 else 0;
 }
 
+/// The first of `places` for new dimension `id` whose value and lines keep
+/// clear of what is there, else the one that covers least. Each further on
+/// is a little less liked. Nothing there already moves for it: a dimension's
+/// value, a mark put by hand, a path's length and a joint's angle as they
+/// stood without it.
+pub fn clearPlace(ar: std.mem.Allocator, s: *const skl.Sketch, id: skl.ConstraintId, hidden: Tags, places: []const cdim.Placement) cdim.Placement {
+    const mm = dvui.windowNaturalScale() / @max(doc.state.view.ppm, 1e-6);
+    var k = crowdOf(ar, s, hidden, null, mm, id);
+    for (collectBut(ar, s, hidden, id).sigils) |g| {
+        const c = s.constraints.items[g.c];
+        if (c.place.sigil != null or c.kind == .path_length or c.kind == .joint_angle) k.addBox(g.at, g.hw, g.hh);
+    }
+    var best = places[0];
+    var least = std.math.inf(f64);
+    for (places, 0..) |p, i| {
+        var c = s.constraints.items[id];
+        c.place = p;
+        var own: Crowd = .{ .ar = ar };
+        own.addDimension(s, c, mm);
+        const cost = k.under(own) + @as(f64, @floatFromInt(i)) * 0.25;
+        if (cost < least) {
+            least = cost;
+            best = p;
+        }
+    }
+    return best;
+}
+
 /// Every sigil and set's note shown, where it stands, from `ar`.
 pub fn collect(ar: std.mem.Allocator, s: *const skl.Sketch, hidden: Tags) Marks {
+    return collectBut(ar, s, hidden, null);
+}
+
+/// `collect`, as if constraint `but` were not there.
+fn collectBut(ar: std.mem.Allocator, s: *const skl.Sketch, hidden: Tags, but: ?skl.ConstraintId) Marks {
     const mm = dvui.windowNaturalScale() / @max(doc.state.view.ppm, 1e-6);
     var sets: sketch_annotate.EqualSets = .{};
     sets.build(ar, s);
     var out: std.ArrayList(Sigil) = .empty;
     for (s.constraints.items, 0..) |c, i| {
         const ci: skl.ConstraintId = @intCast(i);
+        if (but == ci) continue;
         switch (c.kind) {
             // Marked by their sets' members, below.
             .equal, .equal_angle => continue,
@@ -398,7 +474,7 @@ pub fn collect(ar: std.mem.Allocator, s: *const skl.Sketch, hidden: Tags) Marks 
         const hh = area.h / 2 / doc.state.view.ppm + 100 * mm;
         break :blk .{ .x0 = x - hw, .y0 = y - hh, .x1 = x + hw, .y1 = y + hh };
     } else null;
-    var crowd = crowdOf(ar, s, hidden, view, mm);
+    var crowd = crowdOf(ar, s, hidden, view, mm, but);
     // The moved ones where they were put; the rest in rows by point of
     // contact (to a ten-thousandth of a millimetre).
     const Row = struct { first: skl.ConstraintId, of: std.ArrayList(usize) = .empty };
@@ -573,7 +649,20 @@ pub fn draw(area: dvui.Rect.Physical, it: sketch_session.SkPlace, an: ?skl.solve
         };
         const thick: f32 = if (one or chosen or (hover and g.member != null)) 2.25 * px else 1.5 * px;
         const m = sketch_session.skPx(area, it, g.at);
-        if (g.joined) dvui.Path.stroke(.{ .points = &.{ sketch_session.skPx(area, it, g.contact), m } }, .{ .thickness = 0.75 * px, .color = .{ .color = colour.opacity(0.5) } });
+        // To its middle; to the edge of one written out, not through it.
+        const from = sketch_session.skPx(area, it, g.contact);
+        var to = m;
+        var past: f32 = 1;
+        if (strokes(g.kind).len == 0) {
+            const x = @abs(from.x - m.x);
+            const y = @abs(from.y - m.y);
+            const ppm: f32 = @floatCast(doc.state.view.ppm);
+            const hw = @as(f32, @floatCast(g.hw)) * ppm + 3 * px;
+            const hh = canvas_dims.dim_cap / 2 * px + 3 * px;
+            past = @max(x / hw, y / hh);
+            if (past > 1) to = .{ .x = m.x + (from.x - m.x) / past, .y = m.y + (from.y - m.y) / past };
+        }
+        if (g.joined and past >= 1) dvui.Path.stroke(.{ .points = &.{ from, to } }, .{ .thickness = 0.75 * px, .color = .{ .color = colour.opacity(0.5) } });
         const drawn = strokes(g.kind);
         if (drawn.len == 0) {
             var tb: [64]u8 = undefined;

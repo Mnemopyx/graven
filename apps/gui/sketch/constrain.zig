@@ -28,6 +28,7 @@ const tools = @import("graven_tools");
 const sketch_draw = @import("draw.zig");
 const sketch_pick = @import("pick.zig");
 const sketch_annotate = @import("annotate.zig");
+const sketch_sigils = @import("sigils.zig");
 const sketch_select = @import("select.zig");
 const sketch_paths = @import("paths.zig");
 const cdim = skl.constraint.dimension;
@@ -887,42 +888,89 @@ pub fn skDistanceOrPathLength(area: dvui.Rect.Physical) void {
 const dim_step = 20;
 
 /// Where a new dimension first stands: a length outside the shape it is
-/// on, and past the lengths there already (`marks.outside`); a radius or diameter on a curve that has one already turned a
-/// quarter turn from it, so the two do not lie on one another.
+/// on, and past the lengths there already (`marks.outside`); a radius or
+/// diameter on a curve that has one already turned a quarter turn from it,
+/// so the two do not lie on one another; an angle in its corner. Where its
+/// value would lie on something, the nearest place clear of it: slid along
+/// or a row further out, turned, or a longer arc (Mnemopyx, 2026-12-27:
+/// it gets crowded inside shapes).
 fn skPlaceNew(id: skl.ConstraintId) void {
     const it = sketch_session.skItem() orelse return;
     const s = it.sketch;
     if (id >= s.constraints.items.len) return;
     const c = s.constraints.items[id];
+    const mm = dvui.windowNaturalScale() / @max(doc.state.view.ppm, 1e-6);
+    var places: [40]cdim.Placement = undefined;
+    var n: usize = 0;
     if (marks.measure(s, c)) |ms| {
         const off = sketch_annotate.skStandOff();
-        const to = marks.outside(s, id, if (c.kind != .line_distance and inward(s, ms, off)) -1 else 1, off, off * dim_step / sketch_annotate.dim_stand_off) orelse return;
-        // Where it stands by itself already.
-        if (@abs(to - marks.placeOf(c, off).offset) < off / 100) return;
-        var pl = c.place;
-        pl.offset = to;
-        _ = sketch_session.skEdit(.{ .place = .{ .c = id, .place = pl } });
-        return;
-    }
-    const m = marks.round(s, c) orelse return;
-    const g = switch (c.kind) {
-        inline .radius, .diameter => |r| r.g,
-        else => return,
-    };
-    var n: f64 = 0;
-    for (s.constraints.items, 0..) |o, oi| {
-        if (oi == id) continue;
-        switch (o.kind) {
-            inline .radius, .diameter => |r| if (r.g == g) {
+        const step = off * dim_step / sketch_annotate.dim_stand_off;
+        const side: f64 = if (c.kind != .line_distance and inward(s, ms, off)) -1 else 1;
+        for (0..5) |row| {
+            var pl = c.place;
+            const to = marks.outside(s, id, side, off + @as(f64, @floatFromInt(row)) * step, step) orelse return;
+            // Where it stands by itself already.
+            if (row > 0 or @abs(to - marks.placeOf(c, off).offset) >= off / 100) pl.offset = to;
+            // Its value where it goes by itself, then along the line:
+            // between the arrows, or past the other end.
+            var k = c;
+            k.place = pl;
+            const d = sketch_annotate.skLinear(ms, k);
+            const middle = marks.mid(d.ends[0], d.ends[1]);
+            const by = (d.text_at.x - middle.x) * d.text_dir.x + (d.text_at.y - middle.y) * d.text_dir.y;
+            const span = marks.dist(d.ends[0], d.ends[1]);
+            const slides: [3]f64 = if (@abs(by) > mm) .{ 0, -by, -by } else .{ 0, span / 4, -span / 4 };
+            for (slides[0..if (@abs(by) > mm) 2 else 3]) |x| {
+                pl.text = x;
+                // Slid, it is placed: its line where it stood by itself.
+                if (x != 0) pl.offset = to;
+                places[n] = pl;
                 n += 1;
-            },
-            else => {},
+            }
         }
-    }
-    if (n == 0) return;
-    var pl = c.place;
-    pl.angle = m.default_angle - n * std.math.pi / 2.0;
-    _ = sketch_session.skEdit(.{ .place = .{ .c = id, .place = pl } });
+    } else if (marks.round(s, c)) |m| {
+        const g = switch (c.kind) {
+            inline .radius, .diameter => |r| r.g,
+            else => return,
+        };
+        var there: f64 = 0;
+        for (s.constraints.items, 0..) |o, oi| {
+            if (oi == id) continue;
+            switch (o.kind) {
+                inline .radius, .diameter => |r| if (r.g == g) {
+                    there += 1;
+                },
+                else => {},
+            }
+        }
+        const from = m.default_angle - there * std.math.pi / 2.0;
+        for ([_]f64{ 0, 2, -2, 4, 1, -1, 3, -3 }) |eighth| {
+            var pl = c.place;
+            const a = from + eighth * std.math.pi / 4.0;
+            if (eighth != 0 or there > 0) pl.angle = a;
+            // Off an arc's own curve only as its first place.
+            if (eighth != 0 and !m.covers(a)) continue;
+            places[n] = pl;
+            n += 1;
+        }
+    } else if (marks.corner(s, c)) |m| {
+        const d = sketch_annotate.skAngled(s, c) orelse return;
+        const out = marks.dist(m.vertex, d.text_at);
+        places[0] = c.place;
+        n = 1;
+        // Further out in the corner, then opposite it.
+        for ([_]bool{ m.opposite, !m.opposite }) |across| for (0..5) |row| {
+            if (across == m.opposite and row == 0) continue;
+            var pl = c.place;
+            pl.angle = if (across) std.math.pi else 0;
+            pl.text = out + @as(f64, @floatFromInt(row)) * 12 * mm;
+            places[n] = pl;
+            n += 1;
+        };
+    } else return;
+    const best = sketch_sigils.clearPlace(dvui.currentWindow().arena(), s, id, it.hidden, places[0..n]);
+    if (best.eql(c.place)) return;
+    _ = sketch_session.skEdit(.{ .place = .{ .c = id, .place = best } });
 }
 
 /// Whether `off` mm along its normal from what `ms` measures is into the
