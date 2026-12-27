@@ -1244,7 +1244,7 @@ pub fn beginFrame() void {
     frame_no +%= 1;
     // A click (anywhere) leaves a choice open.
     if (choice != null) for (dvui.events()) |*e| switch (e.evt) {
-        .mouse => |me| if (me.action == .press and !(if (choice_view) |v| v.holds(me.p) else false)) {
+        .mouse => |me| if (me.action == .press and !(if (choice_view) |v| v.holds(me.p) else false) and !(if (choice_button) |r| r.contains(me.p) else false)) {
             choice = null;
         },
         else => {},
@@ -1462,6 +1462,39 @@ pub var choice: ?Choice = null;
 /// pull-downs): whether a press at a place is its own (it does not leave
 /// the choice), and the keys nothing is bound to (arrows, Enter).
 pub var choice_view: ?struct { holds: *const fn (dvui.Point.Physical) bool, key: *const fn (dvui.enums.Key) void } = null;
+
+/// Where the button standing for the open choice's first key was drawn last
+/// (`first_keys.zig`): a press there is the button's, which leaves the
+/// choice itself.
+pub var choice_button: ?dvui.Rect.Physical = null;
+
+/// A sequence's first key, in its mode: what the sequences of a group of
+/// buttons share (the sketch's G).
+pub const FirstKey = struct {
+    mode: ModeId,
+    key: R.KeyChord,
+
+    pub fn eql(a: FirstKey, b: FirstKey) bool {
+        return a.mode == b.mode and a.key.eql(b.key);
+    }
+
+    /// Whether it has been typed: the choice open began with it.
+    pub fn open(f: FirstKey) bool {
+        const c = choice orelse return false;
+        return c.mode == f.mode and c.keys[0].eql(f.key);
+    }
+
+    /// Its choice opened as its key does (the action bound to the key
+    /// alone, if any, is the caller's to run), or left when open.
+    pub fn toggle(f: FirstKey) ?Invocation {
+        if (f.open()) {
+            leaveChoice();
+            return null;
+        }
+        choice = null;
+        return advance(f.mode, &.{}, f.key).inv;
+    }
+};
 
 /// How long the choice open has been (ms), or null.
 pub fn choiceAge() ?i64 {
@@ -1719,6 +1752,18 @@ pub fn shortcut(buf: []u8, m: ModeId, a: ActionId, arg: i32) ?[]const u8 {
 /// while a field has the keyboard, for menus) or a single key (for the
 /// ribbon's keys, which show the single-key commands).
 pub fn shortcutPreferring(buf: []u8, m: ModeId, a: ActionId, arg: i32, chorded: bool) ?[]const u8 {
+    const b = bindingPreferring(m, a, arg, chorded) orelse return bindShortcut(buf, m, a, arg);
+    var w: std.Io.Writer = .fixed(buf);
+    for (0..b.len()) |i| {
+        var cb: [32]u8 = undefined;
+        if (i > 0) w.writeByte(' ') catch return null;
+        w.writeAll(chordText(&cb, b.key(i)) orelse return null) catch return null;
+    }
+    return w.buffered();
+}
+
+/// The binding `shortcutPreferring` shows.
+fn bindingPreferring(m: ModeId, a: ActionId, arg: i32, chorded: bool) ?R.Binding {
     var best: ?R.Binding = null;
     for (R.tables[m]) |b| {
         if (b.action != a or b.arg != arg or b.chord.what == .bind) continue;
@@ -1729,14 +1774,21 @@ pub fn shortcutPreferring(buf: []u8, m: ModeId, a: ActionId, arg: i32, chorded: 
             true;
         if (better) best = b;
     }
-    const b = best orelse return bindShortcut(buf, m, a, arg);
-    var w: std.Io.Writer = .fixed(buf);
-    for (0..b.len()) |i| {
-        var cb: [32]u8 = undefined;
-        if (i > 0) w.writeByte(' ') catch return null;
-        w.writeAll(chordText(&cb, b.key(i)) orelse return null) catch return null;
+    return best;
+}
+
+/// The first key of the sequence a ribbon button for action `a` (`arg`)
+/// shows, in the innermost active mode that binds it; null when its key
+/// there is a single one.
+pub fn firstKeyOf(a: ActionId, arg: i32) ?FirstKey {
+    const st = stack();
+    var i = st.len;
+    while (i > 0) {
+        i -= 1;
+        const b = bindingPreferring(st[i], a, arg, false) orelse continue;
+        return if (b.len() > 1) .{ .mode = st[i], .key = b.key(0) } else null;
     }
-    return w.buffered();
+    return null;
 }
 
 /// Action `a`'s key when it is bound only through the toolkit's own

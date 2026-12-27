@@ -268,6 +268,10 @@ pub var ribbon_next_drop_arg: i32 = 0;
 /// (a mode's own keys, as the sketch editor's).
 pub var ribbon_next_badge: ?[]const u8 = null;
 
+/// The action whose key the next ribbon key shows, when not its own (a
+/// constraint's): what an open key choice lights it by.
+pub var ribbon_next_key: ?struct { action: keymap.ActionId, arg: i32 } = null;
+
 /// The drop open, where it hangs from (natural), and when it was opened
 /// (its first frame is the next: the click that opened it would close it).
 pub var drop_open: ?Drop = null;

@@ -2684,6 +2684,15 @@ test "geometry tools under G: the keys choose, a digit the variant, the next key
         try std.testing.expectEqualStrings(x[1], api.sketchToolName());
         while (api.toolOn()) try r.key(.escape, .none);
     }
+    // The button for G, clicked, does as G does; again, it leaves.
+    try r.press("ribbon.first-key");
+    try r.key(.l, .none);
+    try std.testing.expectEqualStrings("segment", api.sketchToolName());
+    while (api.toolOn()) try r.key(.escape, .none);
+    try r.press("ribbon.first-key");
+    try r.press("ribbon.first-key");
+    try r.key(.l, .none);
+    try std.testing.expect(!api.toolOn());
     // G C, then C at once joins the centre to the origin; a rim finishes it.
     _ = try dvui.currentWindow().addEventMouseMotion(.{ .pt = api.toScreen(.{ .x = 0, .y = 0 }).? });
     try r.key(.g, .none);

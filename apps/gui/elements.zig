@@ -1563,6 +1563,7 @@ pub const all = [_]Element{
     .{ .id = "ribbon.drop.array", .kind = .button, .label = "Array: kind and cell counts" },
     .{ .id = "ribbon.drop.extensions", .kind = .button, .label = "Extensions: choose one" },
     .{ .id = "ribbon.extension.*", .kind = .button, .label = "An extension" },
+    .{ .id = "ribbon.first-key", .kind = .button, .label = "Keys after {}", .tip = "Keys after {}: press it or click here, then the key of a tool beside it. Esc leaves" },
     .{ .id = "tool.extensions", .kind = .button, .label = "Extensions", .tip = "Extensions: choose one to use" },
     .{ .id = "tool.extension-chosen", .kind = .button, .label = "The extension chosen", .tip = "The extension chosen last: use it again" },
     .{ .id = "ribbon.drop.sketch-tool", .kind = .button, .label = "The tool's variants" },

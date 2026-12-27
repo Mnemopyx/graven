@@ -83,6 +83,7 @@ pub const states = std.StaticStringMap(ribbon_tiles.StateFn).initComptime(.{
                 .no_drop = !several,
                 .tip_of = toolElementId(sketch_tools.sk_geo_last[gi]),
                 .badge = sketch_pulldowns.keysOf(sketch_tools.sk_geo_last[gi]),
+                .first_key = sketch_pulldowns.firstKeyOf(sketch_tools.sk_geo_last[gi]),
                 .detail = if (several) otherWays(gi, sketch_tools.sk_geo_last[gi]) else null,
             };
         }

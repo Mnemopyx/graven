@@ -31,6 +31,7 @@ const elements = @import("elements.zig");
 const icons = @import("icons.zig");
 const keymap = @import("keymap.zig");
 const ui_labels = @import("labels.zig");
+const first_keys = @import("first_keys.zig");
 const ribbon_pane = @import("ribbon_pane.zig");
 const title_bar = @import("title_bar.zig");
 const canvas_ribbon = @import("canvas/ribbon.zig");
@@ -71,6 +72,8 @@ pub const State = struct {
     /// Its key now, over the keymap's for its action (a Geometry key's:
     /// the tool it places).
     badge: ?[]const u8 = null,
+    /// With `badge`: its first key, when it is a sequence.
+    first_key: ?keymap.FirstKey = null,
 };
 
 pub const StateFn = *const fn (*const ui.Tile) State;
@@ -232,6 +235,8 @@ pub fn draw() void {
     const m = &(model orelse return);
     var gap_due = false;
     var any_before = false;
+    first_keys.begin();
+    var group: Group = .{};
     var n: u32 = 0;
     while (n < m.live.len()) : (n += 1) {
         const inst = m.live.at(n);
@@ -253,12 +258,16 @@ pub fn draw() void {
             },
             .key => {
                 if (r.elements.len == 0) continue;
-                const st: State = if (r.state) |f| f(tile) else .{};
-                if (!st.shown) continue;
+                if (n >= group.end) group = .of(m, n);
+                const st: State = group.states[n - group.start] orelse continue;
                 if (gap_due) ribbon_pane.ribbonGapN(@src(), n);
                 gap_due = false;
                 any_before = true;
-                const rect = drawKey(tile, &r, st);
+                // The first key its group shares, once, before the first of
+                // the group that has it.
+                const first = group.shared(firstKeyOf(tile, &r, st));
+                if (first) |f| if (!group.drawn(f)) first_keys.draw(f);
+                const rect = drawKey(tile, &r, st, first);
                 m.drawn_at.put(gpa(), inst.id, rect.toNatural()) catch {};
             },
         }
@@ -276,7 +285,75 @@ pub fn rectOf(name: []const u8) ?dvui.Rect.Natural {
     return null;
 }
 
-fn drawKey(tile: *const ui.Tile, r: *const Resolved, st: State) dvui.Rect.Physical {
+/// The keys from one gap to the next, as this frame has them: their states
+/// (asked once), and the first keys their sequences share. A key shared by
+/// two or more gets a button of its own (Mnemopyx, 2026-12-27: "the G
+/// should have its own leading button ... Each G then gets factored out of
+/// its tool button").
+const Group = struct {
+    start: u32 = 0,
+    end: u32 = 0,
+    /// By tile; null: not shown.
+    states: [max]?State = @splat(null),
+    firsts: [max_firsts]struct { key: keymap.FirstKey, count: u32, drawn: bool } = undefined,
+    n: usize = 0,
+
+    const max = 64;
+    const max_firsts = 8;
+
+    fn of(m: anytype, from: u32) Group {
+        var g: Group = .{ .start = from, .end = from };
+        while (g.end < m.live.len() and g.end - from < max) : (g.end += 1) {
+            const tile = m.live.at(g.end).tile;
+            if (tile.kind == .gap or tile.kind == .spacer) break;
+            const r = m.resolved.get(tile) orelse continue;
+            if (tile.kind != .key or r.elements.len == 0) continue;
+            const st: State = if (r.state) |f| f(tile) else .{};
+            if (!st.shown) continue;
+            g.states[g.end - from] = st;
+            g.count(firstKeyOf(tile, &r, st) orelse continue);
+        }
+        return g;
+    }
+
+    fn count(g: *Group, f: keymap.FirstKey) void {
+        for (g.firsts[0..g.n]) |*o| if (o.key.eql(f)) {
+            o.count += 1;
+            return;
+        };
+        if (g.n == max_firsts) return;
+        g.firsts[g.n] = .{ .key = f, .count = 1, .drawn = false };
+        g.n += 1;
+    }
+
+    /// `f` when another of the group has it too.
+    fn shared(g: *const Group, f: ?keymap.FirstKey) ?keymap.FirstKey {
+        const k = f orelse return null;
+        for (g.firsts[0..g.n]) |o| if (o.key.eql(k)) return if (o.count > 1) k else null;
+        return null;
+    }
+
+    /// Whether `f`'s button is drawn already; it is from now on.
+    fn drawn(g: *Group, f: keymap.FirstKey) bool {
+        for (g.firsts[0..g.n]) |*o| if (o.key.eql(f)) {
+            defer o.drawn = true;
+            return o.drawn;
+        };
+        return true;
+    }
+};
+
+/// The first key of the sequence `tile` shows as its key, if it is one.
+fn firstKeyOf(tile: *const ui.Tile, r: *const Resolved, st: State) ?keymap.FirstKey {
+    if (st.badge != null) return st.first_key;
+    if (r.key_action) |a| return keymap.firstKeyOf(a, tile.key_arg);
+    const id = r.actions[@min(st.variant, r.actions.len - 1)];
+    return keymap.firstKeyOf(app.buttonActionId(id) orelse return null, st.arg orelse tile.arg);
+}
+
+/// `first`: the key its group shares, shown on a button of its own and
+/// left out here.
+fn drawKey(tile: *const ui.Tile, r: *const Resolved, st: State, first: ?keymap.FirstKey) dvui.Rect.Physical {
     const arg = st.arg orelse tile.arg;
     const k = @min(st.variant, r.actions.len - 1);
     const id = r.actions[k];
@@ -296,7 +373,8 @@ fn drawKey(tile: *const ui.Tile, r: *const Resolved, st: State) dvui.Rect.Physic
     // Its key: another action's, when it shows one; Enter as ↵, to fit.
     var kb: [48]u8 = undefined;
     const badge = if (st.badge) |b| b else if (r.key_action) |a| ribbon_pane.badgeOfAction(&kb, a, tile.key_arg) else ribbon_pane.badgeText(&kb, tag, arg);
-    if (badge) |b| ribbon_pane.ribbon_next_badge = if (std.mem.eql(u8, b, "Enter")) "\u{21B5}" else b;
+    if (badge) |b| ribbon_pane.ribbon_next_badge = if (std.mem.eql(u8, b, "Enter")) "\u{21B5}" else if (first) |f| first_keys.without(f, b) else b;
+    if (r.key_action) |a| ribbon_pane.ribbon_next_key = .{ .action = a, .arg = tile.key_arg };
     const extra = title_bar.nameId(tag, arg);
     var wd: dvui.WidgetData = undefined;
     app.keyIcon(@src(), last, tvg, arg, .{

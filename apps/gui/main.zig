@@ -29,6 +29,7 @@ const history = layout.history;
 const locale = @import("locale.zig");
 const fontwin = @import("fontwin.zig");
 pub const command_search = @import("command_search.zig");
+const first_keys = @import("first_keys.zig");
 const inspector = @import("inspector.zig");
 const treerow = @import("treerow.zig");
 const folders = @import("graven_fonts_folders");
@@ -10205,6 +10206,8 @@ pub fn keyIcon(src: std.builtin.SourceLocation, name_part: []const u8, tvg: []co
     // read its rect for that tooltip: left undefined, a release build
     // crashed there (hidden caption keys in the sketch ribbon).
     if (hiddenButton(tag)) {
+        ribbon_pane.ribbon_next_key = null;
+        ribbon_pane.ribbon_next_badge = null;
         if (o.data_out) |out| out.* = dvui.parentGet().data().*;
         return;
     }
@@ -10239,10 +10242,13 @@ pub fn keyIcon(src: std.builtin.SourceLocation, name_part: []const u8, tvg: []co
 /// offers (`rest`: the keys left to type for it), the choice's own key
 /// (the mode shown, G P's Polygon), or neither (faint, in the ribbon).
 const ChoiceLook = struct { rest: ?[]const u8 = null, own: bool = false, faint: bool = false };
-fn choiceLook(buf: *[48]u8, tag: []const u8, arg: i32) ChoiceLook {
+fn choiceLook(buf: *[48]u8, tag: []const u8, its_arg: i32) ChoiceLook {
+    const shows = ribbon_pane.ribbon_next_key;
+    ribbon_pane.ribbon_next_key = null;
+    const arg = if (shows) |x| x.arg else its_arg;
     // Shown once the choice has waited: keys typed at once light nothing.
     if ((keymap.choiceAge() orelse return .{}) < ribbon_pane.dwell_ms) return .{};
-    const a = buttonActionId(tag) orelse return .{ .faint = ribbon_pane.in_ribbon };
+    const a = if (shows) |x| x.action else buttonActionId(tag) orelse return .{ .faint = ribbon_pane.in_ribbon };
     if (keymap.choiceRest(buf, a, arg) orelse sketch_pulldowns.rest(buf, a, arg)) |r| return .{ .rest = r };
     if (keymap.choiceOwn(a, arg)) return .{ .own = true };
     return .{ .faint = ribbon_pane.in_ribbon };
@@ -10702,6 +10708,11 @@ const handlers_shell = [_]ButtonHandler{
     handler("tool.extensions", struct {
         fn f(_: i32) void {
             ribbon_pane.openDrop(.extensions);
+        }
+    }.f),
+    handler("ribbon.first-key", struct {
+        fn f(arg: i32) void {
+            if (first_keys.toggle(arg)) |inv| _ = runAction(inv);
         }
     }.f),
     handler("tool.extension-chosen", struct {

@@ -48,6 +48,19 @@ const Item = union(enum) {
         };
     }
 
+    /// All its keys, for its tooltip (its own key shows those left).
+    fn allKeys(it: Item) ?[]const u8 {
+        switch (it) {
+            .tool => |t| return keysOf(t),
+            .sides => |n| {
+                var kb: [48]u8 = undefined;
+                const b = ribbon_pane.badgeText(&kb, polygons[n - 3], n) orelse return null;
+                return dvui.currentWindow().arena().dupe(u8, b) catch null;
+            },
+        }
+    }
+
+    /// Its keys left to type in the choice open.
     fn keys(it: Item, buf: *[48]u8) ?[]const u8 {
         return switch (it) {
             .tool => |t| restOf(buf, t),
@@ -93,6 +106,12 @@ pub fn keysOf(t: SkTool) ?[]const u8 {
     const i = std.mem.indexOfScalar(SkTool, g, t) orelse return null;
     const b = bindingOf(g[0]) orelse return null;
     return std.fmt.allocPrint(ar, "{s} {d}", .{ spelled(&kb, b, 0) orelse return null, i + 1 }) catch null;
+}
+
+/// The first of those keys (G), for the button the ribbon's tools share.
+pub fn firstKeyOf(t: SkTool) ?keymap.FirstKey {
+    const b = bindingOf(t) orelse bindingOf(sketch_tools.sk_geo_tools[@backingInt(sketch_tools.skGeoOf(t) orelse return null)][0]) orelse return null;
+    return if (b.len() > 1) .{ .mode = kmode("sketch"), .key = b.key(0) } else null;
 }
 
 fn spelled(buf: []u8, b: keymap.R.Binding, from: usize) ?[]const u8 {
@@ -242,8 +261,6 @@ fn drawColumn(c: *const Column, index: usize) void {
 fn drawItem(it: Item, i: usize) void {
     var cell = dvui.box(@src(), .{}, .{ .id_extra = i, .padding = .{}, .margin = .{} });
     defer cell.deinit();
-    var kb: [48]u8 = undefined;
-    const keys = it.keys(&kb);
     const id = it.id();
     const allowed = it != .tool or sketch_tools.skToolAllowed(it.tool);
     const prev_a = dvui.alpha(if (allowed) 1 else 0.4);
@@ -264,7 +281,7 @@ fn drawItem(it: Item, i: usize) void {
     });
     if (it == .sides) drawPolygon(wd.borderRectScale().r, it.sides);
     const parts = app.tipParts(tipOf(it), null);
-    app.richTip(@src(), wd.borderRectScale().r, parts.name, keys, parts.what, if (allowed) null else "Construction only: G N first", i);
+    app.richTip(@src(), wd.borderRectScale().r, parts.name, it.allKeys(), parts.what, if (allowed) null else "Construction only: G N first", i);
 }
 
 /// The polygon of `n` sides, level at its foot, in the icons' place on
