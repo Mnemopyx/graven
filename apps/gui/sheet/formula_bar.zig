@@ -5,6 +5,7 @@ const app = @import("../main.zig");
 const tabs = @import("../tabs.zig");
 const doc = @import("../doc.zig");
 const edit = @import("edit.zig");
+const entry = @import("entry.zig");
 const select = @import("select.zig");
 const view = @import("view.zig");
 
@@ -44,7 +45,7 @@ pub fn formulaBar(id: layout.model.ObjectId, sh: *const layout.model.LegendSheet
         if (dvui.focusedWidgetId() != te.data().id and !std.mem.eql(u8, te.textGet(), name)) te.textSet(name, false);
         if (te.enter_pressed) {
             if (parseAddress(te.textGet())) |p| {
-                edit.commitDraft();
+                entry.accept();
                 doc.sheet_sel = .{ .sheet = id, .row = p[0], .col = p[1] };
                 select.sheet_reveal = true;
                 view.sheet_focus_for = 0;
@@ -53,23 +54,21 @@ pub fn formulaBar(id: layout.model.ObjectId, sh: *const layout.model.LegendSheet
         }
     }
     dvui.labelNoFmt(@src(), "fx", .{}, .{ .font = cell_font.withWeight(.bold), .gravity_y = 0.5, .padding = .{ .x = 8, .w = 8 }, .color_text = .{ .color = app.colors.ink.opacity(0.5) } });
-    const shown = if (edit.draft) |*d| d.text() else edit.selText(sh);
+    const shown = if (entry.now()) |e| e.text() else edit.selText(sh);
     var te = dvui.textEntry(@src(), .{}, .{ .expand = .horizontal, .font = cell_font, .id_extra = v });
     defer te.deinit();
     view.sheet_line_id = te.data().id;
     const mine = dvui.focusedWidgetId() == te.data().id;
     if (mine and te.text_changed) {
-        if (edit.draft == null) {
-            edit.startEdit(null);
+        if (entry.now() == null) {
+            entry.start(null);
             view.sheet_focus_for = sheet_line_focus;
         }
-        if (edit.draft) |*d| d.set(te.textGet());
-        edit.point_from = null;
+        entry.set(te.textGet());
     } else if (!std.mem.eql(u8, te.textGet(), shown)) te.textSet(shown, false);
     // Enter: the cell takes what was typed, and the next one down is
     // chosen, the grid taking the keyboard back (as in a spreadsheet).
     if (mine and te.enter_pressed) {
-        if (edit.draft) |*d| d.set(te.textGet());
         select.sheetMove(9);
         view.sheet_focus_for = 0;
         view.line_done = true;

@@ -4,6 +4,7 @@ pub const view = @import("view.zig");
 pub const formula_bar = @import("formula_bar.zig");
 pub const select = @import("select.zig");
 pub const edit = @import("edit.zig");
+pub const entry = @import("entry.zig");
 pub const run = @import("run.zig");
 pub const properties = @import("properties.zig");
 pub const files = @import("files.zig");

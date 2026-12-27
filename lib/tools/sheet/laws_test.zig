@@ -79,15 +79,16 @@ test "every sheet tool: what was shown last is what is made, in one step, the sa
         defer testing.allocator.free(before);
         const steps = b.h.stepCount();
         b.s.choose(t);
-        try testing.expectEqual(null, b.s.answer(b.view(), t.example[0]));
-        b.s.aim(b.view(), t.example[1], 0);
+        const last = t.example[t.example.len - 1];
+        for (t.example[0 .. t.example.len - 1]) |a| try testing.expectEqual(null, b.s.answer(b.view(), a));
+        b.s.aim(b.view(), last, 0);
         try testing.expect(b.s.tick(b.view()) == null);
         const shown = b.s.shown.?;
         const choose = shown.choose;
         const outline = shown.outline;
         const size = shown.size;
         try testing.expect(choose != null or outline != null or size != null);
-        try testing.expect(b.s.release(b.view(), t.example[1], 0) == null);
+        if (t.held) try testing.expect(b.s.release(b.view(), last, 0) == null) else try testing.expectEqual(null, b.s.answer(b.view(), last));
         var x = b.s.tick(b.view()).?.made;
         defer x.drop();
         try testing.expectEqual(choose, x.choose);
@@ -117,7 +118,7 @@ test "let go where it was pressed, it is a click; a sheet that cannot be written
     try testing.expect(b.s.tick(b.view()) == null);
     b.m.sheets.items[b.m.sheetIndex(b.id).?].builtin = "css-named-colours";
     try testing.expect(b.of().readOnly());
-    for ([_]*const sheet.Tool{ &sheet.move, &sheet.fill, &sheet.size }) |t| {
+    for ([_]*const sheet.Tool{ &sheet.move, &sheet.fill, &sheet.size, &sheet.enter }) |t| {
         b.s.choose(t);
         try testing.expect(b.s.answer(b.view(), t.example[0]) != null);
     }
@@ -137,4 +138,28 @@ test "filling: numbers go on as a series, a formula's addresses move" {
     try testing.expectEqualStrings("16", b.of().gridCell(4, 1));
     try testing.expectEqualStrings("=B4*2", b.of().gridCell(3, 2));
     try testing.expectEqualStrings("=B5*2", b.of().gridCell(4, 2));
+}
+
+test "typed in a cell: a trial until it is accepted, then one step; what it held already, none" {
+    var b: Bench = undefined;
+    try b.init();
+    defer b.deinit();
+    b.id = try b.h.do(&b.m, .addWorksheet, .{ "Costs", @as(usize, 3), @as(usize, 5) });
+    const cell: sheet.Cell = .{ 3, 2 };
+    b.s.choose(&sheet.enter);
+    b.s.aim(b.view(), .of(cell, "=B4"), 0);
+    b.s.aim(b.view(), .of(cell, "=B4*3"), 0);
+    try testing.expect(b.s.tick(b.view()) == null);
+    try testing.expectEqualStrings("", b.of().gridCell(3, 2));
+    for ([_][]const u8{ "=B4*3", "=B4*3", "50%" }, [_]usize{ 1, 0, 2 }) |typed, edits| {
+        b.s.choose(&sheet.enter);
+        try testing.expectEqual(null, b.s.answer(b.view(), .of(cell, typed)));
+        var x = b.s.tick(b.view()).?.made;
+        defer x.drop();
+        try testing.expectEqual(edits, x.edits.len);
+        if (edits > 0) try b.h.do(&b.m, .applySheetBlock, .{ b.id, x.edits });
+        b.s.handedOver(b.view());
+    }
+    try testing.expectEqualStrings("0.5", b.of().gridCell(3, 2));
+    try testing.expectEqual(.percent, b.of().style.format(3, 2).?);
 }

@@ -4169,7 +4169,7 @@ test "sheet drags: chosen, moved, filled and sized by the tool kit, each one ste
     try dvui.testing.writeText("=SUM(");
     try r.frames(2);
     try r.drag(c.mid(3, 2), c.mid(4, 2));
-    try std.testing.expectEqualStrings("=SUM(C4:C5", sheet_view.edit.draft.?.text());
+    try std.testing.expectEqualStrings("=SUM(C4:C5", sheet_view.entry.now().?.text());
 }
 
 test "panel editing: a tile placed by a click, across points by a drag, shown as it goes" {

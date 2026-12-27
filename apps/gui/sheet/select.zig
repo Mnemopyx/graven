@@ -2,7 +2,7 @@ const std = @import("std");
 const layout = @import("graven_layout");
 const doc = @import("../doc.zig");
 const sheet_style = layout.sheet.style;
-const edit = @import("edit.zig");
+const entry = @import("entry.zig");
 const links = @import("links.zig");
 const view = @import("view.zig");
 
@@ -131,8 +131,8 @@ pub var page_rows: usize = 20;
 pub fn sheetMove(dir: i32) void {
     const si = doc.state.model.sheetIndex(doc.sheet_sel.sheet) orelse return;
     // Enter on a function's name being typed: the name completed.
-    if (dir == 9 and edit.acceptCompletion()) return;
-    edit.commitDraft();
+    if (dir == 9 and entry.complete()) return;
+    entry.accept();
     const sh = doc.state.model.sheets.items[si];
     doc.sheet_sel.anchor = null;
     const sel = &doc.sheet_sel;
@@ -191,7 +191,7 @@ pub fn sheetMove(dir: i32) void {
 /// to column A.
 pub fn sheetExtend(dir: i32) void {
     const si = doc.state.model.sheetIndex(doc.sheet_sel.sheet) orelse return;
-    edit.commitDraft();
+    entry.accept();
     tab_col = null;
     const sel = &doc.sheet_sel;
     var end = sel.anchor orelse .{ sel.row, sel.col };
@@ -213,7 +213,7 @@ pub var reveal_end: bool = false;
 
 /// Every cell chosen (Ctrl+A).
 pub fn sheetSelectAll() void {
-    edit.commitDraft();
+    entry.accept();
     doc.sheet_sel.row = 0;
     doc.sheet_sel.col = 0;
     doc.sheet_sel.anchor = .{ sheet_max_rows - 1, sheet_max_cols - 1 };

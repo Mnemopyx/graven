@@ -7,8 +7,8 @@ pub const SheetBlock = layout.sheet.block.Block;
 const sheet_style = layout.sheet.style;
 const calc_ = layout.sheet.calc;
 const links = @import("links.zig");
+const entry = @import("entry.zig");
 const select = @import("select.zig");
-const view = @import("view.zig");
 
 /// Commits block `b` to sheet `id`; `key` joins it to the step before
 /// with the same key (typing into one cell).
@@ -134,103 +134,6 @@ pub fn setSpan(cols: u32, rows: u32) void {
     doc.sheet_sel = .{ .sheet = id, .row = row, .col = col };
 }
 
-/// The cell being edited: its text as typed so far (committed when the
-/// edit ends, dropped by Escape), and whether it began by typing over the
-/// cell (Left and Right then end it and move: a spreadsheet's enter mode)
-/// or by F2, a click or the input line (they move the caret: edit mode).
-const Draft = struct {
-    sheet: layout.model.ObjectId,
-    row: usize,
-    col: usize,
-    typed: bool,
-    len: usize = 0,
-    buf: [1024]u8 = undefined,
-
-    pub fn text(d: *const Draft) []const u8 {
-        return d.buf[0..d.len];
-    }
-
-    pub fn set(d: *Draft, t: []const u8) void {
-        d.len = @min(t.len, d.buf.len);
-        @memcpy(d.buf[0..d.len], t[0..d.len]);
-    }
-};
-
-pub var draft: ?Draft = null;
-
-/// While a formula is typed: where the address of a cell clicked (or the
-/// block dragged over) goes in the draft, the address put there last
-/// replaced by the next (Calc's pointing). Null once typed past.
-pub var point_from: ?usize = null;
-
-/// Where a cell clicked now would put its address in the draft: after
-/// `=`, an operator, `(` or `,`, or over the address pointed last.
-pub fn pointAt() ?usize {
-    const d = draft orelse return null;
-    const t = d.text();
-    if (t.len == 0 or t[0] != '=') return null;
-    if (point_from) |p| if (p <= t.len) return p;
-    const e = std.mem.trimEnd(u8, t, " ");
-    if (e.len == 0) return null;
-    return if (std.mem.indexOfScalar(u8, "=+-*/^(,;:<>&", e[e.len - 1]) != null) t.len else null;
-}
-
-/// Puts the address of the block from `r0`, `c0` to `r1`, `c1` (grid
-/// coordinates) in the draft where `pointAt` says.
-pub fn point(r0: usize, c0: usize, r1: usize, c1: usize) void {
-    const at = pointAt() orelse return;
-    const d = &draft.?;
-    const a = dvui.currentWindow().arena();
-    const ra = @min(r0, r1);
-    const rb = @max(r0, r1);
-    const ca = @min(c0, c1);
-    const cb = @max(c0, c1);
-    const l0 = layout.model.Model.columnLetters(a, ca) catch return;
-    const addr = if (ra == rb and ca == cb) std.fmt.allocPrint(a, "{s}{d}", .{ l0, ra + 1 }) catch return else blk: {
-        const l1 = layout.model.Model.columnLetters(a, cb) catch return;
-        break :blk std.fmt.allocPrint(a, "{s}{d}:{s}{d}", .{ l0, ra + 1, l1, rb + 1 }) catch return;
-    };
-    const t = std.fmt.allocPrint(a, "{s}{s}", .{ d.text()[0..at], addr }) catch return;
-    d.set(t);
-    point_from = at;
-    // The editor shows it, its cursor at the end.
-    view.sheet_focus_for = 0;
-}
-
-/// A function the formula's last word begins (`=SU` → SUM), while typed:
-/// its name and how much of the draft the word takes.
-pub fn completion() ?struct { name: []const u8, word: usize } {
-    const d = draft orelse return null;
-    const t = d.text();
-    if (t.len < 2 or t[0] != '=') return null;
-    var i = t.len;
-    while (i > 1 and std.ascii.isAlphabetic(t[i - 1])) i -= 1;
-    const word = t[i..];
-    if (word.len == 0) return null;
-    if (i > 1 and (std.ascii.isAlphanumeric(t[i - 1]) or t[i - 1] == '.' or t[i - 1] == '_')) return null;
-    for (layout.sheet.calc.functions) |f| {
-        if (f.len > word.len and std.ascii.startsWithIgnoreCase(f, word)) return .{ .name = f, .word = word.len };
-    }
-    return null;
-}
-
-/// Enter while a completion shows: the function's name and `(` typed in
-/// its place, the edit going on; whether there was one.
-pub fn acceptCompletion() bool {
-    const c = completion() orelse return false;
-    const d = &draft.?;
-    const t = d.text();
-    const a = dvui.currentWindow().arena();
-    const up = std.ascii.allocUpperString(a, c.name) catch return false;
-    d.set(std.fmt.allocPrint(a, "{s}{s}(", .{ t[0 .. t.len - c.word], up }) catch return false);
-    point_from = null;
-    view.sheet_focus_for = 0;
-    return true;
-}
-
-/// Whether a cell is being edited (the keymap's `sheet.edit` mode).
-pub var sheet_editing: bool = false;
-
 /// Cells copied (Ctrl+C): where from, and their text as written, so a
 /// paste here moves formulas' addresses (the clipboard gets the values
 /// shown, tab-separated, for other programs).
@@ -251,75 +154,6 @@ pub fn selText(sh: *const layout.model.LegendSheet) []const u8 {
     const buf = dvui.currentWindow().arena().alloc(u8, 64) catch return t;
     if (f == .date) return layout.sheet.numfmt.show(buf, x, sh.style.resolved(r, c));
     return std.fmt.bufPrint(buf, "{d}%", .{@round(x * 100 * 1e10) / 1e10}) catch t;
-}
-
-/// Starts editing the selected cell: with its text (F2, a click, the
-/// input line), or afresh with `typed` (typing over it).
-pub fn startEdit(typed: ?[]const u8) void {
-    if (sheetReadOnly()) {
-        app.tell("A built-in sheet is read-only: Make an editable copy in its properties to change it. ");
-        return;
-    }
-    const si = doc.state.model.sheetIndex(doc.sheet_sel.sheet) orelse return;
-    var d: Draft = .{ .sheet = doc.sheet_sel.sheet, .row = doc.sheet_sel.row, .col = doc.sheet_sel.col, .typed = typed != null };
-    d.set(typed orelse selText(doc.state.model.sheets.items[si]));
-    draft = d;
-    sheet_editing = true;
-    view.sheet_focus_for = 0;
-    select.sheet_reveal = true;
-}
-
-/// Ends the edit, its text given to the cell (one step).
-pub fn commitDraft() void {
-    const d = draft orelse return;
-    draft = null;
-    point_from = null;
-    sheet_editing = false;
-    view.sheet_focus_for = 0;
-    const si = doc.state.model.sheetIndex(d.sheet) orelse return;
-    const sh = doc.state.model.sheets.items[si];
-    const t = d.text();
-    if (std.mem.eql(u8, sh.gridCell(d.row, d.col), t)) return;
-    const a = dvui.currentWindow().arena();
-    // A value typed with its format (12%, $1,234.50, 2026-12-12) in a
-    // worksheet's cell: the value kept, the format given to the cell, as
-    // a spreadsheet reads it.
-    if (sh.valueCol(d.col) and sh.gridFormat(d.col).kind == .general) if (layout.sheet.numfmt.recognise(t)) |got| {
-        var b: SheetBlock = .init(a);
-        b.setCell(d.row, d.col, std.fmt.allocPrint(a, "{d}", .{got.value}) catch return) catch return;
-        if (sh.style.format(d.row, d.col) != got.format) b.setStyle(.cell(@intCast(d.row), @intCast(d.col)), "format", @tagName(got.format)) catch return;
-        commitBlock(d.sheet, &b, null) catch {};
-        return;
-    };
-    setCellText(d.sheet, d.row, d.col, a.dupe(u8, t) catch return, null) catch app.tell("The cell was not changed. ");
-}
-
-/// Once a frame: the cell being edited is accepted when its sheet is left,
-/// for another view or another sheet, as it is when another cell is chosen.
-pub fn leaveDraft() void {
-    const d = draft orelse return;
-    const v = app.vl.views[app.vl.active];
-    if (v.kind == .sheet and v.target == @backingInt(d.sheet)) return;
-    const steps = doc.hist.stepCount();
-    commitDraft();
-    if (doc.hist.stepCount() == steps) return;
-    // Worked in: its tab stays (`view_preview`).
-    for (app.vl.views, 0..) |w, i| if (w.kind == .sheet and w.target == @backingInt(d.sheet)) {
-        app.view_preview[i] = false;
-    };
-}
-
-/// Drops the edit: the cell keeps what it held (Escape).
-pub fn cancelDraft() void {
-    draft = null;
-    point_from = null;
-    sheet_editing = false;
-    view.sheet_focus_for = 0;
-}
-
-/// Typing on a shown cell: it is edited afresh, with what was typed.
-pub fn sheetEditWith(typed: []const u8) void {
-    startEdit(typed);
 }
 
 /// Copies the block chosen (Ctrl+C): its cells as written kept here, the
@@ -369,8 +203,8 @@ pub fn sheetCut() void {
 pub fn sheetPaste() void {
     const id = doc.sheet_sel.sheet;
     const si = doc.state.model.sheetIndex(id) orelse return;
-    if (doc.state.model.sheets.items[si].readOnly()) return startEdit(null);
-    commitDraft();
+    if (doc.state.model.sheets.items[si].readOnly()) return entry.start(null);
+    entry.accept();
     const a = dvui.currentWindow().arena();
     const r0 = doc.sheet_sel.row;
     const c0 = doc.sheet_sel.col;
@@ -423,7 +257,7 @@ pub fn sheetFill(how: i32) void {
     const si = doc.state.model.sheetIndex(id) orelse return;
     const sh = doc.state.model.sheets.items[si];
     if (sh.readOnly()) return;
-    commitDraft();
+    entry.accept();
     var g = select.sheetBlock(sh) orelse return;
     if (g.rows >= select.sheet_max_rows) g.rows = @intCast(sh.gridRows() -| g.row);
     if (g.cols >= select.sheet_max_cols) g.cols = @intCast(sh.gridCols() -| g.col);
@@ -457,7 +291,7 @@ pub fn setStyleKeyed(id: layout.model.ObjectId, t: sheet_style.Target, key: []co
 }
 
 /// Whether the selected cell's sheet is a built-in's read-only copy.
-fn sheetReadOnly() bool {
+pub fn sheetReadOnly() bool {
     const si = doc.state.model.sheetIndex(doc.sheet_sel.sheet) orelse return false;
     return doc.state.model.sheets.items[si].readOnly();
 }
@@ -471,7 +305,7 @@ pub fn sheetInsert(cols_asked: bool) void {
     const sh = doc.state.model.sheets.items[si];
     if (sh.readOnly()) return;
     const g = select.sheetBlock(sh) orelse return;
-    commitDraft();
+    entry.accept();
     const a = dvui.currentWindow().arena();
     var b: SheetBlock = .init(a);
     if (cols_asked or g.rows >= select.sheet_max_rows) {
@@ -501,7 +335,7 @@ pub fn sheetDelete(cols_asked: bool) void {
     const sh = doc.state.model.sheets.items[si];
     if (sh.readOnly()) return;
     const g = select.sheetBlock(sh) orelse return;
-    commitDraft();
+    entry.accept();
     var b: SheetBlock = .init(dvui.currentWindow().arena());
     if (cols_asked or g.rows >= select.sheet_max_rows) {
         for (0..@min(g.cols, sh.gridCols() -| g.col)) |_| b.add(.{ .remove_column = .{ .col = g.col } }) catch return;

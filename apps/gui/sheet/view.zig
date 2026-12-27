@@ -24,6 +24,7 @@ const ribbon_pane = @import("../ribbon_pane.zig");
 const browser_pane = @import("../browser_pane.zig");
 const doc = @import("../doc.zig");
 const edit = @import("edit.zig");
+const entry = @import("entry.zig");
 const formula_bar = @import("formula_bar.zig");
 const properties = @import("properties.zig");
 const links = @import("links.zig");
@@ -543,7 +544,7 @@ pub fn sheetView(v: u8) void {
     const none_chosen: @TypeOf(doc.sheet_sel) = .{ .sheet = id };
     const beside = !active and others.sheet != id;
     if (others.sheet != id) doc.sheet_sel = none_chosen;
-    defer if (beside and std.meta.eql(doc.sheet_sel, none_chosen) and (edit.draft == null or edit.draft.?.sheet != id)) {
+    defer if (beside and std.meta.eql(doc.sheet_sel, none_chosen) and entry.in(id) == null) {
         doc.sheet_sel = others;
     };
     var outer = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .background = true, .color_fill = .{ .color = app.colors.paper }, .id_extra = v });
@@ -567,7 +568,7 @@ pub fn sheetView(v: u8) void {
                 var near: std.ArrayList(TileId) = .empty;
                 m.companions(a, key, &near) catch continue;
                 if (std.mem.indexOfScalar(TileId, near.items, t) != null) {
-                    edit.commitDraft();
+                    entry.accept();
                     doc.sheet_sel.row = r;
                     doc.sheet_sel.anchor = null;
                     select.sheet_reveal = true;
@@ -586,40 +587,39 @@ pub fn sheetView(v: u8) void {
     const focused = dvui.focusedWidgetId();
     const in_editor = (if (sheet_editor_id) |eid| focused == eid else false) or (if (sheet_line_id) |lid| focused == lid else false);
     const on_sheet = focused == grid.data().id;
-    if (active and edit.draft == null and sheet_focus_for != sheet_display_focus and (line_done or !(if (sheet_line_id) |lid| focused == lid else false))) {
+    if (active and entry.now() == null and sheet_focus_for != sheet_display_focus and (line_done or !(if (sheet_line_id) |lid| focused == lid else false))) {
         line_done = false;
         // The keyboard, once (not every frame, which would take it from
         // a menu or a field elsewhere).
         sheet_focus_for = sheet_display_focus;
         dvui.focusWidget(grid.data().id, null, null);
     }
-    if (active and on_sheet and edit.draft == null) dvui.wantTextInput(grid.data().contentRectScale().r.toNatural());
+    if (active and on_sheet and entry.now() == null) dvui.wantTextInput(grid.data().contentRectScale().r.toNatural());
     if (active and (in_editor or on_sheet)) for (dvui.events()) |*e| {
         if (e.handled) continue;
         // Typed on before the cell's editor has the keyboard (fast
         // typing: the frame after the first key): added to the edit.
-        if (on_sheet and edit.draft != null and e.evt == .text and e.target_widgetId == grid.data().id) {
+        if (on_sheet and entry.now() != null and e.evt == .text and e.target_widgetId == grid.data().id) {
             switch (e.evt.text.action) {
-                .value => |tv| if (tv.txt.len > 0 and edit.draft.?.sheet == id) {
+                .value => |tv| if (tv.txt.len > 0 and entry.in(id) != null) {
                     e.handle(@src(), grid.data());
-                    const d = &edit.draft.?;
-                    if (std.mem.concat(a, u8, &.{ d.text(), tv.txt })) |t| d.set(t) else |_| {}
+                    entry.add(tv.txt);
                 },
                 else => {},
             }
             continue;
         }
-        if (on_sheet and edit.draft == null and e.evt == .text and e.target_widgetId == grid.data().id) {
+        if (on_sheet and entry.now() == null and e.evt == .text and e.target_widgetId == grid.data().id) {
             switch (e.evt.text.action) {
                 .value => |tv| if (tv.txt.len > 0) {
                     e.handle(@src(), grid.data());
-                    edit.sheetEditWith(tv.txt);
+                    entry.start(tv.txt);
                 },
                 else => {},
             }
             continue;
         }
-        const inv = keymap.match1(e, if (edit.draft != null) kmode("sheet.edit") else kmode("sheet")) orelse continue;
+        const inv = keymap.match1(e, if (entry.now() != null) kmode("sheet.edit") else kmode("sheet")) orelse continue;
         if (!runSheet(inv)) continue;
         e.handle(@src(), grid.data());
     };
@@ -757,8 +757,8 @@ pub fn sheetView(v: u8) void {
         break :blk .{ .x = br.x + br.w - 3.5 * s, .y = br.y + br.h - 3.5 * s, .w = 7 * s, .h = 7 * s };
     } else null;
     // The block's edge, where a drag moves it (as in Calc).
-    const block_r: ?dvui.Rect.Physical = if (block) |b| if (b.rows < select.sheet_max_rows and b.cols < select.sheet_max_cols and !sh.readOnly() and edit.draft == null) cellRect(&geo, scOf(scroll.*, fr, fc, b.row, b.col), ox, oy, s, b.row, b.col, b.rows, b.cols) else null else null;
-    const editor_r: ?dvui.Rect.Physical = if (edit.draft) |d| if (d.sheet == id and sheet_focus_for != formula_bar.sheet_line_focus) cellRect(&geo, scOf(scroll.*, fr, fc, d.row, d.col), ox, oy, s, d.row, d.col, 1, 1) else null else null;
+    const block_r: ?dvui.Rect.Physical = if (block) |b| if (b.rows < select.sheet_max_rows and b.cols < select.sheet_max_cols and !sh.readOnly() and entry.now() == null) cellRect(&geo, scOf(scroll.*, fr, fc, b.row, b.col), ox, oy, s, b.row, b.col, b.rows, b.cols) else null else null;
+    const editor_r: ?dvui.Rect.Physical = if (entry.in(id)) |d| if (sheet_focus_for != formula_bar.sheet_line_focus) cellRect(&geo, scOf(scroll.*, fr, fc, d.row(), d.col()), ox, oy, s, d.row(), d.col(), 1, 1) else null else null;
     for (dvui.events()) |*e| {
         if (e.handled or e.evt != .mouse) continue;
         const me = e.evt.mouse;
@@ -809,7 +809,7 @@ pub fn sheetView(v: u8) void {
                 // (chosen first unless it is in the block chosen).
                 e.handle(@src(), grid.data());
                 tabs.choose(v);
-                edit.commitDraft();
+                entry.accept();
                 const r = @min(geo.rowAt(@max(0, py)), select.sheet_max_rows - 1);
                 const c = @min(geo.colAt(@max(0, px)), select.sheet_max_cols - 1);
                 const inside = if (select.sheetBlock(sh)) |b| doc.sheet_sel.sheet == id and (in_top or r >= b.row and r < b.row + b.rows) and (in_left or c >= b.col and c < b.col + b.cols) else false;
@@ -821,13 +821,13 @@ pub fn sheetView(v: u8) void {
                     } else if (!in_top and !in_left) doc.sheet_sel = .{ .sheet = id, .row = r, .col = c };
                 }
                 menu_at = .{ .v = v, .p = me.p.toNatural() };
-            } else if (me.button.pointer() and !in_top and !in_left and on_bar == null and edit.draft != null and edit.draft.?.sheet == id and edit.pointAt() != null) {
+            } else if (me.button.pointer() and !in_top and !in_left and on_bar == null and entry.points(id)) {
                 // Typing a formula: the cell clicked (a block dragged over)
                 // goes into it as an address, the edit going on.
                 e.handle(@src(), grid.data());
                 const r = @min(geo.rowAt(py), select.sheet_max_rows - 1);
                 const c = @min(geo.colAt(px), select.sheet_max_cols - 1);
-                edit.point(r, c, r, c);
+                entry.point(.{ r, c }, .{ r, c });
                 run.hold(id, &run.kit.point, at, doc.sheet_sel);
                 dvui.captureMouse(grid.data(), e.num);
             } else if (me.button.pointer()) {
@@ -855,39 +855,39 @@ pub fn sheetView(v: u8) void {
                 } else if (on_edge and !in_top and !in_left) {
                     run.hold(id, &run.kit.move, answerOn(at, .block), doc.sheet_sel);
                 } else if (on_handle and !sh.readOnly()) {
-                    edit.commitDraft();
+                    entry.accept();
                     run.hold(id, &run.kit.fill, answerOn(at, .block), doc.sheet_sel);
                 } else if (in_top and in_left) {
                     select.sheetSelectAll();
                 } else if (in_top) {
                     // A column's letter: the whole column.
-                    edit.commitDraft();
+                    entry.accept();
                     if (shift and doc.sheet_sel.sheet == id and doc.sheet_sel.anchor != null) {
                         doc.sheet_sel.anchor = .{ select.sheet_max_rows - 1, c };
                     } else {
                         doc.sheet_sel = .{ .sheet = id, .row = 0, .col = c, .anchor = .{ select.sheet_max_rows - 1, c } };
                     }
                 } else if (in_left) {
-                    edit.commitDraft();
+                    entry.accept();
                     if (shift and doc.sheet_sel.sheet == id and doc.sheet_sel.anchor != null) {
                         doc.sheet_sel.anchor = .{ r, select.sheet_max_cols - 1 };
                     } else {
                         doc.sheet_sel = .{ .sheet = id, .row = r, .col = 0, .anchor = .{ r, select.sheet_max_cols - 1 } };
                     }
                 } else if (shift and doc.sheet_sel.sheet == id) {
-                    edit.commitDraft();
+                    entry.accept();
                     doc.sheet_sel.anchor = .{ r, c };
                 } else {
                     const g = sh.mergeAt(r, c);
                     const rr = if (g) |gg| gg.row else r;
                     const cc = if (g) |gg| gg.col else c;
-                    if (doubleClick(0, rr, cc) and doc.sheet_sel.row == rr and doc.sheet_sel.col == cc and edit.draft == null) {
+                    if (doubleClick(0, rr, cc) and doc.sheet_sel.row == rr and doc.sheet_sel.col == cc and entry.now() == null) {
                         // A double click edits the cell (a single one on
                         // the chosen cell does nothing, as in Calc).
                         doc.sheet_sel.anchor = null;
-                        edit.startEdit(null);
+                        entry.start(null);
                     } else {
-                        edit.commitDraft();
+                        entry.accept();
                         const before = doc.sheet_sel;
                         doc.sheet_sel = .{ .sheet = id, .row = rr, .col = cc };
                         select.tab_col = null;
@@ -941,7 +941,7 @@ pub fn sheetView(v: u8) void {
             const missing = r < sh.gridRows() and std.mem.indexOfScalar(usize, bad_rows.items, r) != null and !app.interfaceRow(sh.gridCell(r, 0));
             for (pn.c0..pn.c1 + 1) |c| {
                 if (sh.mergeAt(r, c) != null) continue;
-                if (edit.draft) |d| if (d.row == r and d.col == c and editor_r != null) continue;
+                if (entry.in(id)) |d| if (d.row() == r and d.col() == c and editor_r != null) continue;
                 const text = sh.gridCell(r, c);
                 if (text.len == 0) {
                     // A value an array beside it spilled here.
@@ -971,7 +971,7 @@ pub fn sheetView(v: u8) void {
             rr.fill(.{}, .{ .color = .{ .color = look.fill orelse cell_fill } });
             line(rr.x + rr.w, rr.y, rr.x + rr.w, rr.y + rr.h, s, cell_rule);
             line(rr.x, rr.y + rr.h, rr.x + rr.w, rr.y + rr.h, s, cell_rule);
-            if (edit.draft) |d| if (d.row == g.row and d.col == g.col and editor_r != null) continue;
+            if (entry.in(id)) |d| if (d.row() == g.row and d.col() == g.col and editor_r != null) continue;
             const font = if (look.bold) cell_font.withWeight(.bold) else cell_font;
             cellContent(si, sh, g.row, g.col, sh.gridCell(g.row, g.col), rr, s, font, look, look.ink orelse cell_ink, null, pn.sc, ox, oy, pn.c1, cell_font);
         }
@@ -1070,28 +1070,27 @@ pub fn sheetView(v: u8) void {
     // The editor, in the cell being edited (a press just now may have ended
     // that).
     sheet_editor_id = null;
-    if (editor_r) |er| if (edit.draft) |*d| {
+    if (editor_r) |er| if (entry.in(id)) |d| {
         const nat: dvui.Rect = .{ .x = (er.x - rs.r.x) / s, .y = (er.y - rs.r.y) / s, .w = @max(er.w / s, 40), .h = er.h / s };
         var te = dvui.textEntry(@src(), .{}, .{ .rect = nat, .font = cell_font, .id_extra = v, .margin = .{}, .padding = .{ .x = 3, .w = 3 }, .border = .all(2), .color_border = .{ .color = focus }, .background = true, .color_fill = .{ .color = dvui.Color.white }, .color_text = .{ .color = cell_ink } });
         defer te.deinit();
         sheet_editor_id = te.data().id;
-        const here = (@as(u64, d.row) << 16) | d.col | (@as(u64, @as(u32, @truncate(@backingInt(id)))) << 32);
+        const here = (@as(u64, d.row()) << 16) | d.col() | (@as(u64, @as(u32, @truncate(@backingInt(id)))) << 32);
         if (sheet_focus_for != here) {
             sheet_focus_for = here;
             te.textSet(d.text(), false);
             dvui.focusWidget(te.data().id, null, null);
             te.textLayout.selection.moveCursor(te.len, false);
         } else if (te.text_changed) {
-            d.set(te.textGet());
-            edit.point_from = null;
+            entry.set(te.textGet());
         } else if (!std.mem.eql(u8, te.textGet(), d.text())) te.textSet(d.text(), false);
     };
     // A function the formula's last word begins: shown under the cell
     // (or the input line), Enter takes it (as Calc's tip).
-    if (edit.draft != null and edit.draft.?.sheet == id) if (edit.completion()) |cp| {
+    if (entry.in(id)) |d| if (d.draft.completion()) |cp| {
         const up = std.ascii.allocUpperString(a, cp.name) catch cp.name;
         const tip = std.fmt.allocPrint(a, "{s}()  Enter", .{up}) catch up;
-        const at = editor_r orelse cellRect(&geo, scOf(scroll.*, fr, fc, edit.draft.?.row, edit.draft.?.col), ox, oy, s, edit.draft.?.row, edit.draft.?.col, 1, 1);
+        const at = editor_r orelse cellRect(&geo, scOf(scroll.*, fr, fc, d.row(), d.col()), ox, oy, s, d.row(), d.col(), 1, 1);
         const sz = cell_font.textSize(tip);
         const tr: dvui.Rect.Physical = .{ .x = at.x, .y = at.y + at.h + 2 * s, .w = (sz.w + 12) * s, .h = (sz.h + 6) * s };
         tr.fill(.all(3 * s), .{ .color = .{ .color = dvui.Color{ .r = 0xff, .g = 0xff, .b = 0xe0 } } });
@@ -1430,17 +1429,17 @@ pub fn runSheet(inv: keymap.Invocation) bool {
     } else if (act == kact("sheet.edit.arrow")) {
         // Left and Right: the caret's, unless the edit began by
         // typing over the cell.
-        if (edit.draft == null or !edit.draft.?.typed) return false;
+        if (!(entry.now() orelse return false).draft.typed) return false;
         select.sheetMove(inv.arg);
     } else if (act == kact("sheet.merge")) {
         edit.sheetMerge(inv.arg);
     } else if (act == kact("sheet.clear")) {
         edit.sheetClear();
-        if (inv.arg == 1) edit.startEdit("");
+        if (inv.arg == 1) entry.start("");
     } else if (act == kact("sheet.edit")) {
-        edit.startEdit(null);
+        entry.start(null);
     } else if (act == kact("sheet.edit.leave")) {
-        edit.cancelDraft();
+        entry.drop();
     } else if (act == kact("sheet.copy")) {
         edit.sheetCopy();
     } else if (act == kact("sheet.cut")) {

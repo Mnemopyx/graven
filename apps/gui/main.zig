@@ -2006,6 +2006,7 @@ fn deinit(_: *dvui.Window) void {
     sketch_run.deinit();
     canvas_run.deinit();
     sheet_view.run.deinit();
+    sheet_view.entry.end();
     tabs.deinit();
     accepted.deinit();
     manufacture_view.deinitJobs();
@@ -7947,7 +7948,7 @@ fn viewArea(max_w: f32) void {
         part_start_pending = null;
         partStart(k);
     }
-    sheet_view.edit.leaveDraft();
+    sheet_view.entry.leave();
     keepWorkedPreview();
     // The whole central region (the panes are placed in it), then the
     // views' part of it, narrowed by the side panes pinned in.
@@ -9181,7 +9182,7 @@ fn updateModeStack() void {
         push(&st, &n, kmode("part-start"));
     } else if (activeKind() == .sheet) {
         push(&st, &n, kmode("sheet"));
-        if (sheet_view.edit.sheet_editing) push(&st, &n, kmode("sheet.edit"));
+        if (sheet_view.entry.now() != null) push(&st, &n, kmode("sheet.edit"));
     } else if (doc.sketch_edit != null) {
         push(&st, &n, kmode("sketch"));
         push(&st, &n, kmode("view"));

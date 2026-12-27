@@ -1,5 +1,6 @@
 //! The sheet's side of the tool kit (`lib/tools/sheet`, docs/tools.md):
-//! what a press on the grid takes hold of, the pointer and escape given to
+//! what a press on the grid takes hold of (what is typed in a cell:
+//! `entry.zig`), the pointer and escape given to
 //! the one `Session` as events, and what it makes shown, then given to the
 //! document. Nothing here knows how any of it is made; a tool is a file in
 //! `lib/tools/sheet`.
@@ -15,6 +16,7 @@ const doc = @import("../doc.zig");
 const off_thread = @import("../off_thread.zig");
 const redraw = @import("../redraw.zig");
 const edit = @import("edit.zig");
+const entry = @import("entry.zig");
 const select = @import("select.zig");
 pub const kit = tools.sheet;
 const ObjectId = layout.model.ObjectId;
@@ -53,7 +55,7 @@ fn view() ?kit.Session.View {
 fn current() ?*kit.Session {
     const s = if (made) |*x| x else return null;
     if (s.run.tool == null) return null;
-    if (about != doc.doc_generation or theSheet() == null or (s.run.tool.? == &kit.point and edit.draft == null)) {
+    if (about != doc.doc_generation or theSheet() == null or (s.run.tool.? == &kit.point and entry.in(of) == null)) {
         s.drop();
         return null;
     }
@@ -113,7 +115,7 @@ fn take(s: *kit.Session) void {
 fn choose(t: *const kit.Tool, c: kit.Choice) void {
     if (t == &kit.point) {
         const to = c.anchor orelse .{ c.row, c.col };
-        edit.point(c.row, c.col, to[0], to[1]);
+        entry.point(.{ c.row, c.col }, to);
     } else doc.sheet_sel = .{ .sheet = of, .row = c.row, .col = c.col, .anchor = c.anchor };
 }
 

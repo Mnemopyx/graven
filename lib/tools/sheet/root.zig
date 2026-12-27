@@ -1,6 +1,6 @@
 //! Tools that work on a sheet's grid, made with the same kit as the
 //! sketch's and the canvas's (`../root.zig`, docs/tools.md): all that a
-//! press on the grid takes hold of. **A new one is a file here and a line
+//! press on the grid takes hold of, and what is typed in a cell. **A new one is a file here and a line
 //! in `all`.** `move.zig` is the example to copy.
 //!
 //! `make` gives edits to the sheet (`Maker.edits`), what is chosen after,
@@ -35,7 +35,7 @@ pub const Tool = of_sheet.Tool;
 pub const asks = of_sheet.asks;
 
 /// Every tool that works on a sheet's grid.
-pub const all = [_]*const Tool{ &select, &point, &fill, &move, &size };
+pub const all = [_]*const Tool{ &select, &point, &fill, &move, &size, &enter };
 
 /// Choosing cells: from the one pressed.
 pub const select = @import("select.zig").tool;
@@ -47,6 +47,10 @@ pub const fill = @import("fill.zig").tool;
 pub const move = @import("move.zig").tool;
 /// A column's width or a row's height, by its edge.
 pub const size = @import("size.zig").tool;
+
+/// Text typed in a cell.
+pub const enter = @import("enter.zig").tool;
+pub const Draft = @import("enter.zig").Draft;
 
 /// What a press is on.
 pub const On = union(enum) {
@@ -66,6 +70,15 @@ pub const Answer = struct {
     on: On = .nothing,
     /// The press before it was let go where it was (`Tool.click`).
     click: bool = false,
+    /// What is typed in the cell; only until the event it is given in is
+    /// over.
+    text: []const u8 = "",
+    /// Tells it from other text typed in the same place.
+    mark: u64 = 0,
+
+    pub fn of(cell: Cell, text: []const u8) Answer {
+        return .{ .at = .{ .x = 0, .y = 0 }, .cell = cell, .text = text, .mark = std.hash.Wyhash.hash(0, text) };
+    }
 };
 
 pub const Kind = enum {
@@ -75,6 +88,8 @@ pub const Kind = enum {
     grip,
     /// Where what is held is let go.
     goes,
+    /// What is typed, in a sheet that can be written to.
+    text,
 };
 
 /// The cell chosen, and the far corner of the block with it.
@@ -211,6 +226,7 @@ const World = struct {
         return switch (k) {
             .cell, .goes => true,
             .grip => a.on != .nothing and !s.readOnly(),
+            .text => !s.readOnly(),
         };
     }
 
