@@ -149,30 +149,49 @@ pub fn line(pts: []const dvui.Point.Physical, c: dvui.Color, thick: f32) void {
     // skipped.
     var batch: Dashes = .{ .c = c, .thick = thick };
     defer batch.flush();
-    var walked: f32 = 0;
+    // Only the stretch of each piece near the clip is walked, in doubles:
+    // a line running far off the view (zoomed well in) has more dashes than
+    // can be counted, and an f32 stops moving along it.
+    const clip = dvui.clipGet();
+    const m = thick + period;
+    const lo = [2]f64{ clip.x - m, clip.y - m };
+    const hi = [2]f64{ clip.x + clip.w + m, clip.y + clip.h + m };
+    var walked: f64 = 0;
     for (1..pts.len) |i| {
-        const a = pts[i - 1];
-        const b = pts[i];
-        const len = @sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y));
-        if (len == 0) continue;
-        var t: f32 = 0;
-        while (t < len) {
+        const a = [2]f64{ pts[i - 1].x, pts[i - 1].y };
+        const v = [2]f64{ pts[i].x - a[0], pts[i].y - a[1] };
+        const len = std.math.hypot(v[0], v[1]);
+        if (len == 0 or !std.math.isFinite(len)) continue;
+        defer walked += len;
+        // Where it comes into the clip and leaves it, along its length.
+        var t: f64 = 0;
+        var end = len;
+        for (0..2) |x| {
+            if (v[x] == 0) {
+                if (a[x] < lo[x] or a[x] > hi[x]) end = 0;
+                continue;
+            }
+            const t0 = (lo[x] - a[x]) / v[x] * len;
+            const t1 = (hi[x] - a[x]) / v[x] * len;
+            t = @max(t, @min(t0, t1));
+            end = @min(end, @max(t0, t1));
+        }
+        while (t < end) {
             // Where in the pattern this point is, and how far to its next
             // change.
             var at = @mod(walked + t, period);
             var j: usize = 0;
             while (j < d.len and at >= d[j] * k) : (j += 1) at -= d[j] * k;
             if (j >= d.len) j = d.len - 1;
-            const step = @max(@min(len - t, d[j] * k - at), 0.01);
-            if (j % 2 == 0) {
-                const p0: dvui.Point.Physical = .{ .x = a.x + (b.x - a.x) * t / len, .y = a.y + (b.y - a.y) * t / len };
-                const p1: dvui.Point.Physical = .{ .x = a.x + (b.x - a.x) * (t + step) / len, .y = a.y + (b.y - a.y) * (t + step) / len };
-                batch.add(p0, p1);
-            }
+            const step = @max(@min(end - t, d[j] * k - at), 0.01);
+            if (j % 2 == 0) batch.add(along(a, v, t / len), along(a, v, (t + step) / len));
             t += step;
         }
-        walked += len;
     }
+}
+
+fn along(a: [2]f64, v: [2]f64, f: f64) dvui.Point.Physical {
+    return .{ .x = @floatCast(a[0] + v[0] * f), .y = @floatCast(a[1] + v[1] * f) };
 }
 
 /// Dashes gathered into one set of triangles (`line`), drawn when full

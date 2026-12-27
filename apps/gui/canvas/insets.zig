@@ -178,7 +178,11 @@ pub fn extentsOf(space: usize, depth: usize) geom.Box {
     // Sketches drawn in the space (a sketch's own space holds its sketch
     // this way): what they draw.
     if (space < doc.state.model.spaces.items.len) for (doc.state.model.spaces.items[space].sketch_views.items, 0..) |v, i| {
-        const sb = sketch_on_canvas.sketchBox(sketch_session.viewPlace(space, i) orelse continue);
+        var it = sketch_session.viewPlace(space, i) orelse continue;
+        // Its own space shows it as it is being drawn, not as last
+        // accepted (nothing, for one never accepted).
+        if (doc.state.model.isHome(space)) it.sketch = &it.item.sketch;
+        const sb = sketch_on_canvas.sketchBox(it);
         b = b.join(sb orelse canvas_grids.pointBox(doc.state.model.posOf(v)));
     };
     if (depth < app.view_depth and space < doc.state.model.spaces.items.len) for (doc.state.model.spaces.items[space].views.items) |sv| {

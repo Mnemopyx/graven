@@ -1835,7 +1835,7 @@ fn openUntitled(k: usize) void {
 fn startExamples() void {
     const examples = exampleList();
     if (examples.len == 0) {
-        startEmpty("No examples found (Graven looks in examples/, where it was started).");
+        startEmpty("No examples found (Graven looks in examples/, where it was started and beside the program).");
         return;
     }
     var chosen: ?usize = null;
@@ -1866,12 +1866,15 @@ fn exampleList() []const Example {
     const gpa = doc.state.gpa;
     const io = dvui.io;
     var list: std.ArrayList(Example) = .empty;
-    var dir = std.Io.Dir.cwd().openDir(io, "examples", .{ .iterate = true }) catch return examples_list;
+    var where: std.heap.ArenaAllocator = .init(gpa);
+    defer where.deinit();
+    const folder = platform.shipped(io, where.allocator(), "examples");
+    var dir = std.Io.Dir.cwd().openDir(io, folder, .{ .iterate = true }) catch return examples_list;
     defer dir.close(io);
     var it = dir.iterate();
     while (it.next(io) catch null) |entry| {
         if (!std.ascii.eqlIgnoreCase(std.fs.path.extension(entry.name), doc_ext)) continue;
-        const path = std.fs.path.join(gpa, &.{ "examples", entry.name }) catch continue;
+        const path = std.fs.path.join(gpa, &.{ folder, entry.name }) catch continue;
         const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(1 << 30)) catch continue;
         defer gpa.free(bytes);
         var arena: std.heap.ArenaAllocator = .init(gpa);
@@ -3828,7 +3831,7 @@ const ImportColours = struct {
         if (files.sourceOf(j.a, j.path, &got.sha256)) |src| _ = doc.hist.doMerged(&doc.state.model, key, .addSheetSource, .{ id, src }) catch {};
         openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
         tell(i18n.format(&import_status_buf, "Imported {d} color{s}.{s} ", .{
-            got.entries,                                                                               if (got.entries == 1) "" else "s",
+            got.entries,                                                                                 if (got.entries == 1) "" else "s",
             if (got.skipped > 0) i18n.text(" Some swatches were left out (CMYK, or no color).") else "",
         }));
     }
@@ -3870,7 +3873,9 @@ pub fn openDocumentSaying(path: []const u8, said: ?[]const u8) void {
 /// Opens the document at `path` as an untitled copy (Save asks where):
 /// an example stays as it is. Its fonts are still looked for beside it.
 pub fn openExample(path: []const u8) void {
-    openAs(path, .example, null);
+    var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
+    defer arena.deinit();
+    openAs(platform.shipped(dvui.io, arena.allocator(), path), .example, null);
 }
 
 /// GRAVEN_WORK_AREA: a frame "Work area" bounded by `v` (x0,y0,x1,y1 mm)
@@ -3896,7 +3901,9 @@ pub fn openNamed(name: []const u8) void {
     var buf: [256]u8 = undefined;
     const path = for ([_][]const u8{ "examples", "examples/features", "examples/starters" }) |dir| {
         const p = std.fmt.bufPrint(&buf, "{s}/{s}" ++ doc_ext, .{ dir, name }) catch return;
-        std.Io.Dir.cwd().access(dvui.io, p, .{}) catch continue;
+        var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
+        defer arena.deinit();
+        std.Io.Dir.cwd().access(dvui.io, platform.shipped(dvui.io, arena.allocator(), p), .{}) catch continue;
         break p;
     } else return std.log.err("no example named \"{s}\" in examples/, its features/ or its starters/", .{name});
     openExample(path);
@@ -6462,7 +6469,10 @@ pub fn fitPpm(b: geom.Box) f64 {
     // whole canvas instead.
     const w = @max(cf.free.w - 2.5 * cf.rw, 0.5 * cf.area.w);
     const h = @max(cf.free.h - 2.5 * cf.rw, 0.5 * cf.area.h);
-    const z = 0.96 * @min(w / @max(b.width(), 1e-6), h / @max(b.height(), 1e-6));
+    // A point (an empty sketch's origin) is shown with 10 mm round it, not
+    // enlarged without end.
+    const least: f64 = if (@max(b.width(), b.height()) < 1e-3) 10 else 1e-6;
+    const z = 0.96 * @min(w / @max(b.width(), least), h / @max(b.height(), least));
     return if (std.math.isFinite(z) and z > 0) z else doc.state.view.ppm;
 }
 

@@ -592,6 +592,19 @@ pub fn absolutePath(io: std.Io, a: Allocator, path: []const u8) ?[:0]u8 {
     return std.Io.Dir.cwd().realPathFileAlloc(io, path, a) catch null;
 }
 
+/// Where `path`, a file or folder that comes with the program (`examples`),
+/// is: as named, from the folder the program was started in, else beside
+/// the program (a release unpacked anywhere, started from anywhere). As
+/// named when it is in neither. In `a`, or `path` itself.
+pub fn shipped(io: std.Io, a: Allocator, path: []const u8) []const u8 {
+    if (std.fs.path.isAbsolute(path)) return path;
+    if (std.Io.Dir.cwd().access(io, path, .{})) |_| return path else |_| {}
+    const dir = std.process.executableDirPathAlloc(io, a) catch return path;
+    const beside = std.fs.path.join(a, &.{ dir, path }) catch return path;
+    std.Io.Dir.cwd().access(io, beside, .{}) catch return path;
+    return beside;
+}
+
 const testing = std.testing;
 
 test "Graven's folders end in its own name" {

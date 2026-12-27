@@ -3735,6 +3735,8 @@ test "a file kept with a sketch's tab in front opens on that sketch" {
     try r.frames(3);
     try std.testing.expect(api.model().isHome(api.shownSpace()));
     try std.testing.expectEqual(2, api.activeTabs());
+    // Fitted to the sketch as it is drawn, though it was never accepted.
+    try std.testing.expect(api.viewNow().ppm < 1000);
 }
 
 test "files: what is being tried is let go before a file is asked for" {
