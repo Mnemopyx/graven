@@ -21,8 +21,8 @@
         // zparades' own build.zig.zon. Pinned by commit; to build against a
         // local checkout: zig build --fork=../zparades.
         .zparades = .{
-            .url = "git+https://github.com/Mnemopyx/zparades#fafc6d17ffbdd7471d235633fb3f24b83326c519",
-            .hash = "zparades-0.1.0-q78IvLP7IgD-FkpDwvK1gRF1687-tR2baY8W0zkcAdR0",
+            .url = "git+https://github.com/Mnemopyx/zparades#b94886d61c4dcdcabc9e23d3ef660e9ab266fe76",
+            .hash = "zparades-0.1.0-q78IvOkgIwDz04q0Y86EuK4Syy-GOSgOa4asNKogSvrI",
         },
         // gom4z (the Graven Object Model, MIT, as Zig's runtime is; moved
         // out of lib/core/typed 2026-12-19): run-time types for Zig,
@@ -45,8 +45,8 @@
         // commit, the one zparades pins; to build against a local checkout:
         // zig build --fork=../castle.
         .castle = .{
-            .url = "git+https://github.com/Mnemopyx/castle#12632291dcb23729223facae5e665bd0d6e1f363",
-            .hash = "castle-0.1.0--D5MnZGpIQApZcZFwDRwicxDXWrC5PkCnf2qGHdOBX94",
+            .url = "git+https://github.com/Mnemopyx/castle#2d280143e2701c229d3ecad41ee51814cd458606",
+            .hash = "castle-0.1.0--D5MnZoGIgBSCFrRY9p92oogxWzGXHwhzJkSqrb1EhbD",
         },
         // DVUI (pre-1.0, pinned to a commit) for the GUI; fetched only by `zig build gui`.
         .dvui = .{
