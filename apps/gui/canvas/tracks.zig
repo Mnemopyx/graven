@@ -627,7 +627,7 @@ fn eachBoundary(k: anytype) void {
         // Views of other spaces, by the window they show.
         for (sp.views.items, 0..) |sv, vi| {
             if (!canvas_layers.layerOpen(doc.shown_space, doc.state.model.layerOf(doc.shown_space, sv.id))) continue;
-            const bd = Boundary.box(a, canvas_insets.insetBox(sv)) catch continue;
+            const bd = Boundary.box(a, canvas_insets.insetBox(sv.*)) catch continue;
             k.consider(.{ .view = .{ .space = doc.shown_space, .index = vi } }, bd, false);
         }
         // Raster images, by their boxes (an image is its rectangle).
@@ -638,8 +638,8 @@ fn eachBoundary(k: anytype) void {
         }
         // Generated objects, by their boxes seen from above.
         for (sp.generated.items) |g| {
-            const gc = gen_objects.genCache(g) orelse continue;
-            const bd = Boundary.box(a, gen_objects.genBox(g, gc)) catch continue;
+            const gc = gen_objects.genCache(g.*) orelse continue;
+            const bd = Boundary.box(a, gen_objects.genBox(g.*, gc)) catch continue;
             k.consider(.{ .generated = g.id }, bd, false);
         }
         // Placed 3D models, by their footprints' boxes.

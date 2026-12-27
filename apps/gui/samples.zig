@@ -306,7 +306,7 @@ pub fn loadDeckSample() void {
     // GRAVEN_SKETCH_EDIT=1: the card's face sketch being edited, its
     // picture chosen.
     if (platform.env("GRAVEN_SKETCH_EDIT") != null) if (doc.state.model.proto(card).sketch) |ps| {
-        doc.sample_edit_home = doc.state.model.homeOf(ps.from);
+        doc.sample_edit_home = doc.state.model.homeOf(layout.model.refId(ps.from));
         sample_pick_picture = true;
     };
 }
@@ -421,7 +421,7 @@ pub fn loadDeedsSample() void {
     if (app.act(.addProcess, .{layout.model.process.builtin("Generic office inkjet printer").?})) |printer| {
         if (!app.starter_unfinished) _ = app.act(.addPlan, .{manufacture.Plan{
             .name = "Print the deeds",
-            .operations = &.{.{ .name = "Print", .process = doc.state.model.refFor(layout.model.Process, printer), .impose = .{ .sheets = &.{id}, .method = .guillotine, .backs = .long_edge } }},
+            .operations = &.{.{ .name = "Print", .process = doc.state.model.refFor(layout.model.Process, printer), .impose = .{ .sheets = &.{doc.state.model.refFor(layout.model.LegendSheet, id)}, .method = .guillotine, .backs = .long_edge } }},
         }}) catch {};
     } else |_| {}
     doc.state.context = .{ .sheet = id };
@@ -543,7 +543,7 @@ pub fn loadBoardSample() void {
         if (!app.starter_unfinished) _ = app.act(.addPlan, .{manufacture.Plan{
             .name = "Make the board",
             .parts = &.{.{ .panel = doc.state.model.refFor(layout.model.Panel, board_id), .leaves = true }},
-            .operations = &.{.{ .name = "Print", .process = doc.state.model.refFor(layout.model.Process, printer), .impose = .{ .panels = &.{board_id}, .join = .overlap } }},
+            .operations = &.{.{ .name = "Print", .process = doc.state.model.refFor(layout.model.Process, printer), .impose = .{ .panels = &.{doc.state.model.refFor(layout.model.Panel, board_id)}, .join = .overlap } }},
         }}) catch {};
     }
     app.openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
@@ -624,7 +624,7 @@ pub fn loadPiecesSample() void {
     if (app.act(.addProcess, .{layout.model.process.builtin("Generic FDM, 0.4 mm nozzle").?})) |printer| {
         if (!app.starter_unfinished) _ = app.act(.addPlan, .{manufacture.Plan{
             .name = "Print the pieces",
-            .operations = &.{.{ .name = "Print", .process = doc.state.model.refFor(layout.model.Process, printer), .bed = .{ .sheets = &ids } }},
+            .operations = &.{.{ .name = "Print", .process = doc.state.model.refFor(layout.model.Process, printer), .bed = .{ .sheets = doc.state.model.refsFor(layout.model.LegendSheet, &ids) catch &.{} } }},
         }}) catch {};
     } else |_| {}
     doc.state.context = .{ .sheet = ids[0] };
@@ -1476,7 +1476,7 @@ pub fn loadHexTilesSample() void {
         const path = std.fmt.bufPrint(&pb, "examples/terrain/{s}.png", .{n}) catch continue;
         const ii = canvas_images.importImageNow(path) orelse continue;
         const im = m.image_files.items[ii].*;
-        styles[made] = app.act(.addFillStyle, .{n, layout.model.FillStyle{ .color = im.tint, .pattern = .{ .image = .{ .image = im.id, .bleed = layout.model.measure.mm(1.5) } } }}) catch continue;
+        styles[made] = app.act(.addFillStyle, .{n, layout.model.FillStyle{ .color = im.tint, .pattern = .{ .image = .{ .image = doc.state.model.refFor(layout.model.ImageFile, im.id), .bleed = layout.model.measure.mm(1.5) } } }}) catch continue;
         made += 1;
     }
     if (made == 0) return app.tell("The sample's images (examples/terrain/) were not found: run it from the repository's root. ");
@@ -2090,7 +2090,7 @@ pub fn loadMoneySample() void {
     if (app.act(.addProcess, .{layout.model.process.builtin("Generic office inkjet printer").?})) |printer| {
         if (!app.starter_unfinished) _ = app.act(.addPlan, .{manufacture.Plan{
             .name = "Print the money",
-            .operations = &.{.{ .name = "Print", .process = doc.state.model.refFor(layout.model.Process, printer), .impose = .{ .sheets = &.{id}, .method = .guillotine } }},
+            .operations = &.{.{ .name = "Print", .process = doc.state.model.refFor(layout.model.Process, printer), .impose = .{ .sheets = &.{doc.state.model.refFor(layout.model.LegendSheet, id)}, .method = .guillotine } }},
         }}) catch {};
     } else |_| {}
     doc.state.context = .{ .sheet = id };

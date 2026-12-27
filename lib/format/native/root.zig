@@ -64,13 +64,16 @@ pub const model_block = "MODL".*;
 /// are not read (no migration was wanted).
 /// 8: objects say their numbers in the document, and what an older Graven
 /// kept of a newer one's file is in the entries (2026-12-26).
-pub const model_version: u16 = 8;
+/// 9: what names another object of the document refers to it (fills' and
+/// inks' styles, pictures' images, builders, bindings, plans' sheets and
+/// panels), not by its ID; the title is the document's (2026-12-27).
+pub const model_version: u16 = 9;
 /// The oldest version read.
 pub const oldest_model_version: u16 = 7;
 /// The oldest model version a reader must have for this one's files:
 /// raised only by a change older readers would get wrong (they keep what
 /// they do not know and write it back).
-pub const reads_from_model_version: u16 = 8;
+pub const reads_from_model_version: u16 = 9;
 
 pub const Error = Allocator.Error || error{ BadFile, BadChecksum, Truncated, UnknownTag, NoModel, TooNew, TooOld, BadProgram, UnknownAction };
 
@@ -374,7 +377,7 @@ pub fn finishDecoded(m: *model.Model) Error!void {
     for (m.sheets.items) |sh| if (sh.legacy_build) |b| {
         sh.legacy_build = null;
         if (m.generatorOf(sh.id) != null) continue;
-        _ = try m.adopt("generators", .{ .id = m.newId(), .sheet = m.refFor(model.LegendSheet, sh.id), .build = b });
+        _ = try m.adopt("generators", .{ .id = m.newId(), .sheet = m.refFor(model.LegendSheet, sh.id), .build = .{ .prototype = m.protoRef(b.prototype), .flow = m.refFor(model.Flow, b.flow), .quantity = b.quantity } });
         m.upgraded = true;
     };
     // Legend and text sheets (before 20 Dec): their rows' links made

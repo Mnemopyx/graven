@@ -202,6 +202,18 @@ The saved form of the models now on core is meant to last. For Spaces from 2026-
 
 Mnemopyx approved file metadata like Inkscape's, FreeCAD's and 3MF's. `Model.metadata` (`Metadata`) holds a title, a description, authors, contributors, a licence (an SPDX identifier or a name, plus an optional URL), keywords, created and modified dates (Unix seconds) and the Graven that saved the file. It is saved in the `document` entry. A save stamps the dates and the application, as an undoable `setMetadata`. Settings › Project edits the rest. 3MF exports carry it under 3MF's names: Title, Designer (the authors), Description, LicenseTerms, CreationDate and ModificationDate. Empty fields are not written, so exports of documents without metadata are unchanged.
 
+The title and description are kept here and nowhere else (2026-12-27). The archive's manifest repeats them, written from here on every save, so a list of files can show them without reading the document (`archive.readMeta`). Before, the manifest's were set apart (`graven describe`, the start screen) and could differ from the ones in Settings; a file from then gives the document its manifest's where it has none.
+
+## What names an object refers to it (2026-12-27)
+
+Mnemopyx, 2026-12-27: "We'll finish the file format." Model version 9 (versions 7 and 8 open; earlier Gravens refuse 9, as they would draw it without its fills).
+
+- **Objects, no longer values in lists:** groups, generated objects, insets, images and panel art (`space_list.child_classes`). A list of them holds pointers: take a copy with `.*`, and move one to another list with `takeObject` and `appendObject`, so what refers to it still does.
+- **References, no longer IDs:** a fill's and an ink's style, a picture's image, a builder's prototype and flow (`Generator.Build`), a binding's target (`BoundTo`), a plan's sheets and panels, the sketch a prototype's is copied from, a sort's prototype. Files with IDs there are read into references by gom4z.
+- **Actions still name objects by ID** (`BindTarget`, `SheetBuild`), as their arguments are recorded; `Model.boundTo`, `refFor` and `refsFor` make references of them.
+- **An object removed is let go:** `Model.dropRefs(id)` makes every reference to it none, and takes it out of lists of references; `removeStyle` moves them to the other style. A reference left would keep the object, unseen, and files would save it. Whatever removes an object that others may refer to calls it.
+- **Still IDs:** rows, columns and flow items (they are values in lists), and a sketch connection's style (zparades' own field, which knows nothing of Graven).
+
 ## Everything saved through gom4z (step 5, built 2026-12-21)
 
 Mnemopyx's goal (20 Dec): everything in the GOM tree legit serializable GOM objects, the native reflection writer gone. Done 21 Dec:

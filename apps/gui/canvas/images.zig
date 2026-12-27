@@ -395,7 +395,7 @@ const Keep = struct {
             .browser => doc.state.context = .{ .image_file = ii },
             .fill => |id| {
                 var st = m.fill_styles.items[m.fillStyleIndex(id) orelse return].*;
-                const image = m.image_files.items[ii].id;
+                const image = m.refFor(layout.model.ImageFile, m.image_files.items[ii].id);
                 // (Painted with an image already, it keeps how that was placed.)
                 if (st.pattern == .image) st.pattern.image.image = image else st.pattern = .{ .image = .{ .image = image } };
                 _ = app.act(.setFillStyle, .{ id, st }) catch {};
@@ -465,7 +465,7 @@ fn formatOf(bytes: []const u8) layout.model.ImageFormat {
 pub fn imageAt(space: usize, index: usize) ?layout.model.Image {
     if (space >= doc.state.model.spaces.items.len) return null;
     const list = doc.state.model.spaces.items[space].images.items;
-    return if (index < list.len) list[index] else null;
+    return if (index < list.len) list[index].* else null;
 }
 
 /// The images of space `space` on layer `layer`, at their physical size,

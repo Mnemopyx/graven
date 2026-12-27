@@ -3896,7 +3896,7 @@ pub fn exportMesh(path_in: []const u8) void {
     // Generated objects' solids, copied (OCCT keeps their meshes in them):
     // their extensions run here.
     if (w.src == .space) if (m.spaceIndex(w.src.space)) |si| for (m.spaces.items[si].generated.items) |g| {
-        const gc = gen_objects.genCache(g) orelse continue;
+        const gc = gen_objects.genCache(g.*) orelse continue;
         const own = occt3d.translate(gc.solid orelse continue, .{ 0, 0, 0 }) catch continue;
         const cl = gc.colour.color;
         const name = w.arena.allocator().dupe(u8, doc.state.model.nameOf(g)) catch "";
@@ -4356,10 +4356,8 @@ fn selfContained(arena: *std.heap.ArenaAllocator) !SelfContained {
     const a = arena.allocator();
     const refs = try a.alloc([]const u8, doc.state.model.references3d.items.len);
     for (doc.state.model.references3d.items, refs) |r, *f| f.* = try a.dupe(u8, mesh_jobs.refPath(a, r.path));
-    const title = try a.dupe(u8, doc.hist.title);
-    const description = try a.dupe(u8, doc.hist.description);
     const work = try a.dupe(u8, work_folder.path(a));
-    return .{ .from = try .take(), .refs = refs, .title = title, .description = description, .work = work, .arena = arena.* };
+    return .{ .from = try .take(), .refs = refs, .work = work, .arena = arena.* };
 }
 
 const SelfContained = struct {
@@ -4367,8 +4365,6 @@ const SelfContained = struct {
     from: files.Document,
     /// The 3D references' files, by index.
     refs: []const []const u8,
-    title: []const u8,
-    description: []const u8,
     work: []const u8,
     missing: usize = 0,
 
@@ -4382,7 +4378,7 @@ const SelfContained = struct {
             f.path = "";
             f.sha256 = "";
         };
-        for (m.spaces.items) |sp| for (sp.images.items) |*im| if (im.path.len > 0) {
+        for (m.spaces.items) |sp| for (sp.images.items) |im| if (im.path.len > 0) {
             im.data = w.linked(im.data, im.sha256);
             im.path = "";
             im.sha256 = "";
@@ -4404,7 +4400,6 @@ const SelfContained = struct {
         var h = history.History.init(gpa);
         defer h.deinit();
         try h.reset(m);
-        try h.setMeta(w.title, w.description);
         const out = try history.archiveBytes(&h, m, gpa);
         defer gpa.free(out);
         try j.t.at("saving the part's copy");
@@ -5790,7 +5785,7 @@ fn placeGenerated(index: usize) void {
     var buf: [2048]u8 = undefined;
     const args = wasm_widgets.currentArgs(&buf, index, 0) orelse return;
     var right: ?f64 = null;
-    for (doc.state.model.spaces.items[ci].generated.items) |g| if (gen_objects.genCache(g)) |gc| {
+    for (doc.state.model.spaces.items[ci].generated.items) |g| if (gen_objects.genCache(g.*)) |gc| {
         right = @max(right orelse -std.math.inf(f64), g.at.x + gc.box.x1);
     };
     const x = &wasm_widgets.exts[index];
@@ -5865,13 +5860,13 @@ pub var space_keys: [8]struct { si: usize = std.math.maxInt(usize), rev: u64 = 0
 /// the chosen one marked.
 pub fn drawGenerated(area: dvui.Rect.Physical, space: usize) void {
     for (doc.state.model.spaces.items[space].generated.items) |g| {
-        const gc = gen_objects.genCache(g) orelse continue;
+        const gc = gen_objects.genCache(g.*) orelse continue;
         manufacture_view.drawMeshTop(area, gc.top, g.at, 0, gc.colour.color);
         const sel = switch (doc.state.context) {
             .generated => |id| id == g.id,
             else => false,
         };
-        if (sel) canvas_tracks.marchingBox(area, gen_objects.genBox(g, gc), canvas_colours.now.selected, 2 * dvui.windowNaturalScale());
+        if (sel) canvas_tracks.marchingBox(area, gen_objects.genBox(g.*, gc), canvas_colours.now.selected, 2 * dvui.windowNaturalScale());
     }
 }
 
@@ -8733,8 +8728,8 @@ pub fn bedEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) void {
     if (tcheckbox(@src(), &on, "Lay pieces out on the bed", .{ .id_extra = n0 })) {
         const n = manufacture_view.planCopy(p);
         @constCast(n.operations)[k].bed = if (on) bl: {
-            var ids: std.ArrayList(ObjectId) = .empty;
-            for (m.sheets.items) |sh| if (m.buildOf(sh.id) != null) ids.append(ar, sh.id) catch {};
+            var ids: std.ArrayList(layout.space_list.RefOf(layout.model.LegendSheet)) = .empty;
+            for (m.sheets.items) |sh| if (m.buildOf(sh.id) != null) ids.append(ar, layout.space_list.refTo(layout.model.LegendSheet, sh)) catch {};
             break :bl manufacture.BedLayout{ .sheets = ids.items };
         } else null;
         act(.setPlan, .{ id, n }) catch {};
@@ -8745,11 +8740,13 @@ pub fn bedEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) void {
     var changed = false;
     for (m.sheets.items, 0..) |sh, j| {
         if (m.buildOf(sh.id) == null) continue;
-        var in = std.mem.indexOfScalar(ObjectId, bl.sheets, sh.id) != null;
+        var in = for (bl.sheets) |sid| {
+            if (layout.model.refId(sid) == sh.id) break true;
+        } else false;
         if (tcheckbox(@src(), &in, sh.name, .{ .id_extra = n0 + 1 + j })) {
-            var ids: std.ArrayList(ObjectId) = .empty;
-            for (bl.sheets) |sid| if (sid != sh.id) ids.append(ar, sid) catch {};
-            if (in) ids.append(ar, sh.id) catch {};
+            var ids: std.ArrayList(layout.space_list.RefOf(layout.model.LegendSheet)) = .empty;
+            for (bl.sheets) |sid| if (layout.model.refId(sid) != sh.id) ids.append(ar, sid) catch {};
+            if (in) ids.append(ar, layout.space_list.refTo(layout.model.LegendSheet, sh)) catch {};
             next.sheets = ids.items;
             changed = true;
         }
@@ -15022,10 +15019,10 @@ fn tileSketch(parent: Parent, tile: TileId) struct { sketch: ?usize = null, grid
         const st = g.stamps.items[m.stampIndex(parent, gi, refId(inst.stamp)) orelse continue];
         if (st.sketch.obj() != null) return .{ .sketch = m.sketchIndex(refId(st.sketch)), .grid = gi, .params = st.params };
         const proto = m.proto(m.tileConst(tile).protoId());
-        return .{ .sketch = if (proto.sketch) |ps| m.sketchIndex(ps.from) else null, .grid = gi };
+        return .{ .sketch = if (proto.sketch) |ps| m.sketchIndex(refId(ps.from)) else null, .grid = gi };
     };
     const proto = m.proto(m.tileConst(tile).protoId());
-    return .{ .sketch = if (proto.sketch) |ps| m.sketchIndex(ps.from) else null };
+    return .{ .sketch = if (proto.sketch) |ps| m.sketchIndex(refId(ps.from)) else null };
 }
 
 /// Why a sketch gives no shape, in words, with what it was solved for.

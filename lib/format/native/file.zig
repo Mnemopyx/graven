@@ -90,10 +90,6 @@ pub const Segment = struct {
     /// is never written over (no save, no autosave), only saved as another
     /// file. Opening takes the last intact segment's.
     read_only: bool = false,
-    /// The file's title and description, for lists of files (the start
-    /// screen's examples). Opening takes the last intact segment's.
-    title: []const u8 = "",
-    description: []const u8 = "",
 };
 
 /// A file's metadata, as its last intact segment holds it.
@@ -180,7 +176,7 @@ pub const WriteError = Error;
 
 fn appendSegment(gpa: Allocator, out: *std.ArrayList(u8), previous: u32, who: Writer, now: i64, first: usize, entries: []const Entry, log_len: usize, saved: bool, views: []const u8, h: *const History) Allocator.Error!u32 {
     const at = out.items.len;
-    const seg: Segment = .{ .writer = who.id, .device = who.device, .time = now, .tool = who.tool, .first = first, .entries = entries, .views = views, .read_only = h.read_only, .title = h.title, .description = h.description };
+    const seg: Segment = .{ .writer = who.id, .device = who.device, .time = now, .tool = who.tool, .first = first, .entries = entries, .views = views, .read_only = h.read_only };
     const payload = try native.encodeValue(gpa, Segment, seg);
     defer gpa.free(payload);
     try native.appendBlock(gpa, out, segment_block, segment_version, payload);
@@ -322,7 +318,7 @@ pub fn openFile(gpa: Allocator, bytes: []const u8) Error!Opened {
             h.log.shrinkRetainingCapacity(@intCast(seg.first));
             try h.log.appendSlice(gpa, seg.entries);
             if (seg.views.len > 0) views = seg.views;
-            meta = .{ .read_only = seg.read_only, .title = seg.title, .description = seg.description };
+            meta = .{ .read_only = seg.read_only };
             pending = null;
             previous = native.checksum(b.payload);
             if (t.saved) {
@@ -343,6 +339,12 @@ pub fn openFile(gpa: Allocator, bytes: []const u8) Error!Opened {
     // An older kind of file brought up to date: its checkpoint written
     // again, so undo starts from it (what the upgrade made, IDs among it,
     // is made once).
+    // Its title and description were its segments' (before 27 Dec 2026).
+    if (readMeta(a, bytes)) |was| {
+        const had = m.metadata;
+        try m.titleFrom(was.title, was.description);
+        if (m.metadata.title.len != had.title.len or m.metadata.description.len != had.description.len) m.upgraded = true;
+    }
     if (m.upgraded) {
         gpa.free(h.checkpoint);
         h.checkpoint = try native.encode(gpa, &m);
@@ -357,7 +359,6 @@ pub fn openFile(gpa: Allocator, bytes: []const u8) Error!Opened {
     h.next_step = max_step + 1;
     h.saved = .{ .len = saved_log.len, .last = if (saved_log.len > 0) saved_log[saved_log.len - 1].step else 0 };
     h.read_only = meta.read_only;
-    try h.setMeta(meta.title, meta.description);
     return .{ .model = m, .history = h, .damaged = damaged, .unsaved = unsaved, .saved_log = saved_log, .views = views };
 }
 
@@ -387,7 +388,6 @@ fn openArchive(gpa: Allocator, bytes: []const u8) Error!Opened {
     h.next_step = 1;
     h.markSaved();
     h.read_only = r.meta.read_only;
-    try h.setMeta(r.meta.title, r.meta.description);
     // (Before `h` is copied: its arena grows.)
     const views = try h.arena.allocator().dupe(u8, r.views);
     return .{ .model = m, .history = h, .views = views };
@@ -396,7 +396,7 @@ fn openArchive(gpa: Allocator, bytes: []const u8) Error!Opened {
 /// The document as an archive, as it stands now (the model, its history's
 /// metadata, the app's views): what Save writes. From `gpa`.
 pub fn archiveBytes(h: *const History, m: *const Model, gpa: Allocator) Allocator.Error![]u8 {
-    return archive.write(gpa, m, .{ .read_only = h.read_only, .title = h.title, .description = h.description }, h.views);
+    return archive.write(gpa, m, .{ .read_only = h.read_only }, h.views);
 }
 
 const test_writer: Writer = .{ .id = @splat(7), .device = "test", .tool = "test" };
@@ -671,7 +671,7 @@ test "a read-only file says so when opened; a file with no flag is writable" {
     try testing.expect(o.history.read_only);
 }
 
-test "a file's title and description: written with its segments, read back, and read without the model" {
+test "a file's title and description: the document's, and read without the model" {
     const gpa = testing.allocator;
     var m: Model = .init(gpa);
     defer m.deinit();
@@ -679,15 +679,15 @@ test "a file's title and description: written with its segments, read back, and 
     defer h.deinit();
     try h.reset(&m);
     _ = try h.do(&m, .startCanvas, .{.mm});
-    try h.setMeta("Eddy", "A 6 HP Eurorack panel");
+    _ = try h.do(&m, .setMetadata, .{.{ .title = "Eddy", .description = "A 6 HP Eurorack panel" }});
     h.read_only = true;
-    const w = try prepareWrite(&h, gpa, test_writer, 1, .save);
+    const w = try archiveBytes(&h, &m, gpa);
     defer gpa.free(w);
     var o = try openFile(gpa, w);
     defer o.model.deinit();
     defer o.history.deinit();
-    try testing.expectEqualStrings("Eddy", o.history.title);
-    try testing.expectEqualStrings("A 6 HP Eurorack panel", o.history.description);
+    try testing.expectEqualStrings("Eddy", o.model.metadata.title);
+    try testing.expectEqualStrings("A 6 HP Eurorack panel", o.model.metadata.description);
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const meta = readMeta(arena.allocator(), w).?;

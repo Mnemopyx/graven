@@ -122,8 +122,6 @@ fn begin(asked: Asked, same: bool) !void {
         const what: saving.Save = .{
             .meta = .{
                 .read_only = same and doc.hist.read_only,
-                .title = try a.dupe(u8, doc.hist.title),
-                .description = try a.dupe(u8, doc.hist.description),
             },
             .views = try a.dupe(u8, doc.hist.views),
             .path = try a.dupe(u8, mine.r.path),

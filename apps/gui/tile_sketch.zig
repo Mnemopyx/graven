@@ -49,7 +49,7 @@ pub fn prototypeSketch(id: layout.model.PrototypeId) void {
     app.heading("{s}", .{"Drawn from a sketch"}, 8400);
     if (proto.sketch) |ps| {
         // Its copy: where it came from, and how it sits on its tiles.
-        const from_ref: ?usize = doc.state.model.sketchIndex(ps.from);
+        const from_ref: ?usize = doc.state.model.sketchIndex(layout.model.refId(ps.from));
         const from_name: []const u8 = if (from_ref) |fi| doc.state.model.nameOf(doc.state.model.sketches.items[fi]) else "a sketch since removed";
         app.propText("Copy of", "{s}", .{from_name}, 8401);
         app.propText("Width from", "{s}", .{if (ps.width_param.len == 0) "none: one size" else ps.width_param}, 8402);

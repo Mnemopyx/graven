@@ -1856,6 +1856,12 @@ Mnemopyx, 2026-12-26: the engine "is treated as code not data and therefore not 
 
 Mended with it: `castle-check` did not compile since row 1 became an ordinary row. The GUI tests' `api.act` does an action as the app does: an edit a test makes on the model itself is lost when undo replays.
 
+## The file format finished (2026-12-27)
+
+Mnemopyx, 2026-12-27: "Okay. We'll finish the file format." Groups, generated objects, insets, images and panel art are objects; what names one of them, or a style, image, sketch, sheet, panel or prototype, refers to it; the title is kept once ([data-model.md](data-model.md), "What names an object refers to it"). Model version 9. Checked: 16 files saved by the Graven before (the examples, and samples with builders, bindings, dials and plans) lose no link and export the same.
+
+Mended with it: deleting a style moved only the users that named it by ID; text, paragraphs and tables have referred to their styles since 20 December, and kept the deleted one. And a sketch applied to a tile prototype for the first time could be placed from its tiles' centres, half a tile off (`applySketch` read whether it was centred from the value it was writing); a file saved with that has "Placed from" to set back in the prototype's Properties.
+
 ## Faults mended before the inconsistencies (2026-12-26)
 
 Mnemopyx, 2026-12-26: "So we start by fixing what we consider broken now and then move on to fixing inconsistencies."

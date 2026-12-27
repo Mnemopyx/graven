@@ -286,8 +286,8 @@ fn imposeEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) void {
         const n = planCopy(p);
         @constCast(n.operations)[k].impose = if (on) imp: {
             // Every build sheet to start with.
-            var ids: std.ArrayList(ObjectId) = .empty;
-            for (m.sheets.items) |sh| if (m.buildOf(sh.id) != null) ids.append(ar, sh.id) catch {};
+            var ids: std.ArrayList(layout.space_list.RefOf(layout.model.LegendSheet)) = .empty;
+            for (m.sheets.items) |sh| if (m.buildOf(sh.id) != null) ids.append(ar, layout.space_list.refTo(layout.model.LegendSheet, sh)) catch {};
             break :imp manufacture.Imposition{ .sheets = ids.items };
         } else null;
         app.act(.setPlan, .{ id, n }) catch {};
@@ -300,12 +300,12 @@ fn imposeEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) void {
     for (m.sheets.items, 0..) |sh, j| {
         if (m.buildOf(sh.id) == null) continue;
         var in = for (imp.sheets) |sid| {
-            if (sid == sh.id) break true;
+            if (layout.model.refId(sid) == sh.id) break true;
         } else false;
         if (app.tcheckbox(@src(), &in, sh.name, .{ .id_extra = n0 + 1 + j })) {
-            var ids: std.ArrayList(ObjectId) = .empty;
-            for (imp.sheets) |sid| if (sid != sh.id) ids.append(ar, sid) catch {};
-            if (in) ids.append(ar, sh.id) catch {};
+            var ids: std.ArrayList(layout.space_list.RefOf(layout.model.LegendSheet)) = .empty;
+            for (imp.sheets) |sid| if (layout.model.refId(sid) != sh.id) ids.append(ar, sid) catch {};
+            if (in) ids.append(ar, layout.space_list.refTo(layout.model.LegendSheet, sh)) catch {};
             next.sheets = ids.items;
             changed = true;
         }
@@ -314,13 +314,13 @@ fn imposeEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) void {
     for (m.panels.items, 0..) |pn, j| {
         if (!pn.promoted) continue;
         var in = for (imp.panels) |pid| {
-            if (pid == pn.id) break true;
+            if (layout.model.refId(pid) == pn.id) break true;
         } else false;
         const label = std.fmt.allocPrint(ar, "Whole: {s}", .{doc.state.model.nameOf(pn)}) catch continue;
         if (app.tcheckbox(@src(), &in, label, .{ .id_extra = n0 + 3000 + j })) {
-            var ids: std.ArrayList(ObjectId) = .empty;
-            for (imp.panels) |pid| if (pid != pn.id) ids.append(ar, pid) catch {};
-            if (in) ids.append(ar, pn.id) catch {};
+            var ids: std.ArrayList(layout.space_list.RefOf(layout.model.Panel)) = .empty;
+            for (imp.panels) |pid| if (layout.model.refId(pid) != pn.id) ids.append(ar, pid) catch {};
+            if (in) ids.append(ar, layout.space_list.refTo(layout.model.Panel, pn)) catch {};
             next.panels = ids.items;
             changed = true;
         }

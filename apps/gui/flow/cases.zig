@@ -175,7 +175,7 @@ pub fn insertSort(sort: layout.model.Sort) void {
         .sort = switch (sort) {
             .text => unreachable,
             .tile => |t| .{ .tile = .{
-                .prototype = if (t.prototype) |p| (if (doc.state.model.protoIndex(p) != null) p else pal.prototype) else pal.prototype,
+                .prototype = if (layout.model.optId(t.prototype)) |p| (if (doc.state.model.protoIndex(p) != null) p else pal.prototype) else pal.prototype,
                 .size = switch (t.size) {
                     .units => |u| u,
                     .step => |k| if (k < pal.tile_count) pal.tiles[k] else return,

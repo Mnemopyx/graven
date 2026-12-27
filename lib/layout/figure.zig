@@ -70,7 +70,7 @@ pub const Pattern = union(enum) {
 
     pub const Image = struct {
         /// The image (`Model.image_files`).
-        image: @import("model.zig").ObjectId,
+        image: @import("space_list.zig").RefOf(@import("model.zig").ImageFile),
         /// How far past the area's edge it is printed, mm, so that it
         /// reaches the cut edge however the cut and the print register.
         bleed: measure.Length = measure.mm(2),
@@ -102,7 +102,7 @@ pub const Fill = struct {
     /// `sketch.pieces`).
     pieces: []const Piece = &.{},
     /// Its fill style (`Model.fill_styles`).
-    style: @import("model.zig").ObjectId,
+    style: @import("space_list.zig").RefOf(@import("model.zig").FillStyle) = .{},
     enclosed: bool = false,
     /// Or a tessellation's cell (the owner, 2026-11-30: a tile's own
     /// image): its boundary is that cell's, whatever the tessellation's
@@ -126,7 +126,7 @@ pub const Ink = struct {
     from: ?@import("zparades_sketch").PointRef = null,
     to: ?@import("zparades_sketch").PointRef = null,
     /// Its stroke style (`Model.stroke_styles`).
-    style: @import("model.zig").ObjectId,
+    style: @import("space_list.zig").RefOf(@import("model.zig").StrokeStyle),
 
     pub fn piece(k: Ink) Piece {
         return .{ .geom = k.geom, .part = k.part, .from = k.from, .to = k.to };

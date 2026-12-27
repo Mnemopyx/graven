@@ -142,14 +142,14 @@ fn lengthText(buf: []u8, l: layout.model.Length) []const u8 {
 pub fn extentHook(m: *const layout.model.Model, space: usize, uid: CoreId) ?geom.Box {
     if (m != &doc.state.model or space >= m.spaces.items.len) return null;
     const sp = m.spaces.items[space].*;
-    for (sp.views.items) |sv| if (sv.id == uid) return canvas_insets.insetBox(sv);
+    for (sp.views.items) |sv| if (sv.id == uid) return canvas_insets.insetBox(sv.*);
     for (sp.sketch_views.items) |v| if (v.id == uid) {
         const si = m.sketchIndex(refId(v.sketch)) orelse return null;
         return app.sketchUseBox(si, doc.state.model.posOf(v));
     };
     for (sp.generated.items) |g| if (g.id == uid) {
         const gc = gen_objects.gen_cache.getPtr(g.id) orelse return null;
-        return gen_objects.genBox(g, gc);
+        return gen_objects.genBox(g.*, gc);
     };
     return null;
 }

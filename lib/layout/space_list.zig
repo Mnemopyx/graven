@@ -164,6 +164,11 @@ pub const child_classes = .{
     ItemClass(model.FigurePlace, "FigurePlace"),
     ItemClass(model.SketchInset, "SketchInset"),
     ItemClass(model.Guide, "Guide"),
+    ItemClass(model.Group, "Group"),
+    ItemClass(model.Generated, "Generated"),
+    ItemClass(model.Inset, "Inset"),
+    ItemClass(model.Image, "Image"),
+    ItemClass(model.PanelArt, "PanelArt"),
 };
 
 /// Classes older files hold that the model no longer keeps: read, then
@@ -245,6 +250,25 @@ pub fn Children(comptime T: type) type {
             var l = self.list();
             try l.insert(al, i, p);
             self.set(l);
+        }
+        /// Object data `p` (one made, or taken out of another list by
+        /// `takeObject`) at `i`.
+        pub fn insertObject(self: *Self, al: Allocator, i: usize, p: *T) Allocator.Error!void {
+            var l = self.list();
+            try l.insert(al, i, p);
+            self.set(l);
+        }
+        /// New objects holding `vs`, in order, from `i` on.
+        pub fn insertSlice(self: *Self, al: Allocator, i: usize, vs: []const T) Allocator.Error!void {
+            for (vs, 0..) |v, k| try self.insert(al, i + k, v);
+        }
+        /// Takes item `i` out as it is, to go into another list: the same
+        /// object, so references to it hold.
+        pub fn takeObject(self: *Self, i: usize) *T {
+            var l = self.list();
+            const p = l.orderedRemove(i);
+            self.set(l);
+            return p;
         }
         /// Takes item `i` out, giving its value (its object stays in the
         /// arena: references to it still read it).
@@ -421,10 +445,17 @@ pub fn isKindClass(comptime C: type) bool {
 
 /// What a reference `RefOf(T)` refers to: `T`.
 pub fn DataOfRef(comptime R: type) type {
+    if (ItemOfRef(R)) |T| return T;
+    @compileError("not a reference to an item or a space: " ++ @typeName(R));
+}
+
+/// The same; null for a reference to something inside an item (a
+/// formula, a sketch's parts).
+pub fn ItemOfRef(comptime R: type) ?type {
     const C = R.Target;
     if (@hasDecl(C, "Data")) return C.Data;
     inline for (comptime std.enums.values(Kind)) |k| if (PartOf(k) == C) return Data(k);
-    @compileError("not a reference to an item or a space");
+    return null;
 }
 
 /// Whether values of `T` live in objects (a space's or an item's data).

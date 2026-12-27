@@ -129,7 +129,7 @@ const canvas_layers = @import("layers.zig");
 pub fn insetAt(space: usize, index: usize) ?layout.model.Inset {
     if (space >= doc.state.model.spaces.items.len) return null;
     const list = doc.state.model.spaces.items[space].views.items;
-    return if (index < list.len) list[index] else null;
+    return if (index < list.len) list[index].* else null;
 }
 
 /// What a view shows, in its source's coordinates: its window, else the
@@ -186,7 +186,7 @@ pub fn extentsOf(space: usize, depth: usize) geom.Box {
     if (depth < app.view_depth and space < doc.state.model.spaces.items.len) for (doc.state.model.spaces.items[space].views.items) |sv| {
         const src = doc.state.model.spaceIndex(refId(sv.source)) orelse continue;
         if (sv.window == null and doc.state.model.spaces.items[src].bound == null and extentsOf(src, depth + 1).isEmpty()) continue;
-        b = b.join(withNameRoom(insetBox(sv)));
+        b = b.join(withNameRoom(insetBox(sv.*)));
     };
     return b;
 }
@@ -201,10 +201,10 @@ pub fn drawViews(area: dvui.Rect.Physical, host: usize, depth: usize, layer: lay
     const base = doc.state.model.spaces.items[host].baseLayer();
     for (doc.state.model.spaces.items[host].views.items, 0..) |sv, vi| {
         if ((if (doc.state.model.layerOf(host, sv.id) == .none) base else doc.state.model.layerOf(host, sv.id)) != layer) continue;
-        const hb = insetBox(sv);
+        const hb = insetBox(sv.*);
         const r = doc.state.view.rect(area, hb);
         r.fill(.square, .{ .color = .{ .color = canvas_colours.now.page.opacity(0.7) } });
-        const w = insetWindow(sv);
+        const w = insetWindow(sv.*);
         if (!w.isEmpty()) {
             const prev = doc.state.view;
             const prev_clip = dvui.clip(r);
@@ -261,7 +261,7 @@ pub fn viewUnder(at: geom.Point) ?app.Context {
     if (doc.shown_space >= doc.state.model.spaces.items.len) return null;
     var hit: ?app.Context = null;
     for (doc.state.model.spaces.items[doc.shown_space].views.items, 0..) |sv, vi| {
-        if (canvas_pick.contains(insetBox(sv), at) and canvas_layers.layerOpen(doc.shown_space, doc.state.model.layerOf(doc.shown_space, sv.id))) hit = .{ .view = .{ .space = doc.shown_space, .index = vi } };
+        if (canvas_pick.contains(insetBox(sv.*), at) and canvas_layers.layerOpen(doc.shown_space, doc.state.model.layerOf(doc.shown_space, sv.id))) hit = .{ .view = .{ .space = doc.shown_space, .index = vi } };
     }
     return hit;
 }

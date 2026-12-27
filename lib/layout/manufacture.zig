@@ -290,7 +290,7 @@ pub const Operation = struct {
 /// (its size and filament slots from the process profile), one 3MF a
 /// plate.
 pub const BedLayout = struct {
-    sheets: []const ObjectId = &.{},
+    sheets: []const @import("space_list.zig").RefOf(model.LegendSheet) = &.{},
     /// Kept clear round the bed's edge, and between copies, mm.
     margin: measure.Length = measure.mm(5),
     spacing: measure.Length = measure.mm(5),
@@ -390,7 +390,7 @@ pub const BackFlip = enum {
 /// A print operation's imposition (plan 5): the pieces of `sheets` (build
 /// sheets, in their rows' order, each row's copies) on media.
 pub const Imposition = struct {
-    sheets: []const ObjectId = &.{},
+    sheets: []const @import("space_list.zig").RefOf(model.LegendSheet) = &.{},
     media: Media = .{},
     landscape: bool = false,
     method: CutMethod = .scissors,
@@ -407,7 +407,7 @@ pub const Imposition = struct {
     /// Panels printed whole (plan 8: a board), tiled over as many sheets
     /// as they take where bigger than the media: split at their folds
     /// first, then evenly; tiles joined as `join` says.
-    panels: []const ObjectId = &.{},
+    panels: []const @import("space_list.zig").RefOf(model.Panel) = &.{},
     join: Join = .overlap,
     /// How far a tile reaches under its neighbour to the right and below,
     /// mm (`join` overlap).

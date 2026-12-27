@@ -398,7 +398,7 @@ fn faceShapes(a: Allocator, m: *const Model, labels: *Labels, pid: TileId, proto
             // and outlines, fills in its colour slots'
             // colours for this piece.
             if (got) |shapes| if (labels.sketchSolved(ps, m.tileConst(pid).params.items, pitch_box, images)) |sv| if (sv.sketch) |*solved_sk| {
-                const drawn = m.tileFigureShapes(a, solved_sk, ps.from, try m.tileColours(a, pid)) catch |err| switch (err) {
+                const drawn = m.tileFigureShapes(a, solved_sk, refId(ps.from), try m.tileColours(a, pid)) catch |err| switch (err) {
                     error.OutOfMemory => return error.OutOfMemory,
                     else => null,
                 };
@@ -2856,10 +2856,10 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
     var placed_art: std.ArrayList(PlacedArt) = .empty;
     var placed_rules: std.ArrayList(PlacedRule) = .empty;
     for (m.artIn(parent), 0..) |pa, ai| {
-        try placed_art.append(a, .{ .index = ai, .box = pa.box(), .shapes = (try m.figureInkMapped(a, pa)) orelse try art.transformShapes(a, pa.shapes, pa.matrix()), .cutout = pa.cutout });
+        try placed_art.append(a, .{ .index = ai, .box = pa.box(), .shapes = (try m.figureInkMapped(a, pa.*)) orelse try art.transformShapes(a, pa.shapes, pa.matrix()), .cutout = pa.cutout });
         bounds = bounds.join(pa.box());
         if (pa.wrap == .none) continue;
-        const k = try KeepOut.of(a, pa);
+        const k = try KeepOut.of(a, pa.*);
         try label_keepouts.append(a, k);
         if (pa.wrap_tracks) try keepouts.append(a, k);
     }
@@ -2921,7 +2921,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                 // tile's.
                 const stamp_sketch: ?model.PrototypeSketch = if (st.sketch.obj() != null) if (m.sketchIndex(refId(st.sketch))) |ski| s: {
                     const item = m.sketches.items[ski].*;
-                    break :s .{ .id = item.id, .from = item.id, .sketch = item.accepted orelse item.sketch, .width_param = "w", .height_param = "h", .offset = .{ .x = box.width() / 2, .y = box.height() / 2 }, .version = item.version };
+                    break :s .{ .id = item.id, .from = m.refFor(model.SketchItem, item.id), .sketch = item.accepted orelse item.sketch, .width_param = "w", .height_param = "h", .offset = .{ .x = box.width() / 2, .y = box.height() / 2 }, .version = item.version };
                 } else null else null;
                 const params: []const model.TileParam = if (stamp_sketch != null and st.params.len > 0) p: {
                     const both = try a.alloc(model.TileParam, st.params.len + t.params.items.len);
@@ -4971,6 +4971,7 @@ test "tiles drawn from a prototype's sketch, solved for each size; a size that d
     // Not the parameters it has: refused.
     try testing.expectError(error.NoSuchParameter, m.applySketch(key, si, "width", "h", .{ .x = 0, .y = 0 }));
     try m.applySketch(key, si, "w", "h", .{ .x = 0, .y = 0 });
+    try testing.expect(!m.proto(key).sketch.?.centred);
     const r = try m.addTracks(c, .{ .name = "row", .origin = .{ .x = 0, .y = 100 }, .prototype = key, .count = 1, .length = 6, .pitch = 19.05 });
     _ = try m.insertTile(c, r, 0, key, 1);
     _ = try m.insertTile(c, r, 1, key, 2);

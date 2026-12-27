@@ -639,7 +639,7 @@ pub fn imposed(a: Allocator, m: *const model.Model, imp: manufacture.Imposition,
         if (pt.spacer or pt.grid != null) continue;
         const made = m.tileConst(pt.id).made orelse continue;
         const sk = for (imp.sheets, 0..) |sid, k| {
-            if (sid == model.refId(made.sheet)) break k;
+            if (refId(sid) == refId(made.sheet)) break k;
         } else continue;
         const si = m.sheetIndex(refId(made.sheet)) orelse continue;
         const row = for (m.sheets.items[si].grid.items, 0..) |r, k| {
@@ -667,9 +667,9 @@ pub fn imposed(a: Allocator, m: *const model.Model, imp: manufacture.Imposition,
     // Panels printed whole (plan 8): tiled, split at their folds first.
     const pp = try a.alloc(?*const place.Placed, imp.panels.len);
     var whole: std.ArrayList(impose.PanelPiece) = .empty;
-    for (imp.panels, pp) |id, *slot| {
+    for (imp.panels, pp) |ref, *slot| {
         slot.* = null;
-        const pi = m.panelIndex(id) orelse {
+        const pi = m.panelIndex(refId(ref)) orelse {
             try whole.append(a, .{ .w = 0, .h = 0, .leaves = &.{} });
             continue;
         };
@@ -871,7 +871,7 @@ test "an imposed deck: each piece's text moved onto its cell, backs behind front
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
-    const im = try imposed(a, &m, .{ .sheets = &.{id} }, &.{&s}, &.{}, &.{});
+    const im = try imposed(a, &m, .{ .sheets = &.{m.refFor(model.LegendSheet, id)} }, &.{&s}, &.{}, &.{});
     try std.testing.expectEqual(2, im.pieces.len);
     try std.testing.expectEqual(1, im.sheets.len);
     const front = try sheetSide(a, im, 0, false);
@@ -973,7 +973,9 @@ pub fn bedOf(a: Allocator, m: *const model.Model, bl: manufacture.BedLayout, fdm
         const tile = m.tileConst(pt.id);
         if (tile.removed) continue;
         const made = tile.made orelse continue;
-        const sk = std.mem.indexOfScalar(model.ObjectId, bl.sheets, refId(made.sheet)) orelse continue;
+        const sk = for (bl.sheets, 0..) |x, k| {
+            if (refId(x) == refId(made.sheet)) break k;
+        } else continue;
         const si = m.sheetIndex(refId(made.sheet)) orelse continue;
         const sheet = m.sheets.items[si].*;
         const row = for (sheet.grid.items, 0..) |r, k| {

@@ -79,7 +79,7 @@ fn exactCut(view: usize, si: ?usize, ms: occt3d.Mesh, cut: section3d.Cut) ?struc
         if (one(a, &segs, k.solid, .{ k.at[0], k.at[1], 0 }, axis, cut.at, uv)) n += 1;
     }
     for (gens) |g| {
-        const gc = gen_objects.genCache(g) orelse continue;
+        const gc = gen_objects.genCache(g.*) orelse continue;
         const s = gc.solid orelse continue;
         if (one(a, &segs, s, .{ g.at.x, g.at.y, 0 }, axis, cut.at, uv)) n += 1;
     }

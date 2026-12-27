@@ -799,7 +799,7 @@ const handlers_prototype_sketch = [_]app.ButtonHandler{
         fn f(_: i32) void {
             const id = app.contextPrototype() orelse return;
             const ps = doc.state.model.proto(id).sketch orelse return;
-            const fr = doc.state.model.sketchIndex(ps.from) orelse return;
+            const fr = doc.state.model.sketchIndex(layout.model.refId(ps.from)) orelse return;
             app.act(.applySketch, .{ id, fr, ps.width_param, ps.height_param, ps.offset }) catch |err| {
                 app.tell(tile_sketch.applyError(err));
             };

@@ -162,7 +162,7 @@ pub fn fillStyleFields(fi: usize) void {
                 if (m.image_files.items.len == 0) {
                     prompts.askForImage(st.id);
                 } else {
-                    next.pattern = .{ .image = .{ .image = m.image_files.items[0].id } };
+                    next.pattern = .{ .image = .{ .image = layout.space_list.refTo(layout.model.ImageFile, m.image_files.items[0]) } };
                     changed = true;
                 }
             } else {
@@ -200,13 +200,13 @@ pub fn fillStyleFields(fi: usize) void {
             var ni = im;
             const inames = ar.alloc([]const u8, m.image_files.items.len) catch return;
             for (m.image_files.items, 0..) |f, i| inames[i] = f.name;
-            var ic: usize = m.imageFileIndex(im.image) orelse 0;
+            var ic: usize = m.imageFileIndex(refId(im.image)) orelse 0;
             {
                 var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8190 });
                 defer row.deinit();
                 app.propName("Image");
                 if (inames.len > 0 and app.tdropdown(@src(), inames, .{ .choice = &ic }, .{}, .{ .expand = .horizontal, .id_extra = 8190 })) {
-                    ni.image = m.image_files.items[ic].id;
+                    ni.image = layout.space_list.refTo(layout.model.ImageFile, m.image_files.items[ic]);
                     changed = true;
                 }
             }

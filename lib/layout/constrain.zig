@@ -357,7 +357,7 @@ fn place(m: *Model, loc: Loc, vertical: bool, o: f64, s: f64) void {
             m.setPlace(r.id, rat) catch {};
         },
         .art => {
-            const x = &p.art.items[loc.index];
+            const x = p.art.items[loc.index];
             // A figure's placement: its ink made again at the width (its
             // height follows, its proportions kept). A turned or skewed
             // placement's bounds scale with its ink, so the ink is made at
@@ -383,7 +383,7 @@ fn place(m: *Model, loc: Loc, vertical: bool, o: f64, s: f64) void {
             }
         },
         .image => {
-            const im = &m.spaces.items[loc.holder].images.items[loc.index];
+            const im = m.spaces.items[loc.holder].images.items[loc.index];
             var iat = m.posOf(im);
             if (vertical) {
                 iat.y = lo;

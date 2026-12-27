@@ -652,7 +652,7 @@ fn start(src: MeshSource, tolerance: f64) !void {
     if (src == .space) if (m.spaceIndex(src.space)) |si| {
         const sp = m.spaces.items[si];
         for (sp.generated.items) |g| {
-            const gc = gen_objects.genCache(g) orelse continue;
+            const gc = gen_objects.genCache(g.*) orelse continue;
             // (Its own copy: the object may be made again meanwhile.)
             var own: occt3d.Mesh = .{};
             try appendMesh(a, gc.mesh, .{ 0, 0 }, &own);

@@ -69,7 +69,7 @@ pub const TrackGround = struct {
         var keep: std.ArrayList(place.KeepOut) = .empty;
         for (m.artIn(parent)) |pa| {
             if (pa.wrap == .none or !pa.wrap_tracks) continue;
-            try keep.append(a, try place.KeepOut.of(a, pa));
+            try keep.append(a, try place.KeepOut.of(a, pa.*));
         }
         g.keepouts = keep.items;
         const regions_at = try a.alloc(@import("graven_geom").Point, regions.len);

@@ -39,7 +39,12 @@ pub const version: i64 = 3;
 pub const reads_from_version: i64 = 3;
 pub const tool = "Graven 0.1.0";
 
-/// What a file says about itself.
+/// What a file says about itself besides its document (`write`).
+pub const Written = struct { read_only: bool = false };
+
+/// What a file's manifest says: enough to list it by, the model unread.
+/// The title and description are the document's (`Model.metadata`),
+/// copied there on each write; nothing else sets them.
 pub const Meta = struct {
     read_only: bool = false,
     title: []const u8 = "",
@@ -90,9 +95,9 @@ pub fn entriesKey(gpa: Allocator, bytes: []const u8) ?[32]u8 {
     return h.finalResult();
 }
 
-/// The archive of model `m`, its metadata and the app's views (may be
+/// The archive of model `m`, whether it is read-only, and the app's views (may be
 /// empty), allocated from `gpa`.
-pub fn write(gpa: Allocator, m: *const model.Model, meta: Meta, views: []const u8) Allocator.Error![]u8 {
+pub fn write(gpa: Allocator, m: *const model.Model, meta: Written, views: []const u8) Allocator.Error![]u8 {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
@@ -112,7 +117,7 @@ pub fn write(gpa: Allocator, m: *const model.Model, meta: Meta, views: []const u
     const spaces = try a.alloc(*model.Space, m.spaces.items.len);
     for (m.spaces.items, spaces) |src, *dst| {
         var c = src.*;
-        c.images = try withoutBytes(model.Image, a, src.images.items, &assets);
+        c.images = try imagesWithoutBytes(a, src.images, &assets, &aliases);
         dst.* = space_list.dataOf(.canvas, try space_list.makeWith(.canvas, a, c));
         try aliases.append(a, .{ .original = space_list.objectOfData(model.Space, src), .copy = space_list.objectOfData(model.Space, dst.*) });
     }
@@ -129,8 +134,8 @@ pub fn write(gpa: Allocator, m: *const model.Model, meta: Meta, views: []const u
     try man.set("reads_from.model_version", .{ .integer = native.reads_from_model_version });
     try man.set("tool", .{ .string = tool });
     try man.set("read_only", .{ .boolean = meta.read_only });
-    try man.set("title", .{ .string = meta.title });
-    try man.set("description", .{ .string = meta.description });
+    try man.set("title", .{ .string = m.metadata.title });
+    try man.set("description", .{ .string = m.metadata.description });
     var files: std.ArrayList(zip.File) = .empty;
     try files.append(a, .{ .name = manifest_name, .data = "", .deflate = false });
     for (parts, 1..) |p, n| {
@@ -184,6 +189,12 @@ fn objectsWithoutBytes(comptime T: type, a: Allocator, items: []const *T, assets
     }
     plain = .empty;
     return .fromOwnedSlice(out);
+}
+
+/// The same for a space's images.
+fn imagesWithoutBytes(a: Allocator, images: space_list.Children(model.Image), assets: *std.StringArrayHashMapUnmanaged([]const u8), aliases: *std.ArrayList(native.Alias)) Allocator.Error!space_list.Children(model.Image) {
+    const l = try objectsWithoutBytes(model.Image, a, images.items, assets, aliases);
+    return .{ .items = l.items, .capacity = l.capacity };
 }
 
 /// Records naming an asset (`sha256`, no bytes) given its bytes from
@@ -310,6 +321,9 @@ pub fn read(gpa: Allocator, a: Allocator, bytes: []const u8) Error!Read {
         for (m.spaces.items) |sp| try withBytes(model.Image, ma, sp.images.items, &assets);
     }
     const meta = metaOf(&doc);
+    // A file from before 27 Dec 2026: its manifest's title and
+    // description were its own, the document's perhaps empty.
+    try m.titleFrom(meta.title, meta.description);
     return .{
         .model = m,
         .meta = .{ .read_only = meta.read_only, .title = try a.dupe(u8, meta.title), .description = try a.dupe(u8, meta.description) },
@@ -325,7 +339,8 @@ test "archive: a model written as an archive reads back the same" {
     _ = try m.addPanel("plate", 100, 60);
     _ = try m.addSketchSpace("Badge");
     _ = try m.giveIds(); // as history gives them after each action
-    const a1 = try write(gpa, &m, .{ .title = "Plate", .read_only = true }, "views!");
+    try m.setMetadata(.{ .title = "Plate" });
+    const a1 = try write(gpa, &m, .{ .read_only = true }, "views!");
     defer gpa.free(a1);
     try std.testing.expect(isArchive(a1));
     var arena: std.heap.ArenaAllocator = .init(gpa);
@@ -343,7 +358,7 @@ test "archive: a model written as an archive reads back the same" {
     defer gpa.free(e2);
     try std.testing.expectEqualSlices(u8, e1, e2);
     // Written again, the same bytes.
-    const a2 = try write(gpa, &r.model, .{ .title = "Plate", .read_only = true }, "views!");
+    const a2 = try write(gpa, &r.model, .{ .read_only = true }, "views!");
     defer gpa.free(a2);
     try std.testing.expectEqualSlices(u8, a1, a2);
     try std.testing.expectEqualStrings("Plate", readMeta(arena.allocator(), a1).?.title);
@@ -360,7 +375,7 @@ test "archive: a sheet's merges and kept ranges read back from its table's progr
     const al = m.arena.allocator();
     const kr: @import("graven_sheet").model.KeptRange = .{ .id = .fresh(), .kind = .cells, .a = .{ sh.trackAt(.rows, 1), sh.trackAt(.cols, 1) }, .b = .{ sh.trackAt(.rows, 3), sh.trackAt(.cols, 2) } };
     try sh.keepRange(al, kr);
-    const a1 = try write(gpa, &m, .{ .title = "Sheet" }, "");
+    const a1 = try write(gpa, &m, .{}, "");
     defer gpa.free(a1);
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
@@ -400,7 +415,7 @@ test "archive: what a newer Graven wrote and this one does not know is kept, sho
     const holo_entry = "holograms as a newer Graven writes them";
     m.kept_parts = &.{.{ .kind = "holograms", .id = 7, .bytes = holo_entry }};
 
-    const a1 = try write(gpa, &m, .{ .title = "Newer" }, "");
+    const a1 = try write(gpa, &m, .{}, "");
     defer gpa.free(a1);
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
@@ -421,7 +436,7 @@ test "archive: what a newer Graven wrote and this one does not know is kept, sho
     // Kept through an edit (the store reconciled) and written the same.
     try back.syncLogic();
     try std.testing.expectEqual(.unhandled, back.logic.s.kindOf(holo).?);
-    const a2 = try write(gpa, back, .{ .title = "Newer" }, "");
+    const a2 = try write(gpa, back, .{}, "");
     defer gpa.free(a2);
     try std.testing.expectEqualSlices(u8, a1, a2);
     // Moved by this one (as an older Graven moves an unhandled object),
@@ -461,7 +476,7 @@ test "archive: sheets saved through the Graven Object Model read back the same" 
     const kr: @import("graven_sheet").model.KeptRange = .{ .id = .fresh(), .kind = .cells, .a = .{ sh.trackAt(.rows, 1), sh.trackAt(.cols, 1) }, .b = .{ sh.trackAt(.rows, 3), sh.trackAt(.cols, 2) } };
     try sh.keepRange(m.arena.allocator(), kr);
     _ = try m.giveIds();
-    const a1 = try write(gpa, &m, .{ .title = "Sheets" }, "");
+    const a1 = try write(gpa, &m, .{}, "");
     defer gpa.free(a1);
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
@@ -483,7 +498,7 @@ test "archive: sheets saved through the Graven Object Model read back the same" 
     try std.testing.expectEqualStrings(m.sheetFormulaShown(m.sheetIndex(ws).?, 4, 1, &buf0).?, r.model.sheetFormulaShown(sx, 4, 1, &buf).?);
     try std.testing.expectEqualStrings("6", r.model.sheetFormulaShown(sx, 4, 1, &buf).?);
     // Written again, the same bytes.
-    const a2 = try write(gpa, &r.model, .{ .title = "Sheets" }, "");
+    const a2 = try write(gpa, &r.model, .{}, "");
     defer gpa.free(a2);
     try std.testing.expectEqualSlices(u8, a1, a2);
 }

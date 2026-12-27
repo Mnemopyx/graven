@@ -341,13 +341,6 @@ pub const History = struct {
     /// The app writes such a file only under another name, and that copy
     /// is not read-only.
     read_only: bool = false,
-    /// The file's title and description (the owner, 2026-12-04): metadata
-    /// beside the read-only flag, written with each segment and read back
-    /// from the last intact one, readable without opening the model
-    /// (`readMeta`). The start screen shows them for the examples. Owned
-    /// (`setMeta`).
-    title: []const u8 = "",
-    description: []const u8 = "",
     log: std.ArrayList(Entry) = .empty,
     /// Undone steps, the most recently undone last.
     redo: std.ArrayList(Entry) = .empty,
@@ -425,8 +418,6 @@ pub const History = struct {
             .checkpoint = h.checkpoint,
             .views = try a.dupe(u8, h.views),
             .read_only = h.read_only,
-            .title = try a.dupe(u8, h.title),
-            .description = try a.dupe(u8, h.description),
             .log = .fromOwnedSlice(try a.dupe(Entry, h.log.items)),
             .saved = h.saved,
             .saved_lost = h.saved_lost,
@@ -501,24 +492,12 @@ pub const History = struct {
     }
 
     pub fn deinit(h: *History) void {
-        h.gpa.free(h.title);
-        h.gpa.free(h.description);
         h.log.deinit(h.gpa);
         h.redo.deinit(h.gpa);
         h.replaceMemory(&.{}, undefined);
         h.* = undefined;
     }
 
-    /// Sets the file's title and description (copied).
-    pub fn setMeta(h: *History, title: []const u8, description: []const u8) Allocator.Error!void {
-        const t = try h.gpa.dupe(u8, title);
-        errdefer h.gpa.free(t);
-        const d = try h.gpa.dupe(u8, description);
-        h.gpa.free(h.title);
-        h.gpa.free(h.description);
-        h.title = t;
-        h.description = d;
-    }
 
     /// Starts afresh from `m` as it is now: no undo, no redo.
     /// What it holds is given core IDs first (`Model.giveIds`, random:

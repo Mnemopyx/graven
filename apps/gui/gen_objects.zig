@@ -32,8 +32,8 @@ pub fn generatedAt(p: geom.Point) ?ObjectId {
     var k = list.len;
     while (k > 0) {
         k -= 1;
-        const gc = genCache(list[k]) orelse continue;
-        if (canvas_pick.contains(genBox(list[k], gc), p)) return list[k].id;
+        const gc = genCache(list[k].*) orelse continue;
+        if (canvas_pick.contains(genBox(list[k].*, gc), p)) return list[k].id;
     }
     return null;
 }
@@ -552,7 +552,7 @@ fn projectSpace(si: usize, key: u64) void {
     var idx: std.ArrayList(usize) = .empty;
     var solids: std.ArrayList(*occt3d.Solid) = .empty;
     for (gens, 0..) |g, i| {
-        const b = genBase(g) orelse continue;
+        const b = genBase(g.*) orelse continue;
         const placed = occt3d.translate(b, .{ g.at.x, g.at.y, 0 }) catch continue;
         idx.append(a, i) catch return;
         solids.append(a, placed) catch return;
@@ -613,7 +613,7 @@ fn projectSpace(si: usize, key: u64) void {
         }
         defer for (pieces.items) |k| occt3d.freeSolid(k.solid);
         const gc = gen_cache.getPtr(g.id) orelse continue;
-        if (own) |o| _ = genFinish(gc, o, pieces.items, genColourFor(g));
+        if (own) |o| _ = genFinish(gc, o, pieces.items, genColourFor(g.*));
     }
 }
 

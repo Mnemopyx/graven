@@ -50,7 +50,7 @@ pub fn imageFileProperties(index: usize) void {
     if (f.source.len > 0) app.propText("From", "{s}", .{f.source}, 2);
     app.propText("Pixels", "{d} × {d}", .{ f.px_w, f.px_h }, 3);
     var uses: usize = 0;
-    for (doc.state.model.fill_styles.items) |st| if (st.pattern == .image and st.pattern.image.image == f.id) {
+    for (doc.state.model.fill_styles.items) |st| if (st.pattern == .image and layout.model.refId(st.pattern.image.image) == f.id) {
         uses += 1;
     };
     app.propText("Fill styles", "{d}", .{uses}, 4);

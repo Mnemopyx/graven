@@ -419,7 +419,7 @@ pub fn sectionCurves(a: std.mem.Allocator, id: ObjectId) []const []const geom.Po
         for (sl.mesh.solids) |k| one(a, &out, k.solid, .{ k.at[0], k.at[1], 0 }, p, n);
     };
     for (doc.state.model.spaces.items[si].generated.items) |g| {
-        const gc = gen_objects.genCache(g) orelse continue;
+        const gc = gen_objects.genCache(g.*) orelse continue;
         const s = gc.solid orelse continue;
         one(a, &out, s, .{ g.at.x, g.at.y, 0 }, p, n);
     }

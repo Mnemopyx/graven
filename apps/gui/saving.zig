@@ -21,7 +21,7 @@ pub const Lane = jobs.Lane(Work);
 pub const Save = struct {
     /// Its own copy; none once opened.
     doc: ?layout.native.Copy,
-    meta: layout.native.archive.Meta,
+    meta: layout.native.archive.Written,
     views: []const u8,
     path: []const u8,
     work_folder: []const u8,

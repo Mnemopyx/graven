@@ -667,8 +667,9 @@ fn dump(init: std.process.Init, path: []const u8, with_log: bool) !void {
     const w = &out.interface;
     // The document as it opens, unsaved steps included.
     if (doc.opened.history.read_only) try w.writeAll("read_only: true\n");
-    if (doc.opened.history.title.len > 0) try w.print("title: {s}\n", .{doc.opened.history.title});
-    if (doc.opened.history.description.len > 0) try w.print("description: {s}\n", .{doc.opened.history.description});
+    const md = doc.opened.model.metadata;
+    if (md.title.len > 0) try w.print("title: {s}\n", .{md.title});
+    if (md.description.len > 0) try w.print("description: {s}\n", .{md.description});
     try layout.native.dumpModel(gpa, w, &doc.opened.model);
     if (with_log) {
         const h = &doc.opened.history;
@@ -807,7 +808,8 @@ fn importXlsx(init: std.process.Init, in_path: []const u8, out_path: []const u8)
         std.process.exit(1);
     };
     for (in.grids) |g| _ = try m.addWorksheetGrid(g.name, g.cols, g.texts, g.merges, g.props, g.facets);
-    const out = try layout.native.archive.write(gpa, &m, .{ .title = std.fs.path.stem(in_path) }, "");
+    try m.titleFrom(std.fs.path.stem(in_path), "");
+    const out = try layout.native.archive.write(gpa, &m, .{}, "");
     defer gpa.free(out);
     try cwd.writeFile(io, .{ .sub_path = out_path, .data = out });
     std.debug.print("{s}: {d} sheet(s), {d} renamed, {d} hidden shown, {d} array formula(s) as values, {d} other sheet(s) skipped, {d} defined name(s)\n", .{ out_path, in.grids.len, in.renamed, in.hidden, in.array_formulas, in.other_sheets, in.names });
@@ -881,15 +883,18 @@ fn setMeta(init: std.process.Init, path: []const u8, change: MetaChange) !void {
     defer doc.opened.model.deinit();
     defer doc.opened.history.deinit();
     const h = &doc.opened.history;
+    var md = doc.opened.model.metadata;
     const same = (change.read_only == null or change.read_only.? == h.read_only) and
-        (change.title == null or std.mem.eql(u8, change.title.?, h.title)) and
-        (change.description == null or std.mem.eql(u8, change.description.?, h.description));
+        (change.title == null or std.mem.eql(u8, change.title.?, md.title)) and
+        (change.description == null or std.mem.eql(u8, change.description.?, md.description));
     if (same) {
         std.debug.print("{s}: unchanged\n", .{path});
         return;
     }
     if (change.read_only) |on| h.read_only = on;
-    try h.setMeta(change.title orelse h.title, change.description orelse h.description);
+    md.title = change.title orelse md.title;
+    md.description = change.description orelse md.description;
+    try doc.opened.model.setMetadata(md);
     h.views = doc.opened.views;
     var random: [16]u8 = undefined;
     io.random(&random);
@@ -906,7 +911,7 @@ fn setMeta(init: std.process.Init, path: []const u8, change: MetaChange) !void {
     const cwd = std.Io.Dir.cwd();
     try cwd.writeFile(io, .{ .sub_path = tmp, .data = bytes });
     try cwd.rename(tmp, cwd, path, io);
-    std.debug.print("{s}: {s}; title \"{s}\"\n", .{ path, if (h.read_only) "read-only" else "writable", h.title });
+    std.debug.print("{s}: {s}; title \"{s}\"\n", .{ path, if (h.read_only) "read-only" else "writable", md.title });
 }
 
 /// Prints the metadata of the document at `path`, read without opening

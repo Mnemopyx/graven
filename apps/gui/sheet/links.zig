@@ -49,7 +49,7 @@ pub fn sheetRowLink(si: usize, row: usize) ?layout.model.ObjectId {
     for (m.bindings.items, 0..) |b, k| {
         const bc = m.boundCell(k) orelse continue;
         if (bc.sheet != sh.id or bc.row != row) continue;
-        switch (b.target) {
+        switch (b.target.ids()) {
             .tile_slot => |ts| return ts.tile,
             .track => |id| {
                 // A caption's base: the caption.
