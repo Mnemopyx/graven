@@ -518,6 +518,9 @@ fn drawConstraintLayer(area: dvui.Rect.Physical, it: sketch_session.SkPlace, an:
             .radius, .diameter => if (marks.round(s, c)) |m| {
                 if (!c.place.hidden) sketch_annotate.drawRound(area, it.at, m, c.place, sketch_annotate.skDimLabel(&tb, c), colour, dragged);
             },
+            .angle => if (sketch_annotate.skAngled(s, c)) |d| {
+                if (!c.place.hidden) sketch_annotate.drawAngle(area, it.at, d, sketch_annotate.skDimLabel(&tb, c), colour, dragged);
+            },
             else => {},
         }
     }
