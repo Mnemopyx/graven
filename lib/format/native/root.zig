@@ -72,13 +72,13 @@ pub const model_block = "MODL".*;
 /// 11: a panel names the face of its sketch it is on. 12: a panel is a
 /// face with jobs (`model.Face`: filled, holding content, a part), not a
 /// kind of its own (2026-12-27).
-pub const model_version: u16 = 12;
+pub const model_version: u16 = 13;
 /// The oldest version read.
 pub const oldest_model_version: u16 = 7;
 /// The oldest model version a reader must have for this one's files:
 /// raised only by a change older readers would get wrong (they keep what
 /// they do not know and write it back).
-pub const reads_from_model_version: u16 = 12;
+pub const reads_from_model_version: u16 = 13;
 
 pub const Error = Allocator.Error || error{ BadFile, BadChecksum, Truncated, UnknownTag, NoModel, TooNew, TooOld, BadProgram, UnknownAction };
 

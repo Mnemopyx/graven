@@ -53,12 +53,7 @@ pub fn outsideOf(a: Allocator, piece: geom.Region, bound: geom.Region) boolean.E
         } else return null;
         return if (boolean.contains(bound, first)) null else pb;
     }
-    const R = struct {
-        fn inside(_: *const anyopaque, in: []const bool) bool {
-            return in[0] and !in[1];
-        }
-    };
-    const r = try boolean.combine(a, &.{ piece, bound }, .{ .ctx = undefined, .inside = R.inside });
+    const r = try boolean.combine(a, &.{ piece, bound }, .{ .ctx = undefined, .inside = inFirstOnly });
     var area: f64 = 0;
     for (r.wires) |c| area += c.signedArea();
     // A sliver below a square micrometre is rounding along a shared edge.
@@ -128,6 +123,104 @@ pub fn outside(a: Allocator, m: *const model.Model, panel: usize, placed: *const
     return out.items;
 }
 
+/// What face `panel` holds that reaches past its own outline (the bounded
+/// relation, Mnemopyx 2026-12-20: a face's content is within it): ink and
+/// text any part of which is outside, and so is not made, and holes and
+/// parts wholly outside (one across the edge is a notch, or overhangs).
+/// Its own fill is its outline. One entry a feature, `depth` past the
+/// outline's box. Allocated from `a` (an arena).
+pub fn unbounded(a: Allocator, m: *const model.Model, panel: usize, placed: *const place.Placed, faces: []const *font.Face) ![]const Past {
+    var out: std.ArrayList(Past) = .empty;
+    const edge = try fab.edgeOf(a, m, panel, placed);
+    const bb = edge.bounds();
+    const arts = m.panels.items[panel].content.art.items;
+    for (placed.art) |pa| {
+        if (pa.index < arts.len and arts[pa.index].isFill()) continue;
+        if (pa.cutout) {
+            for (pa.shapes) |sh| if (try whollyOutside(sh.outline, edge)) |r| try out.append(a, .{ .kind = .hole, .box = r, .depth = depthPast(r, bb) });
+            continue;
+        }
+        var pieces: std.ArrayList(geom.Region) = .empty;
+        var b: geom.Box = .empty;
+        for (pa.shapes) |sh| {
+            const ink = try art.inkRegions(a, sh, model.figure_tolerance);
+            for ([3]?geom.Region{ ink.stroke, ink.edge, ink.fill }) |o| if (o) |x| {
+                if (!sh.paint.pen) try pieces.append(a, x) else if (try strokePast(a, x, edge)) |r| {
+                    b = b.join(r);
+                }
+            };
+        }
+        if (try past(a, pieces.items, edge)) |r| b = b.join(r);
+        if (!b.isEmpty()) try out.append(a, .{ .kind = .ink, .box = b, .depth = depthPast(b, bb) });
+    }
+    for (placed.tiles) |t| {
+        if (t.grid != .hole and t.grid != .part) continue;
+        for (t.shapes) |sh| if (try whollyOutside(sh.outline, edge)) |r| {
+            try out.append(a, .{ .kind = if (t.grid == .hole) .hole else .part, .tile = t.id, .box = r, .depth = depthPast(r, bb) });
+            break;
+        };
+    }
+    for (placed.labels) |l| {
+        if (l.annotation) continue;
+        if (!boolean.touches(edge, l.box) and boolean.contains(edge, .{ .x = l.box.x0, .y = l.box.y0 })) continue;
+        const glyphs = try l.render.outlines(a, faces);
+        var pieces: std.ArrayList(geom.Region) = .empty;
+        for (glyphs) |g| if (g.wires.len > 0) try pieces.append(a, try g.transformed(a, l.frame()));
+        if (try past(a, pieces.items, edge)) |r| try out.append(a, .{ .kind = .text, .tile = l.tile, .box = r, .depth = depthPast(r, bb) });
+    }
+    for (placed.rules) |rl| {
+        var pieces: std.ArrayList(geom.Region) = .empty;
+        for (rl.shapes) |sh| try pieces.append(a, sh.outline);
+        if (try past(a, pieces.items, edge)) |r| try out.append(a, .{ .kind = .text, .box = r, .depth = depthPast(r, bb) });
+    }
+    return out.items;
+}
+
+/// The bounds of `piece` when none of it is within `edge`.
+fn whollyOutside(piece: geom.Region, edge: geom.Region) !?geom.Box {
+    const b = piece.bounds();
+    if (b.isEmpty() or boolean.touches(edge, b)) return null;
+    for (piece.wires) |c| if (c.segments.len > 0) return if (boolean.contains(edge, c.segments[0].start())) null else b;
+    return null;
+}
+
+/// The bounds of what of a pen's stroke `ink` is outside `edge`. A line
+/// drawn along the outline has its outer half outside, as meant: what is
+/// outside is then no thicker than half the line.
+fn strokePast(a: Allocator, ink: geom.Region, edge: geom.Region) !?geom.Box {
+    if (!boolean.touches(edge, ink.bounds())) return outsideOf(a, ink, edge);
+    const r = try boolean.combine(a, &.{ ink, edge }, .{ .ctx = undefined, .inside = inFirstOnly });
+    if (r.wires.len == 0 or thickness(r) <= 0.6 * thickness(ink)) return null;
+    return r.bounds();
+}
+
+fn inFirstOnly(_: *const anyopaque, in: []const bool) bool {
+    return in[0] and !in[1];
+}
+
+/// About how thick a long thin region is: twice its area over the length
+/// round it.
+fn thickness(r: geom.Region) f64 {
+    var area: f64 = 0;
+    var round: f64 = 0;
+    for (r.wires) |w| {
+        area += w.signedArea();
+        round += w.length();
+    }
+    return if (round > 0) 2 * @abs(area) / round else 0;
+}
+
+/// The bounds of what of `pieces` is outside `edge`; null: none, or no
+/// more than a hundredth of a millimetre deep (curves drawn as segments
+/// along the same outline).
+fn past(a: Allocator, pieces: []const geom.Region, edge: geom.Region) !?geom.Box {
+    var b: geom.Box = .empty;
+    for (pieces) |pc| if (try outsideOf(a, pc, edge)) |r| {
+        if (@min(r.width(), r.height()) > 0.01) b = b.join(r);
+    };
+    return if (b.isEmpty()) null else b;
+}
+
 /// `pieces` clipped to `edge` as they are made, and the bounds of what of
 /// them lies past `bound` (null: none).
 fn pastClipped(a: Allocator, pieces: []const geom.Region, edge: geom.Region, bound: geom.Region) !?geom.Box {
@@ -186,10 +279,19 @@ test "a panel past its work area: its outline and a hole past it" {
         const b = sh.outline.bounds();
         if (b.x1 > hole_box.x1 or hole_box.isEmpty()) hole_box = b;
     };
-    const past = try outside(a, &m, plate, &placed, &faces, try boxOutline(a, .{ .x0 = -5, .y0 = -5, .x1 = hole_box.x0 + 1, .y1 = 30 }));
-    try testing.expectEqual(2, past.len);
-    try testing.expectEqual(Kind.outline, past[0].kind);
-    try testing.expectApproxEqAbs(40 - (hole_box.x0 + 1), past[0].depth, 1e-9);
-    try testing.expectEqual(Kind.hole, past[1].kind);
-    try testing.expectApproxEqAbs(hole_box.x1 - (hole_box.x0 + 1), past[1].depth, 1e-9);
+    const found = try outside(a, &m, plate, &placed, &faces, try boxOutline(a, .{ .x0 = -5, .y0 = -5, .x1 = hole_box.x0 + 1, .y1 = 30 }));
+    try testing.expectEqual(2, found.len);
+    try testing.expectEqual(Kind.outline, found[0].kind);
+    try testing.expectApproxEqAbs(40 - (hole_box.x0 + 1), found[0].depth, 1e-9);
+    try testing.expectEqual(Kind.hole, found[1].kind);
+    try testing.expectApproxEqAbs(hole_box.x1 - (hole_box.x0 + 1), found[1].depth, 1e-9);
+    // Within its own outline; the plate made narrower than its second
+    // hole's place, that hole is past it.
+    try testing.expectEqual(0, (try unbounded(a, &m, plate, &placed, &faces)).len);
+    try m.setPanelSize(plate, model.measure.mm(20), model.measure.mm(20));
+    var narrow = try place.solve(gpa, &m, .{ .panel = plate }, &labels);
+    defer narrow.deinit();
+    const lost = try unbounded(a, &m, plate, &narrow, &faces);
+    try testing.expectEqual(1, lost.len);
+    try testing.expectEqual(Kind.hole, lost[0].kind);
 }

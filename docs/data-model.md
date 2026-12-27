@@ -149,6 +149,16 @@ Proposed, under consideration: live derived composites frozen in a Graven withou
 
 What the interface calls a panel is a face that is a part; a shape is one that is not. Older files are read by the classes' and fields' former names (gom4z `_class.was`, a union field's `.was`, `.beside` for fields now gathered in `content` and `part`).
 
+### Bounded, and outlines drawn by hand, built (2026-12-27, model version 13)
+
+What must stay inside an outline is worked out after each layout and flagged, never refused and never saved (`workarea.unbounded`, `Model.inkPastDrawn`):
+
+- a face's ink and text, any of it past the face's outline (a line drawn along the outline is not: its outer half is outside, as meant), and holes and parts wholly past it. A face's fill is its outline;
+- a placed figure's ink, past the outline drawn for it;
+- a track's content, past its outline, as before (an overflow).
+
+A track's and a figure place's outline follows its rule (the soft area; the box or wrap round the ink at the margin) until it is drawn by hand: `drawOutline` makes a sketch of the rule's outline and names its face, and the container follows that face from then on (`DrawnOn { sketch, face }`: `TileRegion.outline`, a `TrackOutline`; `FigureBorder.on`, its kind `.drawn`). The last closed outline is kept with the container, as a panel's is; `outlineLost` tells when the sketch has opened it, and `remakeOutline` goes back to the rule. A track's text and tiles are set inside its drawn outline, and its soft area is the outline's box. A closed track's ring keeps its own outline.
+
 ### Stage A built (2026-12-21)
 
 Mnemopyx chose (card, 21 Dec) to hold a sketch's elements as **union values in a typed list**, not one object each. Elements and constraints stay values (`Geometry`, `Constraint` in zparades), kept in the sketch's lists. Where one names another, it does so by place (`GeomId`, `ConstraintId`, `GroupId`, `VarId`). Those numbers carry gom4z's field note `.index_of = T`, so the type table knows each is a reference into the nearest list of `T`; the inspector shows them as `@n`. Removed entries stay in place, so places never move. zparades depends on gom4z, and its units go through gom4z's. gom4z names anonymous types by where they are (`Geometry.kind.circle`, `DrawnPath.stroke.item`), not by the compiler's numbered names, which moved with every edit. The format is otherwise unchanged, and old files read the same.

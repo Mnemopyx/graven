@@ -4697,6 +4697,32 @@ test "a face: filled, and holding content or not, from Properties" {
     try std.testing.expect(!api.model().panels.items[pi].content.holds);
 }
 
+test "an outline drawn by hand: a track's, opened, flagged and made again; what leaves a panel flagged" {
+    var r = try Run.start(@src());
+    defer r.stop();
+    try r.key(.m, .none);
+    try r.key(.c, .none);
+    try r.frames(3);
+    const m = api.model();
+    const here: layout.model.Parent = .{ .space = 0 };
+    const style = try api.act(.addStyle, .{ "Body", .{ .cap_height = 3 } });
+    const ri = try api.act(.addTracks, .{ here, .{ .name = "Words", .origin = .{ .x = 0, .y = 40 }, .style = style, .count = 5, .length = 10, .pitch = 5 } });
+    try r.frames(2);
+    try r.select("Canvas.Words");
+    try r.press("track.draw-outline");
+    try r.frames(3);
+    const id = m.regionsIn(here)[ri].id;
+    const si = m.outlineSketch(id).?;
+    const on = m.regionsIn(here)[ri].outline.?.on;
+    _ = try api.act(.editSketch, .{ si, layout.model.SketchEdit{ .remove = m.sketches.items[si].sketch.named_faces.items[on.face.?].pieces.items[0].geom } });
+    try r.frames(3);
+    try std.testing.expect(try m.outlineLost(id));
+    try r.select("Canvas.Words");
+    try r.press("track.remake-outline");
+    try r.frames(2);
+    try std.testing.expect(m.regionsIn(here)[ri].outline == null);
+}
+
 test "files: a part exported self-contained, and its chosen panel as 3MF with its edges rounded" {
     var r = try Run.start(@src());
     defer r.stop();

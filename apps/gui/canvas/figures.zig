@@ -320,9 +320,19 @@ pub fn panelUnderForFigure(at: geom.Point) ?usize {
     return best;
 }
 
+/// The buttons for the outline of `obj` (a track, a placed figure), in the
+/// current group: drawn by hand as a sketch, or made for it again.
+pub fn outlineButtons(obj: layout.model.ObjectId) void {
+    const drawn = doc.state.model.outlineSketch(obj) != null;
+    app.keyButton(@src(), if (drawn) "edit-outline" else "draw-outline", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
+    if (drawn) app.keyButton(@src(), "remake-outline", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
+}
+
 /// Border (Box or Dubins), its least radius, and Apply, for the
 /// placement `obj` bordered by `b`, in the current group.
 pub fn borderProps(obj: layout.model.ObjectId, b: layout.model.FigureBorder, n: usize) void {
+    outlineButtons(obj);
+    if (b.kind == .drawn) return;
     if (doc.border_pending.obj != obj) doc.border_pending = .{ .obj = obj, .kind = b.kind, .radius = layout.model.measure.mmOf(b.radius) };
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n });

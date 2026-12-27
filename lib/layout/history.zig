@@ -59,7 +59,7 @@ pub const actions = [_][:0]const u8{
     "removeSketchView",          "renameSketch",          "editSketch",           "editSketchDraft",       "editSketchRun",          "acceptSketch",
     "discardSketchDraft",        "setInkDraft",           "setFillDraft",         "inkPiecesDraft",        "fillPiecesDraft",        "fillXorDraft",
     "setCellFill",               "addDrawing",            "setSketchDrawing",     "setPanelDrawing",       "makeSketchPanel",        "insertSketchPanel",
-    "makePanelTile",             "placePanelTile",        "movePanelTile",        "makeTileFromGroup",     "explodePanelTile",       "setPanelIslands",       "reattachPanel",         "setFaceFill", "setFaceHolds",
+    "makePanelTile",             "placePanelTile",        "movePanelTile",        "makeTileFromGroup",     "explodePanelTile",       "setPanelIslands",       "reattachPanel",         "setFaceFill", "setFaceHolds", "drawOutline", "remakeOutline",
     "applySketch",               "addPictureSlot",        "setPrototypeColours",  "addColourArea",         "addPrototypeTable",      "setPrototypeTable",
     "addBackFace",               "removePrototypeTable",  "addCanvasTable",       "setCanvasTable",        "removeCanvasTable",      "setPrototypeSketchOffset",
     "setPrototypeSketchCentred", "removePrototypeSketch", "setTileParam",         "addGrid",               "addArray",               "addShape",

@@ -26,6 +26,7 @@ const geom = @import("graven_geom");
 const keyboard = @import("graven_keys");
 const art_ = @import("art.zig");
 const figure_ = @import("figure.zig");
+const workarea_ = @import("workarea.zig");
 const linked_ = @import("linked.zig");
 pub const process = @import("process.zig");
 /// Measurements kept in the unit they were given (mm/deg shorthands).
@@ -1962,6 +1963,8 @@ pub const TileRegion = struct {
     /// scale about its pivot, after it is placed as made (and after
     /// `turn`); its content is set as unturned, then mapped whole.
     xf: geom.Transform = .{},
+    /// Its outline drawn by hand; null: its rule's (its soft area).
+    outline: ?TrackOutline = null,
     /// The point it turns about, from `origin`, mm (null: its soft area's
     /// centre), and a move after the transform that keeps it drawn where it
     /// was when the pivot changes (`Model.setRegionPivot`).
@@ -3360,9 +3363,32 @@ pub const Image = struct {
 /// `radius` round its ink at the margin, made by Apply and kept: `path`,
 /// mm with the ink's bottom left at the origin, made at ink width
 /// `made_w` (scaled with the placement since).
-pub const BorderKind = enum { box, dubins };
+pub const BorderKind = enum { box, dubins, drawn };
+
+/// The face of a sketch a container (a track, a figure's place) takes its
+/// outline from once it is drawn by hand, in place of its rule's. The
+/// container keeps the outline as last closed.
+pub const DrawnOn = struct {
+    sketch: space_list_.RefOf(SketchItem) = .{},
+    face: ?sketch_.face.FaceId = null,
+};
+
+/// A track's outline drawn by hand (Mnemopyx, 2026-12-20: an outline
+/// follows its rule until edited): its text and tiles are set inside it.
+pub const TrackOutline = struct {
+    on: DrawnOn = .{},
+    /// As last closed, mm from the track's origin (the soft area's top
+    /// left).
+    path: geom.Region = .{ .wires = &.{} },
+    /// Where the track's origin is in the sketch.
+    from: geom.Point = .{ .x = 0, .y = 0 },
+};
+
 pub const FigureBorder = struct {
     kind: BorderKind = .box,
+    /// `.drawn`: the sketch it is drawn in, the ink's bottom left at its
+    /// origin, the ink `made_w` wide.
+    on: DrawnOn = .{},
     radius: measure.Length = measure.mm(3),
     path: geom.Region = .{ .wires = &.{} },
     made_w: f64 = 0,
@@ -3370,7 +3396,7 @@ pub const FigureBorder = struct {
     /// The wrap's bounds as multiples of the ink's width, about the ink's
     /// bottom left; null for a box (or a wrap not made).
     pub fn fractions(b: FigureBorder) ?geom.Box {
-        if (b.kind != .dubins or !(b.made_w > 0) or b.path.wires.len == 0) return null;
+        if (b.kind == .box or !(b.made_w > 0) or b.path.wires.len == 0) return null;
         const pb = b.path.bounds();
         return .{ .x0 = pb.x0 / b.made_w, .y0 = pb.y0 / b.made_w, .x1 = pb.x1 / b.made_w, .y1 = pb.y1 / b.made_w };
     }
@@ -7559,9 +7585,10 @@ pub const Model = struct {
         if (space >= m.spaces.items.len) return error.NoSuchItem;
         const list = m.spaces.items[space].figure_places.items;
         if (index >= list.len) return error.NoSuchItem;
-        if (!(radius >= 0)) return error.BadSize;
+        if (!(radius >= 0) or kind == .drawn) return error.BadSize;
         const fp = list[index];
         fp.border.kind = kind;
+        fp.border.on = .{};
         fp.border.radius = measure.mm(radius);
         if (kind == .dubins) {
             const fi = m.figureIndex(refId(fp.figure)) orelse return error.NoSuchItem;
@@ -7574,9 +7601,10 @@ pub const Model = struct {
     /// A panel's figure placement's border set (its clearance the margin).
     pub fn setArtBorder(m: *Model, panel: usize, index: usize, kind: BorderKind, radius: f64) Error!void {
         if (panel >= m.panels.items.len or index >= m.panels.items[panel].content.art.items.len) return error.NoSuchItem;
-        if (!(radius >= 0)) return error.BadSize;
+        if (!(radius >= 0) or kind == .drawn) return error.BadSize;
         const x = m.panels.items[panel].content.art.items[index];
         x.border.kind = kind;
+        x.border.on = .{};
         x.border.radius = measure.mm(radius);
         if (kind == .dubins) {
             const fi = m.figureIndex(refId(x.figure)) orelse return error.NoSuchItem;
@@ -16481,6 +16509,216 @@ pub const Model = struct {
             if (!own and !m.panelTilesDrawFrom(pi, sketch)) continue;
             try m.syncSketchPanelInk(pi);
         }
+        try m.syncOutlines(sketch);
+    }
+
+    /// The containers whose outline may be drawn by hand.
+    const Outlined = union(enum) { track: *TileRegion, place: *FigurePlace, art: *PanelArt };
+
+    fn outlined(m: *Model, id: ObjectId) ?Outlined {
+        if (m.locate(id)) |loc| if (loc == .region) return .{ .track = m.regionsIn(loc.region.parent)[loc.region.index] };
+        for (m.spaces.items) |sp| for (sp.figure_places.items) |fp| if (fp.id == id) return .{ .place = fp };
+        for (m.panels.items) |p| for (p.content.art.items) |x| if (x.id == id and x.figure.obj() != null and !x.sketch_ink) return .{ .art = x };
+        return null;
+    }
+
+    fn drawnOn(o: Outlined) ?*DrawnOn {
+        return switch (o) {
+            .track => |r| if (r.outline) |*t| &t.on else null,
+            inline .place, .art => |x| if (x.border.kind == .drawn) &x.border.on else null,
+        };
+    }
+
+    /// The sketch container `id`'s outline is drawn in, while it is.
+    pub fn outlineSketch(m: *Model, id: ObjectId) ?usize {
+        return m.sketchIndex(refId((drawnOn(m.outlined(id) orelse return null) orelse return null).sketch));
+    }
+
+    /// Container `id`'s outline (a track's, a figure place's) drawn by
+    /// hand from now on: a sketch of the outline its rule makes, which it
+    /// then follows. Returns the sketch (the one it has already, if any).
+    pub fn drawOutline(m: *Model, id: ObjectId) Error!usize {
+        if (m.outlineSketch(id)) |i| return i;
+        const al = m.a();
+        const o = m.outlined(id) orelse return error.NoSuchItem;
+        var made_w: f64 = 0;
+        const rule: geom.Region = switch (o) {
+            .track => |r| if (r.ring != null) return error.BadValue else if (r.outline) |t| try t.path.transformed(al, geom.Affine.translate(t.from.x, t.from.y)) else try rectRegion(al, r.softArea(.{ .x = 0, .y = 0 })),
+            .place => |fp| blk: {
+                made_w = measure.mmOf(fp.w);
+                break :blk try fp.border.outline(al, fp.inkBox(.{ .x = 0, .y = 0 }), measure.mmOf(fp.margin));
+            },
+            .art => |x| blk: {
+                const b = x.localBox();
+                made_w = b.width();
+                break :blk try x.border.outline(al, .{ .x0 = 0, .y0 = 0, .x1 = b.width(), .y1 = b.height() }, x.clearance);
+            },
+        };
+        if (rule.wires.len == 0) return error.NotEnclosed;
+        const name = try std.fmt.allocPrint(al, "Outline of {s}", .{switch (o) {
+            .track => |r| m.nameOf(r),
+            .place => |fp| if (m.figureIndex(refId(fp.figure))) |fi| m.nameOf(m.figures.items[fi]) else "figure",
+            .art => |x| x.name,
+        }});
+        const si = try m.addSketchSpace(name);
+        const it = m.sketches.items[si];
+        const edges = try sketchWire(al, &it.sketch, rule.wires[0]);
+        const on: DrawnOn = .{ .sketch = m.refFor(SketchItem, it.id), .face = try m.nameFace(it, edges) };
+        // (Found again: the sketch's space may have moved what it was in.)
+        switch (m.outlined(id).?) {
+            .track => |r| {
+                const from: geom.Point = if (r.outline) |t| t.from else .{ .x = 0, .y = 0 };
+                r.outline = .{ .on = on, .path = try rule.transformed(al, geom.Affine.translate(-from.x, -from.y)), .from = from };
+            },
+            inline .place, .art => |x| {
+                x.border.kind = .drawn;
+                x.border.on = on;
+                x.border.path = rule;
+                x.border.made_w = made_w;
+            },
+        }
+        m.revision += 1;
+        return si;
+    }
+
+    fn rectRegion(al: Allocator, b: geom.Box) Allocator.Error!geom.Region {
+        const p = [4]geom.Point{ .{ .x = b.x0, .y = b.y0 }, .{ .x = b.x1, .y = b.y0 }, .{ .x = b.x1, .y = b.y1 }, .{ .x = b.x0, .y = b.y1 } };
+        const segs = try al.alloc(geom.Segment, 4);
+        for (segs, 0..) |*sg, i| sg.* = .{ .line = .{ p[i], p[(i + 1) % 4] } };
+        return .{ .wires = try al.dupe(geom.Wire, &.{.{ .segments = segs }}) };
+    }
+
+    /// Closed outline `w` drawn in sketch `sk`, its ends held together:
+    /// the curves made, in order.
+    fn sketchWire(al: Allocator, sk: *sketch_.Sketch, w: geom.Wire) Error![]figure_.Piece {
+        const End = struct { start: sketch_.PointRef, end: sketch_.PointRef };
+        var ends: std.ArrayList(End) = .empty;
+        var out: std.ArrayList(figure_.Piece) = .empty;
+        for (w.segments) |sg| {
+            var backward = false;
+            const g = switch (sg) {
+                .line => |p| if (std.math.hypot(p[1].x - p[0].x, p[1].y - p[0].y) < 1e-9) continue else try sk.addSegment(al, p[0], p[1], false),
+                .quad => |p| try sk.addBezier(al, p[0], third(p[0], p[1]), third(p[2], p[1]), p[2], false),
+                .cubic => |p| try sk.addBezier(al, p[0], p[1], p[2], p[3], false),
+                .arc => |x| blk: {
+                    // A circle's arcs; a rule makes no others.
+                    if (@abs(std.math.hypot(x.u.x, x.u.y) - std.math.hypot(x.v.x, x.v.y)) > 1e-9) return error.BadValue;
+                    backward = x.sweep * (x.u.x * x.v.y - x.u.y * x.v.x) < 0;
+                    break :blk if (backward) try sk.addArc(al, x.c, x.ends[1], x.ends[0], false) else try sk.addArc(al, x.c, x.ends[0], x.ends[1], false);
+                },
+                .conic => return error.BadValue,
+            };
+            const s: sketch_.PointRef = .{ .geom = g, .role = .start };
+            const e: sketch_.PointRef = .{ .geom = g, .role = .end };
+            try ends.append(al, if (backward) .{ .start = e, .end = s } else .{ .start = s, .end = e });
+            try out.append(al, .{ .geom = g });
+        }
+        if (ends.items.len > 1) for (ends.items, 0..) |e, i| {
+            _ = try sk.addConstraint(al, .{ .kind = .{ .coincident = .{ e.end, ends.items[(i + 1) % ends.items.len].start } } });
+        };
+        return out.items;
+    }
+
+    /// Two thirds of the way from `p` to `c`: a quadratic's control as a
+    /// cubic's.
+    fn third(p: geom.Point, c: geom.Point) geom.Point {
+        return .{ .x = p.x + (c.x - p.x) * 2 / 3, .y = p.y + (c.y - p.y) * 2 / 3 };
+    }
+
+    /// Container `id`'s outline its rule's again: a track's soft area, a
+    /// figure's box at its margin. The sketch it was drawn in stays.
+    pub fn remakeOutline(m: *Model, id: ObjectId) Error!void {
+        switch (m.outlined(id) orelse return error.NoSuchItem) {
+            .track => |r| r.outline = null,
+            inline .place, .art => |x| {
+                x.border.kind = .box;
+                x.border.on = .{};
+                x.border.path = .{ .wires = &.{} };
+            },
+        }
+        m.revision += 1;
+    }
+
+    /// Whether container `id`'s outline, drawn by hand, is not closed in
+    /// its sketch any longer: it keeps the last one until it is.
+    pub fn outlineLost(m: *Model, id: ObjectId) Error!bool {
+        const on = drawnOn(m.outlined(id) orelse return false) orelse return false;
+        const it = m.sketches.items[m.sketchIndex(refId(on.sketch)) orelse return false];
+        var scratch: std.heap.ArenaAllocator = .init(m.arena.child_allocator);
+        defer scratch.deinit();
+        return try sketch_.face.outlineOf(it.used(), scratch.allocator(), on.face orelse return true) == null;
+    }
+
+    /// Whether placed figure `id`'s ink reaches past the outline drawn for
+    /// it by hand (by more than a hundredth of a millimetre).
+    pub fn inkPastDrawn(m: *Model, al: Allocator, id: ObjectId) Error!bool {
+        const o = m.outlined(id) orelse return false;
+        const border: FigureBorder, const figure, const w = switch (o) {
+            .track => return false,
+            .place => |fp| .{ fp.border, fp.figure, measure.mmOf(fp.w) },
+            .art => |x| .{ x.border, x.figure, x.localBox().width() },
+        };
+        if (border.kind != .drawn or !(border.made_w > 0)) return false;
+        const outline = try border.path.transformed(al, geom.Affine.scale(w / border.made_w));
+        const fi = m.figureIndex(refId(figure)) orelse return false;
+        for (try m.figureShapes(fi, w)) |sh| {
+            const r = workarea_.outsideOf(al, sh.outline, outline) catch continue orelse continue;
+            if (@min(r.width(), r.height()) > 0.01) return true;
+        }
+        return false;
+    }
+
+    /// Every container whose outline is drawn by hand, by ID. Allocated
+    /// from `al`.
+    pub fn drawnOutlines(m: *const Model, al: Allocator) Allocator.Error![]ObjectId {
+        var out: std.ArrayList(ObjectId) = .empty;
+        for (0..m.parentCount()) |k| for (m.regionsIn(m.parentAt(k))) |r| if (r.outline != null) try out.append(al, r.id);
+        for (m.spaces.items) |sp| for (sp.figure_places.items) |fp| if (fp.border.kind == .drawn) try out.append(al, fp.id);
+        for (m.panels.items) |p| for (p.content.art.items) |x| if (x.border.kind == .drawn) try out.append(al, x.id);
+        return out.items;
+    }
+
+    /// The outlines drawn in sketch `sketch` (any, when `.none`) brought
+    /// up to date with it. A track stays where its outline is, its soft
+    /// area the outline's box.
+    fn syncOutlines(m: *Model, sketch: ObjectId) Error!void {
+        var scratch: std.heap.ArenaAllocator = .init(m.arena.child_allocator);
+        defer scratch.deinit();
+        for (try m.drawnOutlines(scratch.allocator())) |id| {
+            const o = m.outlined(id) orelse continue;
+            const on = drawnOn(o) orelse continue;
+            if (sketch != .none and refId(on.sketch) != sketch) continue;
+            const sk = m.sketches.items[m.sketchIndex(refId(on.sketch)) orelse continue].used();
+            const face = on.face orelse continue;
+            const w = (try sketch_.face.outlineOf(sk, scratch.allocator(), face)) orelse blk: {
+                _ = try sketch_.face.mend(sk, m.a(), face);
+                break :blk (try sketch_.face.outlineOf(sk, scratch.allocator(), face)) orelse continue;
+            };
+            const region: geom.Region = .{ .wires = &.{w} };
+            switch (o) {
+                .track => |r| {
+                    const b = w.bounds();
+                    const t = &r.outline.?;
+                    const at = m.posOf(r);
+                    const was = r.softArea(.{ .x = 0, .y = 0 });
+                    // Its size is typed no longer once its box changes.
+                    if (@abs(b.width() - was.width()) > 1e-9 or @abs(b.height() - was.height()) > 1e-9) {
+                        m.unbindTrackSizes(r);
+                        if (r.major() == .row) {
+                            r.length = measure.mm(b.width());
+                            r.depth = measure.mm(b.height());
+                        } else {
+                            r.length = measure.mm(b.height());
+                            r.depth = measure.mm(b.width());
+                        }
+                    }
+                    if (b.x0 != t.from.x or b.y1 != t.from.y) try m.setPlace(r.id, .{ .x = at.x + b.x0 - t.from.x, .y = at.y + b.y1 - t.from.y });
+                    t.from = .{ .x = b.x0, .y = b.y1 };
+                    t.path = try region.transformed(m.a(), geom.Affine.translate(-b.x0, -b.y1));
+                },
+                inline .place, .art => |x| x.border.path = try region.transformed(m.a(), geom.Affine.identity),
+            }
+        }
     }
 
     /// Whether a panel tile on panel `panel` is drawn from sketch `sketch`
@@ -20295,6 +20533,54 @@ test "a face is filled in a style under what it holds, and holds content or not"
     try std.testing.expectEqual(1, q.content.art.items.len);
     try m.setFaceFill(p, .none);
     try std.testing.expectEqual(0, art.items.len);
+}
+
+test "a track's and a figure's outline drawn by hand, followed, lost and made again" {
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    const c: Parent = .{ .space = try m.startCanvas(.mm) };
+    const ri = try m.addTracks(c, .{ .name = "Text", .origin = .{ .x = 10, .y = 50 }, .style = try m.addStyle("body", .{ .cap_height = 3 }), .count = 4, .length = 40, .pitch = 5 });
+    const id = m.regionsIn(c)[ri].id;
+    const si = try m.drawOutline(id);
+    try std.testing.expectEqual(si, try m.drawOutline(id));
+    const r = m.regionsIn(c)[ri];
+    const was = r.softArea(m.posOf(r));
+    try std.testing.expectApproxEqAbs(was.width() * was.height(), @abs(r.outline.?.path.wires[0].signedArea()), 1e-9);
+    // Its left side drawn 5 mm further out: the track grows that way, and
+    // stays where the rest of it is.
+    const sk = &m.sketches.items[si].sketch;
+    const face = r.outline.?.on.face.?;
+    for (0..sk.geometry.items.len) |gi| for ([_]sketch_.PointRef{ .{ .geom = @intCast(gi), .role = .start }, .{ .geom = @intCast(gi), .role = .end } }) |p| {
+        const at = sk.point(p) catch continue;
+        if (@abs(at.x) < 1e-9 and sk.geometry.items[gi].kind == .segment) _ = try sk.drag(m.a(), std.testing.allocator, p, .{ .x = -5, .y = at.y });
+    };
+    try m.syncSketchFigures(m.sketches.items[si].id);
+    const now = r.softArea(m.posOf(r));
+    try std.testing.expectApproxEqAbs(was.x0 - 5, now.x0, 1e-6);
+    try std.testing.expectApproxEqAbs(was.x1, now.x1, 1e-6);
+    try std.testing.expectApproxEqAbs(was.y1, now.y1, 1e-6);
+    // A side taken away: the last outline kept, and flagged.
+    try std.testing.expect(!try m.outlineLost(id));
+    _ = try m.editSketch(si, .{ .remove = sk.named_faces.items[face].pieces.items[0].geom });
+    try std.testing.expect(try m.outlineLost(id));
+    try std.testing.expectApproxEqAbs(was.x0 - 5, r.softArea(m.posOf(r)).x0, 1e-6);
+    try m.remakeOutline(id);
+    try std.testing.expect(r.outline == null and !try m.outlineLost(id));
+    // A figure's place: its box, then a corner of it drawn in over the ink.
+    const ski = try m.addSketchSpace("Badge");
+    const ring = try m.editSketch(ski, .{ .circle = .{ .c = .{ .x = 0, .y = 0 }, .r = 15 } });
+    try m.setInk(ski, ring, true);
+    const fi = m.sketchFigure(m.sketches.items[ski].id).?;
+    const pl = try m.placeFigure(0, fi, .{ .x = 95, .y = 20 }, 30, m.spaces.items[0].baseLayer());
+    const fp = m.spaces.items[0].figure_places.items[pl];
+    const oi = try m.drawOutline(fp.id);
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    try std.testing.expect(!try m.inkPastDrawn(arena.allocator(), fp.id));
+    const os = &m.sketches.items[oi].sketch;
+    const first = os.named_faces.items[fp.border.on.face.?].pieces.items[0].geom;
+    _ = try m.editSketch(oi, .{ .drag = .{ .p = .{ .geom = first, .role = .start }, .to = .{ .x = 9, .y = 9 } } });
+    try std.testing.expect(try m.inkPastDrawn(arena.allocator(), fp.id));
 }
 
 test "a view shows another space live, at a scale, and views that would show themselves are refused" {

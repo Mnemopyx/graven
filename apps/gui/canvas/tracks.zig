@@ -1442,6 +1442,18 @@ pub fn guideBox(area: dvui.Rect.Physical, b: geom.Box, colour: dvui.Color, px: f
 pub fn trackOutline(pi: Parent, ri: usize) []const geom.Point {
     const r = doc.state.model.regionsIn(pi)[ri];
     const a = dvui.currentWindow().arena();
+    // Drawn by hand: that outline.
+    if (r.outline) |ol| if (ol.path.wires.len > 0) {
+        const at = doc.state.model.posOf(r);
+        const mx = regionMatrix(pi, ri);
+        const flat = layout.figure.flatten(a, ol.path.wires[0].segments, 0.02) catch return &.{};
+        const out = a.alloc(geom.Point, flat.len) catch return &.{};
+        for (flat, out) |p, *q| {
+            const s: geom.Point = .{ .x = p.x + at.x, .y = p.y + at.y };
+            q.* = canvas_select.onSheetPoint(pi, if (mx) |m| m.apply(s) else s);
+        }
+        return out;
+    };
     const reach = r.crossLength();
     const n: usize = @intFromFloat(@min(1000, @max(8, @ceil(reach * 8))));
     var pts: std.ArrayList(geom.Point) = .empty;

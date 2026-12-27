@@ -1826,6 +1826,50 @@ fn panelTiles(pi: usize, cx: f64, yy: f64, ys: []const f64, ins: []const []const
 /// into a panel each, text on the plate. GRAVEN_FACE_OPEN=1: then the
 /// plate's top taken away, so its panel is on a face that is open (kept,
 /// and flagged).
+/// A track of text whose outline is drawn by hand (its lower corners drawn
+/// in, a corner cut), and a placed figure with one its ink reaches past
+/// (GRAVEN_FACE_OPEN=1: the track's outline opened).
+pub fn loadOutlinesSample() void {
+    const m = &doc.state.model;
+    const here: layout.model.Parent = .{ .space = doc.shown_space };
+    const style = app.labelStyle() catch return;
+    const pitch = 6.0;
+    const r = app.act(.addTracks, .{ here, .{ .name = "Text", .origin = .{ .x = 0, .y = 60 }, .style = style, .count = 9, .length = 80.0 / pitch, .pitch = pitch } }) catch return;
+    app.act(.insertRun, .{ here, r, @as(usize, 0), .{ .style = m.refFor(layout.model.TextStyle, style), .content = "A track has an outline of its own, a box until it is drawn by hand. Here its lower corners are drawn in, and its lines are set as wide as the outline lets them be. The sketch it is drawn in may be edited like any other, and the text follows." } }) catch {};
+    const id = m.regionsIn(here)[r].id;
+    const pull = struct {
+        fn f(sketch: usize, from: geom.Point, to: geom.Point) void {
+            const sk = &doc.state.model.sketches.items[sketch].sketch;
+            for (0..sk.geometry.items.len) |gi| {
+                const p: layout.model.sketch_.PointRef = .{ .geom = @intCast(gi), .role = .start };
+                const at = sk.point(p) catch continue;
+                if (std.math.hypot(at.x - from.x, at.y - from.y) > 0.01) continue;
+                _ = app.act(.editSketch, .{ sketch, layout.model.SketchEdit{ .drag = .{ .p = p, .to = to } } }) catch {};
+                return;
+            }
+        }
+    }.f;
+    const si = app.act(.drawOutline, .{id}) catch return;
+    const b = m.regionsIn(here)[r].softArea(.{ .x = 0, .y = 0 });
+    pull(si, .{ .x = b.x0, .y = b.y0 }, .{ .x = b.x0 + 25, .y = b.y0 });
+    pull(si, .{ .x = b.x1, .y = b.y0 }, .{ .x = b.x1 - 25, .y = b.y0 });
+    if (platform.env("GRAVEN_FACE_OPEN") != null) {
+        const face = m.regionsIn(here)[r].outline.?.on.face orelse return;
+        _ = app.act(.editSketch, .{ si, layout.model.SketchEdit{ .remove = m.sketches.items[si].sketch.named_faces.items[face].pieces.items[0].geom } }) catch {};
+    }
+    // A figure: a sketch's drawing, its outline drawn in too far.
+    const index = app.act(.addSketchSpace, .{@as([]const u8, "Badge")}) catch return;
+    const ring = app.act(.editSketch, .{ index, layout.model.SketchEdit{ .circle = .{ .c = .{ .x = 0, .y = 0 }, .r = 15 } } }) catch return;
+    _ = app.act(.setInk, .{ index, ring, true }) catch {};
+    const fi = m.sketchFigure(m.sketches.items[index].id) orelse return;
+    const pl = app.act(.placeFigure, .{ doc.shown_space, fi, geom.Point{ .x = 95, .y = 20 }, @as(f64, 30), m.spaces.items[doc.shown_space].baseLayer() }) catch return;
+    const fp = m.spaces.items[doc.shown_space].figure_places.items[pl];
+    const oi = app.act(.drawOutline, .{fp.id}) catch return;
+    const g = layout.model.measure.mmOf(fp.margin);
+    pull(oi, .{ .x = -g, .y = -g }, .{ .x = 9, .y = 9 });
+    doc.state.context = .{ .figure_place = .{ .space = doc.shown_space, .index = pl } };
+}
+
 pub fn loadFacesSample() void {
     const index = app.act(.addShapeSketch, .{layout.model.ShapeSketch.rectangle}) catch return;
     const edit = struct {

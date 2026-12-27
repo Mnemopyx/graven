@@ -1584,6 +1584,12 @@ pub const KeepOut = struct {
     /// its own tracks fit: the owner, 2026-12-02): closes what lies
     /// outside its polygons.
     inside: bool = false,
+    /// Lines may run along its edge (a track's own outline, as wide as the
+    /// track): measured a hair inside each band.
+    flush: bool = false,
+    /// Kept inside: how far down it holds rows (a panel's bottom edge, below
+    /// its ink area; a track's outline's lowest).
+    ends_at: f64 = 0,
 
     /// Outline `o` (shifted by `d`) as a keep-out, its curves flattened.
     pub fn ofOutline(a: Allocator, o: geom.Region, d: Point, clearance: f64, inside: bool) Allocator.Error!KeepOut {
@@ -1720,10 +1726,15 @@ pub const KeepOut = struct {
     fn closesOutside(k: KeepOut, a: Allocator, rows: bool, band: Box, out: *std.ArrayList([2]f64)) Allocator.Error!void {
         const b0 = if (rows) band.x0 else band.y0;
         const b1 = if (rows) band.x1 else band.y1;
+        // Past the end of the outline text goes on, flagged as past it (it
+        // was put thousands of rows down, where the search gave up).
+        if (rows and band.y1 <= k.ends_at + 1e-6) return;
+        if (k.flush and (if (rows) band.y1 <= k.box.y0 + 1e-6 or band.y0 >= k.box.y1 - 1e-6 else band.x0 >= k.box.x1 - 1e-6 or band.x1 <= k.box.x0 + 1e-6)) return;
         var open: std.ArrayList([2]f64) = .empty;
         try open.append(a, .{ b0, b1 });
-        const lo = if (rows) band.y0 else band.x0;
-        const hi = if (rows) band.y1 else band.x1;
+        const hair: f64 = if (k.flush) 1e-6 else 0;
+        const lo = (if (rows) band.y0 else band.x0) + hair;
+        const hi = (if (rows) band.y1 else band.x1) - hair;
         const lines = 12;
         const Cross = struct { at: f64, dir: i32 };
         var cross: std.ArrayList(Cross) = .empty;
@@ -3152,7 +3163,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
             // A plain leg (rows, one track, nothing to flow around): its
             // unchanged paragraphs come from their setting kept
             // (`ParaMemo`), each a block piece laid line by line.
-            const plain = own and rows and thread.len == 1 and more == null and keepouts.items.len == 0 and entry != null and !entry.?.soft and entry.?.segment == 0 and entry.?.piece == 0;
+            const plain = own and rows and thread.len == 1 and more == null and keepouts.items.len == 0 and region.outline == null and entry != null and !entry.?.soft and entry.?.segment == 0 and entry.?.piece == 0;
             if (plain) ParaMemo.begin(labels);
             const leg_cap = trackCap(m, labels, region.*);
             var block_at: std.ArrayList(struct { piece: usize, pm: *ParaMemo }) = .empty;
@@ -3295,7 +3306,15 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
             const stretch = try a.alloc(bool, items.len);
             for (stretch, 0..) |*st, k| st.* = isSpace(cuts.items, k);
             const extra = try a.alloc(f64, items.len);
-            const flow: Flow = .{ .m = m, .region = flow_r, .rows = rows, .length = length, .ri = ri, .items = items, .segs_of = segs_of, .spans = spans, .dropped = dropped, .dup = dup, .keepouts = if (region.isSketchText()) &.{} else if (own) keepouts.items else label_keepouts.items, .stretch = stretch, .extra = extra, .cap = trackCap(m, labels, region.*) };
+            // Its own outline, drawn by hand: its content is set inside.
+            const kept_out = if (region.isSketchText()) &[_]KeepOut{} else if (own) keepouts.items else label_keepouts.items;
+            const kept_in: []const KeepOut = if (region.outline) |ol| blk: {
+                var k = try KeepOut.ofOutline(a, ol.path, m.posOf(region.*), 0, true);
+                k.flush = true;
+                k.ends_at = k.box.y0;
+                break :blk try std.mem.concat(a, KeepOut, &.{ kept_out, &.{k} });
+            } else kept_out;
+            const flow: Flow = .{ .m = m, .region = flow_r, .rows = rows, .length = length, .ri = ri, .items = items, .segs_of = segs_of, .spans = spans, .dropped = dropped, .dup = dup, .keepouts = kept_in, .stretch = stretch, .extra = extra, .cap = trackCap(m, labels, region.*) };
             const seg0: usize = if (entry) |e| e.segment else 0;
             // The pieces this leg places: from where the flow enters, to where
             // it leaves for the next panel (or its end). Waiting, none.
@@ -5182,6 +5201,8 @@ test "text on a sketch's panel flows round the sketch's ink" {
     var n: usize = 0;
     for (s.items) |it| {
         if (it.span[1] - it.span[0] < 1e-9) continue;
+        // (What does not fit goes on below the panel, clear of the ring.)
+        if (it.segment * 6 >= 25) continue;
         n += 1;
         try testing.expect(it.span[1] <= 45.6 or it.span[0] >= 60.4);
     }

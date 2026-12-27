@@ -3055,6 +3055,8 @@ fn frame() !dvui.App.Result {
                 samples.loadRulebookSample();
             } else if (std.mem.eql(u8, which, "money")) {
                 samples.loadMoneySample();
+            } else if (std.mem.eql(u8, which, "outlines")) {
+                samples.loadOutlinesSample();
             } else if (std.mem.eql(u8, which, "faces")) {
                 samples.loadFacesSample();
             } else if (std.mem.eql(u8, which, "dial")) {
@@ -11736,6 +11738,15 @@ const handlers_sketch = [_]ButtonHandler{
             figure_props.showFigure(refId(fp.figure));
         }
     }.f),
+    handler("track.draw-outline", drawOutlinePress),
+    handler("track.edit-outline", drawOutlinePress),
+    handler("track.remake-outline", remakeOutlinePress),
+    handler("figure-place.draw-outline", drawOutlinePress),
+    handler("figure-place.edit-outline", drawOutlinePress),
+    handler("figure-place.remake-outline", remakeOutlinePress),
+    handler("art.draw-outline", drawOutlinePress),
+    handler("art.edit-outline", drawOutlinePress),
+    handler("art.remake-outline", remakeOutlinePress),
     handler("figure-place.apply-border", struct {
         fn f(_: i32) void {
             const c = switch (doc.state.context) {
@@ -12692,6 +12703,7 @@ fn properties() !void {
                 const label = std.fmt.bufPrint(&lb, "Make tracks of its {d} {s}", .{ placed_rows.len, if (region.major() == .row) "rows" else "columns" }) catch "Make tracks";
                 if (placed_rows.len > 0) actionButton(@src(), "track.make-tracks", label, 0, .{ .expand = .horizontal, .id_extra = 134, .margin = .{ .y = 6 } });
             }
+            canvas_figures.outlineButtons(region.id);
             actionButton(@src(), "track.remove", "Remove content layout", 0, .{ .expand = .horizontal, .id_extra = 135, .margin = .{ .y = 6 } });
             try style_props.trackFlowProperties(r.parent, r.region);
             sketch_captions.textInkProperties(r.parent, r.region);
@@ -14727,6 +14739,11 @@ const ProblemKind = enum {
     /// The face of its sketch a panel is on has opened, or is two now: the
     /// panel keeps its last outline until it is mended.
     outline_lost,
+    /// A track's or a figure's outline drawn by hand is not closed in its
+    /// sketch: it keeps the last one until it is.
+    drawn_outline_lost,
+    /// A placed figure's ink reaches past the outline drawn for it.
+    outside_drawn,
     /// Two holes on a panel overlap: it is cut by their union.
     holes_overlap,
     /// A closed track's pieces do not share its sides evenly, or do not
@@ -14752,6 +14769,9 @@ const ProblemKind = enum {
     /// A panel's manufacturing features (its outline, holes, parts, ink,
     /// text) reach past the boundary of the work area it is placed in.
     outside_work_area,
+    /// What a face (a panel, a shape) holds reaches past its outline: text
+    /// or ink there is not made.
+    outside_outline,
     /// A tile's text is too close in lightness to the fill under it to
     /// read easily (APCA; logged for `graven mcp` too).
     low_contrast,
@@ -14790,6 +14810,8 @@ pub const Problem = struct {
     plan: ?ObjectId = null,
     operation: ?usize = null,
     need_passes: ?u32 = null,
+    /// The track or placed figure whose drawn outline it is about.
+    container: ?ObjectId = null,
     /// The work area (frame: index in `Model.spaces`) it is about.
     space: ?usize = null,
     areas: []const ProblemArea = &.{},
@@ -14818,6 +14840,10 @@ fn fixes(kind: ProblemKind) []const Fix {
             .{ .label = "Edit the sketch: close the outline again…", .run = fixEditSketch },
             .{ .label = "Put the panel on the nearest closed outline", .run = fixReattachPanel },
             .{ .label = "Choose the panel…", .run = fixChoosePanel },
+        },
+        .drawn_outline_lost, .outside_drawn => &.{
+            .{ .label = "Edit the outline's sketch…", .run = fixEditSketch },
+            .{ .label = "Remake outline: the one Graven makes for it", .run = fixRemakeOutline },
         },
         .fold_gap => &.{
             .{ .label = "Choose the panel: its folds…", .run = fixChoosePanel },
@@ -14850,6 +14876,10 @@ fn fixes(kind: ProblemKind) []const Fix {
             .{ .label = "Show where it reaches past", .run = fixShowPast },
             .{ .label = "Choose the panel…", .run = fixChoosePanel },
             .{ .label = "Fit the work area round its contents", .run = fixFitWorkArea },
+        },
+        .outside_outline => &.{
+            .{ .label = "Show where it reaches past", .run = fixShowPast },
+            .{ .label = "Choose the panel…", .run = fixChoosePanel },
         },
         .bind_point_gone => &.{
             .{ .label = "Raise its count back, so the point is there again", .run = fixRaiseCount },
@@ -14917,6 +14947,25 @@ fn outlineProblems(a: std.mem.Allocator, list: *std.ArrayList(Problem)) void {
     }
 }
 
+/// Outlines drawn by hand that have opened, and figures whose ink reaches
+/// past theirs.
+fn drawnOutlineProblems(a: std.mem.Allocator, list: *std.ArrayList(Problem)) void {
+    const m = &doc.state.model;
+    for (m.drawnOutlines(a) catch return) |id| {
+        const box = canvas_select.containerBox(id) orelse geom.Box.empty;
+        const what = canvas_pointer.objectName(id);
+        const areas = a.dupe(ProblemArea, &.{.{ .parent = .{ .space = m.spaceOfId(id) orelse 0 }, .box = box }}) catch continue;
+        const si = m.outlineSketch(id);
+        if (m.outlineLost(id) catch false) {
+            const text = std.fmt.allocPrint(a, "{s}: its outline, drawn by hand, is not closed any more. It keeps the last one.", .{what}) catch continue;
+            list.append(a, .{ .kind = .drawn_outline_lost, .key = problemKey(.drawn_outline_lost, &.{@backingInt(id)}, ""), .level = .warning, .text = text, .sketch = si, .container = id, .areas = areas }) catch {};
+        }
+        if (!(m.inkPastDrawn(a, id) catch false)) continue;
+        const text = std.fmt.allocPrint(a, "{s}: its ink reaches past the outline drawn for it.", .{what}) catch continue;
+        list.append(a, .{ .kind = .outside_drawn, .key = problemKey(.outside_drawn, &.{@backingInt(id)}, ""), .level = .warning, .text = text, .sketch = si, .container = id, .areas = areas }) catch {};
+    }
+}
+
 fn fixFitWorkArea(p: *const Problem) void {
     const si = p.space orelse return;
     const e = canvas_insets.extentsOf(si, 0);
@@ -14924,6 +14973,49 @@ fn fixFitWorkArea(p: *const Problem) void {
     const margin = 5.0;
     act(.setFrameBound, .{ si, .{ .x0 = e.x0 - margin, .y0 = e.y0 - margin, .x1 = e.x1 + margin, .y1 = e.y1 + margin } }) catch return;
     refreshProblems();
+}
+
+/// What reaches past an outline, named: the panel's own outline, then
+/// counts, a hole or part by its designator (the first).
+fn pastNamed(a: std.mem.Allocator, past: []const layout.workarea.Past) []const u8 {
+    const m = &doc.state.model;
+    var counts = std.EnumArray(layout.workarea.Kind, usize).initFill(0);
+    for (past) |x| counts.getPtr(x.kind).* += 1;
+    var what: std.ArrayList(u8) = .empty;
+    const names = [_]struct { k: layout.workarea.Kind, one: []const u8, many: []const u8 }{
+        .{ .k = .outline, .one = "its outline", .many = "its outline" },
+        .{ .k = .hole, .one = "a hole", .many = "holes" },
+        .{ .k = .part, .one = "a part", .many = "parts" },
+        .{ .k = .ink, .one = "ink", .many = "ink" },
+        .{ .k = .text, .one = "text", .many = "text" },
+    };
+    for (names) |n| {
+        const c = counts.get(n.k);
+        if (c == 0) continue;
+        if (what.items.len > 0) what.appendSlice(a, ", ") catch {};
+        if (c == 1 or n.k == .outline or n.k == .ink or n.k == .text) what.appendSlice(a, n.one) catch {} else what.print(a, "{d} {s}", .{ c, n.many }) catch {};
+        if (n.k == .hole or n.k == .part) for (past) |x| if (x.kind == n.k) if (x.tile) |t| {
+            what.print(a, " ({s}{s})", .{ m.tileConst(t).designator, if (c > 1) ", …" else "" }) catch {};
+            break;
+        };
+    }
+    return what.items;
+}
+
+/// Each face whose content reaches past its outline: one problem a face
+/// (`layout.workarea.unbounded`).
+fn boundedProblems(a: std.mem.Allocator, list: *std.ArrayList(Problem)) void {
+    const m = &doc.state.model;
+    for (m.panels.items, 0..) |pn, pi| {
+        const placed = placedOf(.{ .panel = pi }) orelse continue;
+        const past = layout.workarea.unbounded(a, m, pi, placed, faceTable()) catch continue;
+        if (past.len == 0) continue;
+        const o = m.posOf(pn);
+        var areas: std.ArrayList(ProblemArea) = .empty;
+        for (past) |x| areas.append(a, .{ .parent = .{ .panel = pi }, .box = .{ .x0 = x.box.x0 + o.x, .y0 = x.box.y0 + o.y, .x1 = x.box.x1 + o.x, .y1 = x.box.y1 + o.y } }) catch {};
+        const text = std.fmt.allocPrint(a, "{s} “{s}” holds what reaches past its outline: {s}.", .{ if (pn.part.on) "Panel" else "Shape", m.nameOf(pn), pastNamed(a, past) }) catch continue;
+        list.append(a, .{ .kind = .outside_outline, .key = problemKey(.outside_outline, &.{@backingInt(pn.id)}, ""), .level = .warning, .text = text, .parent = .{ .panel = pi }, .space = m.spaceOf(pi), .areas = areas.items }) catch {};
+    }
 }
 
 /// Each panel in a work area (a frame with a boundary) whose manufacturing
@@ -14942,34 +15034,12 @@ fn workAreaProblems(a: std.mem.Allocator, list: *std.ArrayList(Problem)) void {
             const past = layout.workarea.outside(a, m, pi, placed, faceTable(), bound) catch continue;
             if (past.len == 0) continue;
             var areas: std.ArrayList(ProblemArea) = .empty;
-            var counts = std.EnumArray(layout.workarea.Kind, usize).initFill(0);
             var depth: f64 = 0;
             for (past) |x| {
                 areas.append(a, .{ .parent = .{ .panel = pi }, .box = .{ .x0 = x.box.x0 + o.x, .y0 = x.box.y0 + o.y, .x1 = x.box.x1 + o.x, .y1 = x.box.y1 + o.y } }) catch {};
-                counts.getPtr(x.kind).* += 1;
                 depth = @max(depth, x.depth);
             }
-            // What reaches past, named: its outline, then counts.
-            var what: std.ArrayList(u8) = .empty;
-            const names = [_]struct { k: layout.workarea.Kind, one: []const u8, many: []const u8 }{
-                .{ .k = .outline, .one = "its outline", .many = "its outline" },
-                .{ .k = .hole, .one = "a hole", .many = "holes" },
-                .{ .k = .part, .one = "a part", .many = "parts" },
-                .{ .k = .ink, .one = "ink", .many = "ink" },
-                .{ .k = .text, .one = "text", .many = "text" },
-            };
-            for (names) |n| {
-                const c = counts.get(n.k);
-                if (c == 0) continue;
-                if (what.items.len > 0) what.appendSlice(a, ", ") catch {};
-                if (c == 1 or n.k == .outline or n.k == .ink or n.k == .text) what.appendSlice(a, n.one) catch {} else what.print(a, "{d} {s}", .{ c, n.many }) catch {};
-                // A hole or part named by its designator (the first).
-                if (n.k == .hole or n.k == .part) for (past) |x| if (x.kind == n.k) if (x.tile) |t| {
-                    what.print(a, " ({s}{s})", .{ m.tileConst(t).designator, if (c > 1) ", …" else "" }) catch {};
-                    break;
-                };
-            }
-            const text = std.fmt.allocPrint(a, "Panel “{s}” reaches up to {d:.2} mm past work area “{s}”: {s}.", .{ doc.state.model.nameOf(pn), depth, doc.state.model.nameOf(sp), what.items }) catch continue;
+            const text = std.fmt.allocPrint(a, "Panel “{s}” reaches up to {d:.2} mm past work area “{s}”: {s}.", .{ doc.state.model.nameOf(pn), depth, doc.state.model.nameOf(sp), pastNamed(a, past) }) catch continue;
             list.append(a, .{ .kind = .outside_work_area, .key = problemKey(.outside_work_area, &.{ @backingInt(pn.id), @backingInt(sp.id) }, ""), .level = .warning, .text = text, .parent = .{ .panel = pi }, .space = si, .areas = areas.items }) catch {};
         }
     }
@@ -15058,8 +15128,42 @@ fn fixChooseGrid(p: *const Problem) void {
     showProperties();
 }
 
+/// The container chosen whose outline may be drawn by hand.
+fn outlinedChosen() ?ObjectId {
+    const m = &doc.state.model;
+    return switch (doc.state.context) {
+        .region => |r| m.regionsIn(r.parent)[r.region].id,
+        .figure_place => |c| (canvas_figures.figurePlaceAt(c.space, c.index) orelse return null).id,
+        .art => |l| m.panels.items[l.panel].content.art.items[l.index].id,
+        else => null,
+    };
+}
+
+/// Its outline's sketch opened, made first if it has none.
+fn drawOutlinePress(_: i32) void {
+    const si = act(.drawOutline, .{outlinedChosen() orelse return}) catch {
+        tell("Its outline cannot be drawn by hand. ");
+        return;
+    };
+    editSketchIn(si);
+}
+
+fn remakeOutlinePress(_: i32) void {
+    act(.remakeOutline, .{outlinedChosen() orelse return}) catch return;
+    tell("Its outline is made for it again; the sketch stays in the Browser. ");
+}
+
+fn fixRemakeOutline(p: *const Problem) void {
+    act(.remakeOutline, .{p.container orelse return}) catch return;
+    refreshProblems();
+}
+
 fn fixEditSketch(p: *const Problem) void {
-    const index = p.sketch orelse return;
+    editSketchIn(p.sketch orelse return);
+}
+
+/// Opens sketch `index` in its own space.
+fn editSketchIn(index: usize) void {
     const home = act(.homeSpace, .{index}) catch {
         tell("The sketch's own space was not made. ");
         return;
@@ -15346,8 +15450,11 @@ pub fn refreshProblems() void {
     lowContrastProblems(a, where, &list);
     // Panels whose manufacture reaches past their work area.
     workAreaProblems(a, &list);
+    // Faces whose content reaches past their outline.
+    boundedProblems(a, &list);
     // Panels whose sketch no longer closes their outline.
     outlineProblems(a, &list);
+    drawnOutlineProblems(a, &list);
     doc.problems = list.items;
     // Newly found: logged once (a missing font on the status line too, as
     // before); gone: forgotten, so it is logged again should it come back.
