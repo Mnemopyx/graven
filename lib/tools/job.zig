@@ -47,6 +47,8 @@ pub const Options = struct {
     object: ?skl.GroupId = null,
     turns: tools.canvas.transform.Mode = .rotate,
     steps: bool = false,
+    /// Trim: what the piece leaves on no closed path goes with it.
+    orphans: bool = false,
 };
 
 /// What a tool is used under, besides its answers.

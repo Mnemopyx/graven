@@ -2934,7 +2934,9 @@ pub const SketchEdit = union(enum) {
     fillet: struct { kind: sketch_.fillet.Kind, a: u32, keep_a: geom.Point, b: u32, keep_b: geom.Point, size: f64, construction: bool = false },
     /// A curve trimmed (`sketch_.trim.trim`): the piece of `g` at `at`,
     /// between its crossings, taken away. Returns the curve.
-    trim: struct { g: u32, at: geom.Point },
+    /// `orphans`: and what is joined to it that it leaves on no closed
+    /// path (`sketch_.trim.trimWithOrphans`).
+    trim: struct { g: u32, at: geom.Point, orphans: bool = false },
     /// A curve's end nearer `at` run on to the next curve it meets
     /// (`sketch_.trim.extend`). Returns the curve.
     extend: struct { g: u32, at: geom.Point },
@@ -14492,8 +14494,16 @@ pub const Model = struct {
                 out = (sk.groups.get(made.object) catch return error.BadSize).geometry.items[0];
             },
             .trim => |e| {
-                const made = sketch_.trim.trim(sk, al, e.g, e.at) catch |err| return trimError(err);
-                if (cuts) |l| if (made.change) |c| try l.append(al, c);
+                const made = if (e.orphans) blk: {
+                    var changes: std.ArrayList(SketchCut) = .empty;
+                    const made = sketch_.trim.trimWithOrphans(sk, al, e.g, e.at, &changes) catch |err| return trimError(err);
+                    if (cuts) |l| try l.appendSlice(al, changes.items);
+                    break :blk made;
+                } else blk: {
+                    const made = sketch_.trim.trim(sk, al, e.g, e.at) catch |err| return trimError(err);
+                    if (cuts) |l| if (made.change) |c| try l.append(al, c);
+                    break :blk made;
+                };
                 out = made.geom orelse e.g;
             },
             .split => |e| {

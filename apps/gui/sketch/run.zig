@@ -136,6 +136,7 @@ fn options(more: bool) tools.Options {
     o.object = if (sketch_tools.sk_xf) app.skSelectedObject(sketch_session.skItem().?) else null;
     o.turns = canvas_transform.xf_mode;
     o.steps = dvui.currentWindow().modifiers.shift();
+    o.orphans = o.steps;
     return o;
 }
 
