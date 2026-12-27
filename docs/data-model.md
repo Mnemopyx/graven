@@ -159,6 +159,39 @@ What must stay inside an outline is worked out after each layout and flagged, ne
 
 A track's and a figure place's outline follows its rule (the soft area; the box or wrap round the ink at the margin) until it is drawn by hand: `drawOutline` makes a sketch of the rule's outline and names its face, and the container follows that face from then on (`DrawnOn { sketch, face }`: `TileRegion.outline`, a `TrackOutline`; `FigureBorder.on`, its kind `.drawn`). The last closed outline is kept with the container, as a panel's is; `outlineLost` tells when the sketch has opened it, and `remakeOutline` goes back to the rule. A track's text and tiles are set inside its drawn outline, and its soft area is the outline's box. A closed track's ring keeps its own outline.
 
+### A transform of their own, built (2026-12-27, model version 14)
+
+Mnemopyx chose (card, 27 Dec) that shapes, containers, placed copies and groups each keep a transform. Each holds an `Own` (field `own`): `rotate`, `skew_x`, `skew_y`, `scale_x`, `scale_y`, and the pivot they turn about (the middle unless one was chosen). Those typed values are what is saved. The matrix is worked out from them each time, so there is nothing to drift by repeated turning.
+
+- **On:** panels and shapes (`Face`), tracks, line art and placed figures on a panel, figure places, images, sketch views, panel tiles, grid stamps, and groups. A composite in a sketch has its own already (`Group.xf`, zparades).
+- **Not on:** elements and constraints, by design. Generated objects, insets and canvas tables have none yet. A 3D model placed for show keeps its typed `turn`.
+- **A group's transform** carries its members (`Model.carriedBy`): their own numbers do not change. Everything else done to a group is still done to each member.
+- **Order:** an object's own transform, then its panel's, then its group's. `Model.frameIn(parent)` is the map from a panel's own frame to its space; `shownBox` is the box of what is seen.
+- **Ink goes on after the transform,** so a line keeps its width however its path is skewed.
+- **Drilled holes** move with their panel and stay round, the drill's size. Solids on tiles (keycaps) turn with the tile but are never skewed or scaled.
+- **Constraints** see an object by the bounds its own transform gives, in the frame it is set in. They move a turned object, they do not resize it, and it has no resize handles. A dimension on a turned panel is drawn turned and reads the length as made, not as skewed. A constraint between something on a turned panel and something off it uses the offsets as made.
+
+Transform, vector and point types, 2D and 3D, are in gom4z (Mnemopyx: "Yes, 2D and 3D matrices as types"). Reference planes and 3D placements are held as them.
+
+### Where a skewed curve is exact, and where it is not
+
+"Yes, we make an effort to store exact geometry" (Mnemopyx, 2026-12-27). A skewed circle or arc is an ellipse or an elliptical arc, and a skewed Bézier a Bézier, in the model, the file, the exact booleans, trimming, areas and bounds. Read from the code, 27 December:
+
+| Operation or output | A skewed circle or arc | A Bézier |
+|---|---|---|
+| SVG | exact (`A` arcs) | exact |
+| STEP, 3D pads and pockets (OCCT) | exact (ellipses) | exact |
+| Cutting outlines out of one another | exact pieces; where they cross is found by refining | the same |
+| Strokes made into outlines | cubics fitted to a tolerance (a circle's are exact) | cubics fitted to a tolerance |
+| Offset in a sketch | not made: a run stops at it | not made: a run stops at it |
+| Outlines grown (heavier text, mask and copper clearances, margins) | segments (circles too) | segments |
+| Tessellation areas | segments at the edge (circles too) | segments at the edge |
+| Gerber (PCB) | segments (a circular arc stays an arc) | segments |
+| 3MF, STL and 3D views | triangles (circles too) | triangles |
+| Text wrapped round a shape, the checks, hit-testing on screen | segments (circles too) | segments |
+
+So the skew itself costs exactness in three places only, where a circle was exact and its ellipse is not: outlined strokes, Gerber arcs and a sketch's offsets. The first two stay within the output's tolerance; the third is not offered.
+
 ### Stage A built (2026-12-21)
 
 Mnemopyx chose (card, 21 Dec) to hold a sketch's elements as **union values in a typed list**, not one object each. Elements and constraints stay values (`Geometry`, `Constraint` in zparades), kept in the sketch's lists. Where one names another, it does so by place (`GeomId`, `ConstraintId`, `GroupId`, `VarId`). Those numbers carry gom4z's field note `.index_of = T`, so the type table knows each is a reference into the nearest list of `T`; the inspector shows them as `@n`. Removed entries stay in place, so places never move. zparades depends on gom4z, and its units go through gom4z's. gom4z names anonymous types by where they are (`Geometry.kind.circle`, `DrawnPath.stroke.item`), not by the compiler's numbered names, which moved with every edit. The format is otherwise unchanged, and old files read the same.

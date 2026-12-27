@@ -5,6 +5,7 @@ const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const redraw = @import("../redraw.zig");
 const layout = @import("graven_layout");
+const canvas_select = @import("../canvas/select.zig");
 const refId = layout.model.refId;
 const icons = @import("../icons.zig");
 const docviews = @import("graven_ui").views;
@@ -63,6 +64,11 @@ pub const SkPlace = struct {
     sketch: *skl.Sketch,
     name: []const u8,
     at: geom.Point,
+    /// Its frame to the space, when a view of it is turned, skewed or
+    /// scaled there; null: moved to `at`.
+    map: ?geom.Affine = null,
+    /// The view it is, if it is one.
+    view: layout.model.ObjectId = .none,
     /// The kinds of thing its layer does not draw (`layout.tags`).
     hidden: Tags = .{},
 
@@ -70,6 +76,11 @@ pub const SkPlace = struct {
         if (index >= doc.state.model.sketches.items.len) return null;
         const it = doc.state.model.sketches.items[index];
         return .{ .item = it, .sketch = &it.sketch, .name = doc.state.model.nameOf(it), .at = at };
+    }
+
+    /// Its frame to the space.
+    pub fn to(p: SkPlace) geom.Affine {
+        return p.map orelse geom.Affine.translate(p.at.x, p.at.y);
     }
 
     /// Whether things tagged `t` are drawn.
@@ -139,6 +150,10 @@ pub fn skToggleInkOnly() void {
 pub fn viewPlace(space: usize, view: usize) ?SkPlace {
     const v = doc.state.model.sketchView(space, view) catch return null;
     var p = SkPlace.of(doc.state.model.sketchIndex(refId(v.sketch)) orelse return null, doc.state.model.posOf(v)) orelse return null;
+    p.view = v.id;
+    if (doc.state.model.shownMap(v.id)) |x| if (!canvas_select.moves(x)) {
+        p.map = x;
+    };
     // A view is a use: it shows the sketch as last accepted.
     p.sketch = p.item.used();
     p.hidden = layerHidden(space, doc.state.model.spaces.items[space].layerIndex(doc.state.model.layerOf(space, v.id)));
@@ -176,10 +191,12 @@ pub fn skShownAnalysis() ?skl.solver.Analysis {
 }
 
 pub fn skLocal(it: SkPlace, p: geom.Point) geom.Point {
+    if (it.map) |m| if (m.inverse()) |back| return back.apply(p);
     return .{ .x = p.x - it.at.x, .y = p.y - it.at.y };
 }
 
 pub fn skPx(area: dvui.Rect.Physical, it: anytype, p: geom.Point) dvui.Point.Physical {
+    if (@TypeOf(it) == SkPlace) if (it.map) |m| return doc.state.view.toPx(area, m.apply(p));
     return doc.state.view.toPx(area, .{ .x = p.x + it.at.x, .y = p.y + it.at.y });
 }
 

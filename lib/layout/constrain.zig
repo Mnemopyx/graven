@@ -124,7 +124,8 @@ fn sketchPointAt(m: *const Model, loc: Loc) ?geom.Point {
     const r = loc.point orelse return m.posOf(v);
     const si = m.sketchIndex(refId(v.sketch)) orelse return null;
     const p = viewSketch(m, loc.holder, si).point(r) catch return null;
-    return .{ .x = m.posOf(v).x + p.x, .y = m.posOf(v).y + p.y };
+    // The view's middle is its sketch's origin.
+    return v.own.map(geom.Affine.translate(m.posOf(v).x, m.posOf(v).y), .{ .x = 0, .y = 0 }).apply(p);
 }
 
 /// The sketch a view of sketch `si` in space `space` shows: in the
@@ -252,6 +253,9 @@ fn shapeOf(m: *const Model, loc: Loc, vertical: bool) Shape {
     // A panel, or the panel holding line art (nothing else is found by
     // `holder` in the panels).
     const p: *model.Face = if (loc.kind == .panel or loc.kind == .art) m.panels.items[loc.holder] else undefined;
+    // Turned, skewed or scaled by its own transform: its bounds as shown
+    // are what is lined up; moved, never resized by them.
+    if (turned(m, loc)) |t| if (m.ownBox(t.id)) |b| return pick(b, t.holds, vertical, false);
     return switch (loc.kind) {
         // A shape is resized only where its parameters size it.
         .panel => pick(p.box(m.posOf(p)), p.holds, vertical, p.construction == null or model.Model.shapeSized(p.*)),
@@ -292,6 +296,25 @@ fn shapeOf(m: *const Model, loc: Loc, vertical: bool) Shape {
     };
 }
 
+/// Object `loc`'s ID and origin when it has a transform of its own. A
+/// figure on a panel keeps to its bounds as it did (its ink is made at a
+/// width that gives them).
+fn turned(m: *const Model, loc: Loc) ?struct { id: ObjectId, holds: model.OriginPoint } {
+    const of = struct {
+        fn f(x: anytype) ?struct { ObjectId, model.OriginPoint } {
+            return if (x.own.plain()) null else .{ x.id, x.holds };
+        }
+    }.f;
+    const got = switch (loc.kind) {
+        .panel => of(m.panels.items[loc.holder]),
+        .region => of(m.regionsIn(loc.parent)[loc.index]),
+        .image => of(m.spaces.items[loc.holder].images.items[loc.index]),
+        .figure_place => of(m.spaces.items[loc.holder].figure_places.items[loc.index]),
+        .art, .control_point, .sketch_point, .guide => null,
+    } orelse return null;
+    return .{ .id = got[0], .holds = got[1] };
+}
+
 /// Where a track's control point is in its panel's frame: at the start of
 /// a row, half a row in (as the editor draws the path).
 pub fn controlPointAt(r: model.TileRegion, origin: geom.Point, k: usize) geom.Point {
@@ -310,6 +333,17 @@ fn place(m: *Model, loc: Loc, vertical: bool, o: f64, s: f64) void {
     // A panel, or the panel holding line art (nothing else is found by
     // `holder` in the panels).
     const p: *model.Face = if (loc.kind == .panel or loc.kind == .art) m.panels.items[loc.holder] else undefined;
+    if (turned(m, loc)) |t| {
+        const d = lo - sh.lo;
+        if (@abs(d) <= 1e-9) return;
+        var at = m.placeOf(t.id);
+        if (vertical) at.y += d else at.x += d;
+        m.setPlace(t.id, at) catch {};
+        if (loc.kind == .panel) {
+            if (vertical) p.sketch_at.y += d else p.sketch_at.x += d;
+        }
+        return;
+    }
     switch (loc.kind) {
         // A shape (its outline its own construction's): moved with it,
         // and sized by its parameters; what is solved to within a
@@ -636,7 +670,7 @@ pub fn dimensionOf(m: *const Model, c: model.Constraint) ?gc.dimension.Measure {
             return if (vv) .{ .x = ac, .y = al } else .{ .x = al, .y = ac };
         }
     }.f;
-    return .{
+    var out: gc.dimension.Measure = .{
         .p0 = pt(v, along[0], across[0]),
         .p1 = pt(v, along[1], across[1]),
         .dir = if (v) .{ .x = 0, .y = 1 } else .{ .x = 1, .y = 0 },
@@ -645,6 +679,30 @@ pub fn dimensionOf(m: *const Model, c: model.Constraint) ?gc.dimension.Measure {
         // its extents across run the other way.
         .extent = .{ alongNormal(ext[0], v), alongNormal(ext[1], v) },
     };
+    if (m.frameMap(parent) == null) return out;
+    // On a turned panel: drawn there as it holds in the panel's own frame,
+    // which its value is of.
+    const off = frameOffset(m, parent);
+    const map = geom.Affine.translate(-off.x, -off.y).then(m.frameIn(parent));
+    const o = map.apply(.{ .x = 0, .y = 0 });
+    const d = map.apply(out.dir);
+    const len = std.math.hypot(d.x - o.x, d.y - o.y);
+    if (!(len > 0)) return out;
+    out.p0 = map.apply(out.p0);
+    out.p1 = map.apply(out.p1);
+    out.dir = .{ .x = (d.x - o.x) / len, .y = (d.y - o.y) / len };
+    out.normal = .{ .x = -out.dir.y, .y = out.dir.x };
+    for (ext, &out.extent, along) |e, *x, al| {
+        const r = e orelse continue;
+        if (!std.math.isFinite(r[0]) or !std.math.isFinite(r[1])) continue;
+        var n: [2]f64 = undefined;
+        for (r, &n) |ac, *q| {
+            const p = map.apply(pt(v, al, ac));
+            q.* = p.x * out.normal.x + p.y * out.normal.y;
+        }
+        x.* = .{ @min(n[0], n[1]), @max(n[0], n[1]) };
+    }
+    return out;
 }
 
 fn alongNormal(e: ?[2]f64, vertical: bool) ?[2]f64 {

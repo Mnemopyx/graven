@@ -141,6 +141,7 @@ pub fn imageProperties(space: usize, index: usize) !void {
     app.propText("Resolution", "{d:.0} dpi at this size", .{im.dpi()}, 7);
     app.propText("Moves", "{s}", .{"arrow keys, 1 mm"}, 8);
     if (doc.state.model.spaces.items[space].layerIndex(doc.state.model.layerOf(space, im.id))) |li| canvas_layers.layerFlags(space, li, 9);
+    canvas_transform.objectProps(im.id, 9800);
     app.keyButton(@src(), "remove-image", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
     fileProperties(im.data, im.format, 100);
 }
@@ -462,7 +463,9 @@ pub fn drawImages(area: dvui.Rect.Physical, space: usize, layer: layout.model.Ob
     const px = dvui.windowNaturalScale();
     for (sp.images.items, 0..) |im, ii| {
         if ((if (doc.state.model.layerOf(space, im.id) == .none) sp.baseLayer() else doc.state.model.layerOf(space, im.id)) != layer) continue;
-        const r = doc.state.view.rect(area, im.box(doc.state.model.posOf(im)));
+        const own = im.box(.{ .x = 0, .y = 0 });
+        const map = doc.state.model.shownMap(im.id) orelse continue;
+        const r = doc.state.view.rect(area, layout.model.mappedBox(own, map));
         const src: dvui.ImageSource = .{ .imageFile = .{ .bytes = im.data, .name = doc.state.model.nameOf(im) } };
         const tex = src.getTexture() catch {
             r.stroke(.square, .{ .thickness = px, .color = .{ .color = canvas_colours.now.problem } });
@@ -474,14 +477,29 @@ pub fn drawImages(area: dvui.Rect.Physical, space: usize, layer: layout.model.Ob
         const a = dvui.currentWindow().alpha;
         dvui.alphaSet(1);
         // The display's white level dims it; its gamma cannot reach pixels.
-        dvui.renderTexture(tex, .{ .r = r, .s = px }, .{ .colormod = app.pictureColor().opacity(a) }) catch {};
+        if (canvas_select.moves(map)) {
+            dvui.renderTexture(tex, .{ .r = r, .s = px }, .{ .colormod = app.pictureColor().opacity(a) }) catch {};
+        } else turned(area, tex, own, map, app.pictureColor().opacity(a));
         dvui.alphaSet(a);
         const sel = switch (doc.state.context) {
             .image => |c| c.space == space and c.index == ii,
             else => false,
         };
-        if (sel) canvas_tracks.marchingBox(area, im.box(doc.state.model.posOf(im)), canvas_colours.now.selected, 2 * px);
+        if (sel) canvas_tracks.marchingMapped(area, own, map, canvas_colours.now.selected, 2 * px);
     }
+}
+
+/// An image turned, skewed or mirrored: its rectangle `b` as `map` puts it.
+fn turned(area: dvui.Rect.Physical, tex: dvui.Texture, b: geom.Box, map: geom.Affine, colour: dvui.Color) void {
+    const lifo = dvui.currentWindow().lifo();
+    var tb = dvui.Triangles.Builder.init(lifo, 4, 6) catch return;
+    defer tb.deinit(lifo);
+    const q = canvas_tracks.mappedBoxPx(area, map, b);
+    const uv = [4][2]f32{ .{ 0, 1 }, .{ 1, 1 }, .{ 1, 0 }, .{ 0, 0 } };
+    for (q[0..4], uv) |p, u| tb.appendVertex(.{ .pos = p, .col = .fromColor(colour), .uv = u });
+    tb.appendTriangles(&canvas_paint.ccw(q[0], q[1], q[2], 0, 1, 2));
+    tb.appendTriangles(&canvas_paint.ccw(q[0], q[2], q[3], 0, 2, 3));
+    dvui.renderTriangles(tb.build_unowned(), tex) catch {};
 }
 
 /// The top-most image of the shown space under `at` on an open layer.
@@ -491,7 +509,7 @@ pub fn imageUnder(at: geom.Point) ?app.Context {
     var hit: ?app.Context = null;
     var hit_layer: usize = 0;
     for (sp.images.items, 0..) |im, ii| {
-        if (!canvas_pick.contains(im.box(doc.state.model.posOf(im)), at) or !canvas_layers.layerOpen(doc.shown_space, doc.state.model.layerOf(doc.shown_space, im.id))) continue;
+        if (!canvas_select.holds(im.id, im.box(.{ .x = 0, .y = 0 }), at) or !canvas_layers.layerOpen(doc.shown_space, doc.state.model.layerOf(doc.shown_space, im.id))) continue;
         const li = sp.layerIndex(doc.state.model.layerOf(doc.shown_space, im.id)) orelse 0;
         if (hit == null or li >= hit_layer) {
             hit = .{ .image = .{ .space = doc.shown_space, .index = ii } };

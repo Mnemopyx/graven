@@ -140,6 +140,8 @@ pub const FigureTris = struct {
     /// Its cutout fills' areas as closed polylines, marked with an
     /// informational fill (screen units) instead of drawn as ink.
     cutouts: []const []const geom.Point = &.{},
+    /// Made of the figure as this shows it (`inkAs`).
+    map: geom.Affine = .identity,
 };
 
 pub fn figureTris(fi: usize) ?FigureTris {
@@ -205,16 +207,34 @@ fn trisOfFigure(f: layout.figure.Figure) ?FigureTris {
     return .{ .paths = f.paths.ptr, .bounds = bounds, .fills = fills, .tris = tris, .cutouts = cut.items };
 }
 
-/// Figure `fi`'s ink drawn into `ink` (mm in the shown space), at `alpha`.
-fn drawFigureInk(area: dvui.Rect.Physical, fi: usize, ink: geom.Box, alpha: f32) void {
-    drawFigureTris(area, figureTris(fi) orelse return, ink, alpha);
+/// Figure `fi`'s ink (`draft`: as it is being edited) drawn as `map` takes
+/// its drawing to the shown space, `size` of it its size there, at `alpha`.
+/// Skewed or scaled besides, it is the figure that is, and its ink made
+/// after, so lines keep their weight; kept for `of`, the object that shows
+/// it.
+pub fn drawFigure(area: dvui.Rect.Physical, of: ObjectId, fi: usize, draft: bool, map: geom.Affine, size: f64, alpha: f32) void {
+    // Turning leaves ink as it is: what is left with the turn undone.
+    const turn = std.math.atan2(map.b, map.a);
+    var bare = map.then((geom.Transform{ .rotate = -turn }).linear()).then(geom.Affine.scale(1 / size));
+    bare.e = 0;
+    bare.f = 0;
+    const plain = @abs(bare.a - 1) < 1e-9 and @abs(bare.b) < 1e-9 and @abs(bare.c) < 1e-9 and @abs(bare.d - 1) < 1e-9;
+    if (plain) return drawFigureTris(area, (if (draft) figureDraftTris(fi) else figureTris(fi)) orelse return, map, alpha);
+    const back = bare.inverse() orelse return;
+    var f = doc.state.model.figures.items[fi].*;
+    if (draft) f.paths = f.draft;
+    const kept = doc.figure_tris.get(of);
+    const ft = if (kept != null and kept.?.paths == f.paths.ptr and std.meta.eql(kept.?.map, bare)) kept.? else blk: {
+        var made = trisOfFigure(layout.figure.mapped(dvui.currentWindow().arena(), f, bare) catch return) orelse return;
+        made.paths = f.paths.ptr;
+        made.map = bare;
+        doc.figure_tris.put(doc.state.gpa, of, made) catch {};
+        break :blk made;
+    };
+    drawFigureTris(area, ft, back.then(map), alpha);
 }
 
-pub fn drawFigureTris(area: dvui.Rect.Physical, ft: FigureTris, ink: geom.Box, alpha: f32) void {
-    const fb = ft.bounds;
-    if (fb.isEmpty() or !(fb.width() > 0) or !(fb.height() > 0)) return;
-    const sx = ink.width() / fb.width();
-    const sy = ink.height() / fb.height();
+fn drawFigureTris(area: dvui.Rect.Physical, ft: FigureTris, to: geom.Affine, alpha: f32) void {
     const lifo = dvui.currentWindow().lifo();
     const Index = dvui.Vertex.Index;
     for (ft.tris, ft.fills) |tris, fill| {
@@ -229,7 +249,7 @@ pub fn drawFigureTris(area: dvui.Rect.Physical, ft: FigureTris, ink: geom.Box, a
             defer tb.deinit(lifo);
             for (part, 0..) |t, j| {
                 var v: [3]dvui.Point.Physical = undefined;
-                for (t, &v) |q, *o| o.* = doc.state.view.toPx(area, .{ .x = ink.x0 + (q.x - fb.x0) * sx, .y = ink.y0 + (q.y - fb.y0) * sy });
+                for (t, &v) |q, *o| o.* = doc.state.view.toPx(area, to.apply(q));
                 for (v, t) |pos, q| tb.appendVertex(.{ .pos = pos, .col = pma, .uv = if (tex != null) canvas_paint.uvOf(fill.image.uv, q) else @splat(0) });
                 const i: Index = @intCast(3 * j);
                 tb.appendTriangles(&canvas_paint.ccw(v[0], v[1], v[2], i, i + 1, i + 2));
@@ -244,7 +264,7 @@ pub fn drawFigureTris(area: dvui.Rect.Physical, ft: FigureTris, ink: geom.Box, a
         for (ft.cutouts, loops) |l, *o| {
             const pts = arena.alloc(geom.Point, l.len) catch return;
             for (l, pts) |q, *p| {
-                const v = doc.state.view.toPx(area, .{ .x = ink.x0 + (q.x - fb.x0) * sx, .y = ink.y0 + (q.y - fb.y0) * sy });
+                const v = doc.state.view.toPx(area, to.apply(q));
                 p.* = .{ .x = v.x, .y = v.y };
             }
             o.* = pts;
@@ -263,11 +283,18 @@ pub fn drawFigurePlaces(area: dvui.Rect.Physical, space: usize, layer: layout.mo
     const px = dvui.windowNaturalScale();
     for (sp.figure_places.items, 0..) |fp, k| {
         if ((if (doc.state.model.layerOf(space, fp.id) == .none) sp.baseLayer() else doc.state.model.layerOf(space, fp.id)) != layer) continue;
+        const zero: geom.Point = .{ .x = 0, .y = 0 };
+        const own = fp.inkBox(zero);
+        const map = doc.state.model.shownMap(fp.id) orelse continue;
         if (doc.state.model.figureIndex(layout.model.refId(fp.figure))) |fi| {
-            drawFigureInk(area, fi, fp.inkBox(doc.state.model.posOf(fp)), 1);
+            const fb = (figureTris(fi) orelse continue).bounds;
+            if (!fb.isEmpty() and fb.width() > 0) {
+                const size = own.width() / fb.width();
+                drawFigure(area, fp.id, fi, false, geom.Affine.translate(-fb.x0, -fb.y0).then(geom.Affine.scale(size)).then(map), size, 1);
+            }
         } else {
             // Its figure removed: where it was.
-            doc.state.view.rect(area, fp.inkBox(doc.state.model.posOf(fp))).stroke(.square, .{ .thickness = px, .color = .{ .color = canvas_colours.now.problem } });
+            dvui.Path.stroke(.{ .points = canvas_tracks.mappedBoxPx(area, map, own)[0..4] }, .{ .thickness = px, .color = .{ .color = canvas_colours.now.problem }, .closed = true });
         }
         const sel = switch (doc.state.context) {
             .figure_place => |c| c.space == space and c.index == k,
@@ -276,10 +303,10 @@ pub fn drawFigurePlaces(area: dvui.Rect.Physical, space: usize, layer: layout.mo
         if (!sel) continue;
         if (fp.border.fractions() != null) {
             const a = dvui.currentWindow().arena();
-            const ol = fp.border.outline(a, fp.inkBox(doc.state.model.posOf(fp)), layout.model.measure.mmOf(fp.margin)) catch continue;
-            const bd = Boundary.outline(a, ol, 0.1 / doc.state.view.ppm, .{ .x = 0, .y = 0 }) catch continue;
+            const ol = (fp.border.outline(a, own, layout.model.measure.mmOf(fp.margin)) catch continue).transformed(a, map) catch continue;
+            const bd = Boundary.outline(a, ol, 0.1 / doc.state.view.ppm, zero) catch continue;
             canvas_tracks.haloBoundary(area, bd, canvas_colours.now.selected);
-        } else canvas_tracks.marchingBox(area, fp.box(doc.state.model.posOf(fp)), canvas_colours.now.selected, 2 * px);
+        } else canvas_tracks.marchingMapped(area, fp.box(zero), map, canvas_colours.now.selected, 2 * px);
     }
 }
 
@@ -290,7 +317,7 @@ pub fn figurePlaceUnder(at: geom.Point) ?app.Context {
     var hit: ?app.Context = null;
     var hit_layer: usize = 0;
     for (sp.figure_places.items, 0..) |fp, k| {
-        if (!canvas_pick.contains(fp.box(doc.state.model.posOf(fp)), at) or !canvas_layers.layerOpen(doc.shown_space, doc.state.model.layerOf(doc.shown_space, fp.id))) continue;
+        if (!canvas_select.holds(fp.id, fp.box(.{ .x = 0, .y = 0 }), at) or !canvas_layers.layerOpen(doc.shown_space, doc.state.model.layerOf(doc.shown_space, fp.id))) continue;
         const li = sp.layerIndex(doc.state.model.layerOf(doc.shown_space, fp.id)) orelse 0;
         if (hit == null or li >= hit_layer) {
             hit = .{ .figure_place = .{ .space = doc.shown_space, .index = k } };
@@ -308,7 +335,7 @@ pub fn panelUnderForFigure(at: geom.Point) ?usize {
     for (doc.state.model.panels.items, 0..) |p, pi| {
         if (!p.content.holds or !app.shownPanel(pi)) continue;
         const b = app.panelBox(pi);
-        if (!canvas_pick.contains(b, at)) continue;
+        if (!canvas_pick.panelHolds(pi, at)) continue;
         const ar = b.width() * b.height();
         if (ar < best_area) {
             best_area = ar;
@@ -372,5 +399,6 @@ pub fn figurePlaceProperties(space: usize, index: usize) void {
         };
     };
     borderProps(fp.id, fp.border, 7);
+    canvas_transform.objectProps(fp.id, 9800);
     app.keyButton(@src(), "remove-figure", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
 }

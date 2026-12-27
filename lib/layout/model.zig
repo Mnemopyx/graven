@@ -1880,7 +1880,11 @@ pub const MeasureUnit = struct {
 };
 /// gom4z's units: unit types, interfaces over dimension exponents (Mnemopyx,
 /// 2026-12-20); `units_` (zparades') goes as fields move onto these.
-pub const gom_units = @import("gom4z").units;
+const gom_ = @import("gom4z");
+pub const gom_units = gom_.units;
+/// Points, directions and transforms: gom4z's.
+pub const Transform3 = gom_.Transform3;
+pub const Point3 = gom_.Point3;
 const units_ = @import("typed_units.zig");
 pub const typed_units = units_;
 const exprs_ = @import("zparades_constraint").exprs;
@@ -1961,15 +1965,11 @@ pub const TileRegion = struct {
     turn: measure.Angle = measure.deg(0),
     /// Its transform (the owner, 2026-11-29: track rotation): rotate, skew,
     /// scale about its pivot, after it is placed as made (and after
-    /// `turn`); its content is set as unturned, then mapped whole.
-    xf: geom.Transform = .{},
+    /// `turn`); its content is set as unturned, then mapped whole. Its
+    /// own frame's origin is its position.
+    own: Own = .{},
     /// Its outline drawn by hand; null: its rule's (its soft area).
     outline: ?TrackOutline = null,
-    /// The point it turns about, from `origin`, mm (null: its soft area's
-    /// centre), and a move after the transform that keeps it drawn where it
-    /// was when the pivot changes (`Model.setRegionPivot`).
-    pivot: ?geom.Point = null,
-    shift: geom.Point = .{ .x = 0, .y = 0 },
     stack: Side = .right,
     /// Its object origin on its soft area; by default the top-left corner,
     /// where `origin` is.
@@ -2104,7 +2104,8 @@ pub const TileRegion = struct {
     /// Reads an older file's track: its sizes were in u (`w`, `h`, `gap`),
     /// its `u` was `pitch` (mm per u). Kept in u by formulas made when the
     /// model is read (`upgrade_u`).
-    pub fn _upgrade(r: *TileRegion, old: *const @import("gom4z").serial.Old) !void {
+    pub fn _upgrade(r: *TileRegion, old: *const gom_.serial.Old) !void {
+        if (Own.wasLoose(old)) |o| r.own = o;
         const pitch = oldNumber(old.get("pitch")) orelse return;
         r.u = measure.mm(pitch);
         const w = oldNumber(old.get("w")) orelse 0;
@@ -2114,14 +2115,6 @@ pub const TileRegion = struct {
         r.setHU(h);
         r.setGapU(g);
         r.upgrade_u = .{ w, h, g };
-    }
-
-    fn oldNumber(x: ?std.json.Value) ?f64 {
-        return switch (x orelse return null) {
-            .integer => |i| @floatFromInt(i),
-            .float => |f| f,
-            else => null,
-        };
     }
 
     pub fn major(r: TileRegion) Major {
@@ -2263,23 +2256,27 @@ pub const TileRegion = struct {
         return .{ .x0 = origin.x, .x1 = origin.x + r.wU() * r.pitchMm(), .y1 = origin.y, .y0 = origin.y - r.hU() * r.pitchMm() };
     }
 
-    /// The point its transform turns about, mm in the panel frame as
-    /// placed unturned.
-    pub fn pivotAt(r: TileRegion, origin: geom.Point) geom.Point {
-        if (r.pivot) |p| return .{ .x = origin.x + p.x, .y = origin.y + p.y };
-        const b = r.softArea(origin);
-        return .{ .x = (b.x0 + b.x1) / 2, .y = (b.y0 + b.y1) / 2 };
+    /// Its own frame's middle: its soft area's.
+    pub fn centre(r: TileRegion) geom.Point {
+        return middleOf(r.softArea(.{ .x = 0, .y = 0 }));
     }
 
-    /// Its content as placed unturned to where it is drawn: its `turn`
-    /// about its origin, then its transform about its pivot, then its
-    /// shift. Null when it has none.
+    /// Its own frame in its parent's before its transform: at `origin`,
+    /// turned by `turn`.
+    pub fn base(r: TileRegion, origin: geom.Point) geom.Affine {
+        const at = geom.Affine.translate(origin.x, origin.y);
+        const d = measure.degOf(r.turn);
+        if (d == 0) return at;
+        return (geom.Transform{ .rotate = std.math.degreesToRadians(d) }).linear().then(at);
+    }
+
+    /// Its content as placed unturned (in its parent's frame) to where it
+    /// is drawn there: its `turn` about its origin, then its transform.
+    /// Null when it has none. (What its groups and its panel do to it is
+    /// `Model.regionMap`.)
     pub fn matrix(r: TileRegion, origin: geom.Point) ?geom.Affine {
-        if (measure.degOf(r.turn) == 0 and r.xf.isIdentity() and r.shift.x == 0 and r.shift.y == 0) return null;
-        var m: geom.Affine = .identity;
-        if (measure.degOf(r.turn) != 0) m = (geom.Transform{ .rotate = std.math.degreesToRadians(measure.degOf(r.turn)) }).about(origin);
-        if (!r.xf.isIdentity()) m = m.then(r.xf.about(m.apply(r.pivotAt(origin))));
-        return m.then(geom.Affine.translate(r.shift.x, r.shift.y));
+        if (measure.degOf(r.turn) == 0 and r.own.plain()) return null;
+        return geom.Affine.translate(-origin.x, -origin.y).then(r.own.map(r.base(origin), r.centre()));
     }
 
     /// Its position is on core (`logic.places`, `Model.posOf`).
@@ -2293,6 +2290,126 @@ pub const Axis = enum { along, across };
 /// around its bounding box, or around its ink (the exact outline of its
 /// marks), either grown by its clearance.
 pub const Wrap = enum { none, bounds, ink };
+
+/// An object's own transform (Mnemopyx, 2026-12-27: composites, containers,
+/// placed copies and groups each keep one): its geometry is kept as made,
+/// and these are all that change. Applied about its pivot: scale, then
+/// skew along its own axes, then rotate. Its position is not part of it.
+/// The values are kept as typed; the matrix is made from them each time,
+/// so nothing drifts however often one is changed.
+pub const Own = struct {
+    /// Counter-clockwise.
+    rotate: measure.Angle = measure.deg(0),
+    /// How far its x leans along y, and its y along x.
+    skew_x: measure.Angle = measure.deg(0),
+    skew_y: measure.Angle = measure.deg(0),
+    scale_x: f64 = 1,
+    scale_y: f64 = 1,
+    /// The point it turns about, mm in its own frame; null: its middle.
+    pivot: ?geom.Point = null,
+    /// A move after it, mm, that keeps the object where it was drawn when
+    /// another pivot is chosen (`Model.setPivot`).
+    shift: geom.Point = .{ .x = 0, .y = 0 },
+
+    /// Its numbers as geometry takes them (radians).
+    pub fn xf(o: Own) geom.Transform {
+        const r = std.math.degreesToRadians;
+        return .{ .rotate = r(measure.degOf(o.rotate)), .skew_x = r(measure.degOf(o.skew_x)), .skew_y = r(measure.degOf(o.skew_y)), .scale_x = o.scale_x, .scale_y = o.scale_y };
+    }
+
+    /// `o` turned, skewed and scaled as `t` says, its pivot kept. A value
+    /// `t` leaves as it was stays as it was typed.
+    pub fn with(o: Own, t: geom.Transform) Own {
+        const was = o.xf();
+        var out = o;
+        inline for (.{ "rotate", "skew_x", "skew_y" }) |n| if (@field(t, n) != @field(was, n)) {
+            // Through radians and back 30° is 30.000000000000004.
+            const d = std.math.radiansToDegrees(@field(t, n));
+            const near = @round(d * 1e9) / 1e9;
+            @field(out, n) = measure.deg(if (@abs(near - d) < 1e-12 * @max(1, @abs(d))) near else d);
+        };
+        out.scale_x = t.scale_x;
+        out.scale_y = t.scale_y;
+        return out;
+    }
+
+    pub fn of(t: geom.Transform) Own {
+        return (Own{}).with(t);
+    }
+
+    /// Whether it leaves the object as made.
+    pub fn plain(o: Own) bool {
+        return o.xf().isIdentity() and o.shift.x == 0 and o.shift.y == 0;
+    }
+
+    pub fn valid(o: Own) bool {
+        return o.xf().valid() and std.math.isFinite(o.shift.x) and std.math.isFinite(o.shift.y);
+    }
+
+    /// Its map, `middle` the object's middle, in the frame the object is
+    /// set in (`base`: its own frame to that one). `base` is in it.
+    pub fn map(o: Own, base: geom.Affine, middle: geom.Point) geom.Affine {
+        if (o.plain()) return base;
+        return base.then(o.xf().about(base.apply(o.pivot orelse middle))).then(geom.Affine.translate(o.shift.x, o.shift.y));
+    }
+
+    /// Another pivot (null: its middle), the object left where it is drawn:
+    /// what the transform does at the new point goes into the shift.
+    pub fn setPivot(o: *Own, base: geom.Affine, middle: geom.Point, pivot: ?geom.Point) void {
+        const was = base.apply(o.pivot orelse middle);
+        o.pivot = pivot;
+        const now = base.apply(pivot orelse middle);
+        const d: geom.Point = .{ .x = now.x - was.x, .y = now.y - was.y };
+        const ld = o.xf().linear().apply(d);
+        o.shift.x += ld.x - d.x;
+        o.shift.y += ld.y - d.y;
+    }
+
+    /// An older file's, kept loose in the object: `xf` in radians, `pivot`
+    /// and `shift` (before 27 Dec).
+    fn wasLoose(old: *const gom_.serial.Old) ?Own {
+        const x = switch (old.get("xf") orelse return null) {
+            .object => |x| x,
+            else => return null,
+        };
+        var t: geom.Transform = .{};
+        inline for (@typeInfo(geom.Transform).@"struct".field_names) |n| if (oldNumber(x.get(n))) |v| {
+            @field(t, n) = v;
+        };
+        var o: Own = .of(t);
+        o.pivot = oldPoint(old.get("pivot"));
+        if (oldPoint(old.get("shift"))) |p| o.shift = p;
+        return o;
+    }
+};
+
+fn oldNumber(x: ?std.json.Value) ?f64 {
+    return switch (x orelse return null) {
+        .integer => |i| @floatFromInt(i),
+        .float => |f| f,
+        else => null,
+    };
+}
+
+fn oldPoint(x: ?std.json.Value) ?geom.Point {
+    const o = switch (x orelse return null) {
+        .object => |o| o,
+        else => return null,
+    };
+    return .{ .x = oldNumber(o.get("x")) orelse return null, .y = oldNumber(o.get("y")) orelse return null };
+}
+
+/// The box round `b` as `m` maps it.
+pub fn mappedBox(b: geom.Box, m: geom.Affine) geom.Box {
+    var out: geom.Box = .empty;
+    if (b.isEmpty()) return out;
+    for ([_]geom.Point{ .{ .x = b.x0, .y = b.y0 }, .{ .x = b.x1, .y = b.y0 }, .{ .x = b.x1, .y = b.y1 }, .{ .x = b.x0, .y = b.y1 } }) |p| out = out.addPoint(m.apply(p));
+    return out;
+}
+
+fn middleOf(b: geom.Box) geom.Point {
+    return if (b.isEmpty()) .{ .x = 0, .y = 0 } else .{ .x = (b.x0 + b.x1) / 2, .y = (b.y0 + b.y1) / 2 };
+}
 
 /// Line art placed on a panel: shapes in its own frame, set at `at`.
 pub const PanelArt = struct {
@@ -2335,22 +2452,18 @@ pub const PanelArt = struct {
     /// its shapes (made again from the figure on reading at this width;
     /// `_saved`). Not kept up to date in memory.
     ink_w: f64 = 0,
-    /// Its transform (rotate, skew, scale) about its pivot, over its
-    /// shapes as made (the owner, 2026-11-29).
-    xf: geom.Transform = .{},
-    /// The point it turns about, in its own frame (the owner, 2026-11-29:
-    /// its centre unless another point is chosen). Null: its centre.
-    pivot: ?geom.Point = null,
-    /// A move after the transform, kept so the pivot can be changed with
-    /// the drawing unchanged (`Model.setArtPivot`).
-    shift: geom.Point = .{ .x = 0, .y = 0 },
+    /// Its transform, over its shapes as made (the owner, 2026-11-29).
+    own: Own = .{},
+
+    pub fn _upgrade(p: *PanelArt, old: *const gom_.serial.Old) !void {
+        if (Own.wasLoose(old)) |o| p.own = o;
+    }
 
     /// Whether it is its face's fill (`Face.fill`), not a drawing's ink.
     pub fn isFill(pa: PanelArt) bool {
         return pa.sketch_ink and pa.figure.obj() == null and pa.tile.obj() == null;
     }
 
-    /// The point it turns about, in its own frame.
     /// As written to a file: a sketch's ink keeps no shapes there, being
     /// made again from the sketch on reading (`Model.restoreDerived`).
     /// A figure's placement keeps only its ink's width, its shapes made
@@ -2365,11 +2478,9 @@ pub const PanelArt = struct {
         }
         return v;
     }
-    pub fn pivotLocal(p: PanelArt) geom.Point {
-        if (p.pivot) |q| return q;
-        const lb = p.localBox();
-        if (lb.isEmpty()) return .{ .x = 0, .y = 0 };
-        return .{ .x = (lb.x0 + lb.x1) / 2, .y = (lb.y0 + lb.y1) / 2 };
+    /// Its own frame's middle.
+    pub fn centre(p: PanelArt) geom.Point {
+        return middleOf(p.localBox());
     }
 
     /// Its outline, if it is one closed path (one shape, one contour):
@@ -2386,30 +2497,33 @@ pub const PanelArt = struct {
         return b;
     }
 
-    /// Its own frame to the panel frame: its transform about its object
-    /// origin, then moved to `at`.
+    /// Its own frame to the panel frame: moved to `at`, then its
+    /// transform. (What its groups and its panel do to it is
+    /// `Model.artMap`.)
     pub fn matrix(p: PanelArt) geom.Affine {
-        const t = geom.Affine.translate(p.at.x + p.shift.x, p.at.y + p.shift.y);
-        if (p.xf.isIdentity()) return t;
-        return p.xf.about(p.pivotLocal()).then(t);
+        return p.own.map(geom.Affine.translate(p.at.x, p.at.y), p.centre());
     }
 
-    /// A figure placement's border (box or wrap) at its clearance, in the
-    /// panel frame: made round its ink as made, then transformed with it.
-    pub fn borderOutline(p: PanelArt, a: std.mem.Allocator) std.mem.Allocator.Error!geom.Region {
-        if (p.xf.isIdentity() and p.shift.x == 0 and p.shift.y == 0) return p.border.outline(a, p.box(), p.clearance);
+    /// A figure placement's border (box or wrap) at its clearance, where
+    /// `map` puts it (its own frame to that one): made round its ink as made, then transformed with it.
+    pub fn borderOutline(p: PanelArt, a: std.mem.Allocator, map: geom.Affine) std.mem.Allocator.Error!geom.Region {
+        if (map.a == 1 and map.b == 0 and map.c == 0 and map.d == 1) return p.border.outline(a, p.boxBy(map), p.clearance);
         const o = try p.border.outline(a, p.localBox(), p.clearance);
-        return o.transformed(a, p.matrix()) catch return error.OutOfMemory;
+        return o.transformed(a, map) catch return error.OutOfMemory;
     }
 
     /// Its shapes' bounds, mm in the panel frame (as transformed).
     pub fn box(p: PanelArt) geom.Box {
-        if (p.xf.isIdentity() and p.shift.x == 0 and p.shift.y == 0) {
+        if (p.own.plain()) {
             const b = p.localBox();
             if (b.isEmpty()) return b;
             return .{ .x0 = b.x0 + p.at.x, .x1 = b.x1 + p.at.x, .y0 = b.y0 + p.at.y, .y1 = b.y1 + p.at.y };
         }
-        const m = p.matrix();
+        return p.boxBy(p.matrix());
+    }
+
+    /// Its shapes' bounds once `m` has mapped its own frame.
+    pub fn boxBy(p: PanelArt, m: geom.Affine) geom.Box {
         var b: geom.Box = .empty;
         for (p.shapes) |s| b = b.join(geom.mappedBounds(s.outline, m));
         return b;
@@ -2814,8 +2928,8 @@ pub const SketchInset = struct {
     id: ObjectId = .none,
     /// The sketch (its `SketchItem.id`).
     sketch: space_list_.RefOf(SketchItem),
-
-
+    /// Its transform; its own frame is the sketch's.
+    own: Own = .{},
 
     /// Its position is on core (`logic.places`, `Model.posOf`).
     pub const placed_on_core = true;
@@ -2934,7 +3048,9 @@ pub const SketchEdit = union(enum) {
     fillet: struct { kind: sketch_.fillet.Kind, a: u32, keep_a: geom.Point, b: u32, keep_b: geom.Point, size: f64, construction: bool = false },
     /// A curve trimmed (`sketch_.trim.trim`): the piece of `g` at `at`,
     /// between its crossings, taken away. Returns the curve.
-    trim: struct { g: u32, at: geom.Point },
+    /// `orphans`: and what is joined to it that it leaves on no closed
+    /// path (`sketch_.trim.trimWithOrphans`).
+    trim: struct { g: u32, at: geom.Point, orphans: bool = false },
     /// A curve's end nearer `at` run on to the next curve it meets
     /// (`sketch_.trim.extend`). Returns the curve.
     extend: struct { g: u32, at: geom.Point },
@@ -3130,8 +3246,31 @@ pub const MachineProgram = struct {
     plan: space_list_.RefOf(manufacture.Plan) = .{},
     /// Where the machine's origin sits in the plan's frame, mm (a
     /// printer's bed corner is not where Graven laid the parts out).
-    at: [3]f64 = .{ 0, 0, 0 },
+    at: gom_.Point3 = .{},
+
+    /// Three bare numbers, mm, before 27 Dec.
+    pub fn _upgrade(p: *MachineProgram, old: *const gom_.serial.Old) !void {
+        if (oldNumbers(3, old.get("at"))) |v| p.at = .of(v, gom_.units.mm);
+    }
 };
+
+/// A place in space, its axes `x` and `y` (1 long, square to each other)
+/// and their normal x × y, its origin `origin`, mm.
+pub fn standing(origin: [3]f64, x: [3]f64, y: [3]f64) gom_.Transform3 {
+    return .{ .x = .of(x), .y = .of(y), .z = .of(geom.v3.cross(x, y)), .at = .of(origin, gom_.units.mm) };
+}
+
+/// The `n` numbers an older file held as a list, for an upgrade.
+fn oldNumbers(comptime n: usize, v: ?std.json.Value) ?[n]f64 {
+    const l = switch (v orelse return null) {
+        .array => |l| l.items,
+        else => return null,
+    };
+    if (l.len != n) return null;
+    var out: [n]f64 = undefined;
+    for (l, &out) |x, *o| o.* = oldNumber(x) orelse return null;
+    return out;
+}
 
 /// A generated object (the owner, 2026-12-06; blueprint "Extension
 /// operations, generated UI and MCP"): what an extension's operation made,
@@ -3199,12 +3338,9 @@ pub const PlacedModel = struct {
 pub const Projection = struct {
     id: ObjectId = .none,
     sketch: space_list_.RefOf(SketchItem),
-    /// The plane in the space: its origin, its x direction and its normal
-    /// (mm; unit vectors, square to each other). The sketch's y is
-    /// normal × x.
-    origin: [3]f64 = .{ 0, 0, 0 },
-    x: [3]f64 = .{ 1, 0, 0 },
-    normal: [3]f64 = .{ 0, 0, 1 },
+    /// The plane in the space: where the sketch's origin, its x and y, and
+    /// its normal are (axes 1 long, square to each other).
+    plane: gom_.Transform3 = .{},
     mode: ProjectionMode = .through,
     /// first_hit: the pocket's depth from where it meets the first shell
     /// (null: through that first piece); follow: how far from the contact
@@ -3229,6 +3365,18 @@ pub const Projection = struct {
     /// Its targets named by their IDs (before 27 Dec).
     pub fn _upgrade(p: *Projection, old: *const space_list_.gom.serial.Old) !void {
         if (try Geometry.wasIds(old.data, old.get("targets"))) |gs| p.targets = gs;
+        // Loose numbers, mm, before 27 Dec: the origin, x and the normal.
+        const o = oldNumbers(3, old.get("origin")) orelse return;
+        const x = oldNumbers(3, old.get("x")) orelse return;
+        const n = oldNumbers(3, old.get("normal")) orelse return;
+        p.plane = standing(o, x, geom.v3.cross(n, x));
+    }
+
+    pub fn origin(p: Projection) [3]f64 {
+        return p.plane.at.in(gom_.units.mm);
+    }
+    pub fn normal(p: Projection) [3]f64 {
+        return p.plane.z.array();
     }
 
     pub const named_on_core = true;
@@ -3242,13 +3390,28 @@ pub const Projection = struct {
 pub const RefPlane = struct {
     id: ObjectId = .none,
     name: []const u8 = "",
-    origin: [3]f64 = .{ 0, 0, 0 },
-    x: [3]f64 = .{ 1, 0, 0 },
-    y: [3]f64 = .{ 0, 1, 0 },
+    place: gom_.Transform3 = .{},
     /// Half its side as drawn, mm: how big it shows, nothing more.
     size: f64 = 15,
+
+    /// Its origin, mm.
+    pub fn origin(p: RefPlane) [3]f64 {
+        return p.place.at.in(gom_.units.mm);
+    }
+    pub fn x(p: RefPlane) [3]f64 {
+        return p.place.x.array();
+    }
+    pub fn y(p: RefPlane) [3]f64 {
+        return p.place.y.array();
+    }
     pub fn normal(p: RefPlane) [3]f64 {
-        return geom.v3.cross(p.x, p.y);
+        return p.place.z.array();
+    }
+
+    /// Loose numbers, mm, before 27 Dec.
+    pub fn _upgrade(p: *RefPlane, old: *const gom_.serial.Old) !void {
+        const o = oldNumbers(3, old.get("origin")) orelse return;
+        p.place = standing(o, oldNumbers(3, old.get("x")) orelse return, oldNumbers(3, old.get("y")) orelse return);
     }
 };
 
@@ -3333,7 +3496,8 @@ pub const Image = struct {
     /// its bytes not written into the part (as `ImageFile`'s).
     path: []const u8 = "",
     sha256: []const u8 = "",
-
+    /// Its transform; its own frame's origin is its position.
+    own: Own = .{},
 
     /// As written to a file: a linked image without its bytes.
     pub fn _saved(i: Image) Image {
@@ -3438,7 +3602,8 @@ pub const FigurePlace = struct {
     /// Its object origin on its boundary.
     holds: OriginPoint = .{},
     border: FigureBorder = .{},
-
+    /// Its transform; its own frame's origin is its position.
+    own: Own = .{},
 
     /// Its ink's box.
     pub fn inkBox(f: FigurePlace, at: geom.Point) geom.Box {
@@ -3531,6 +3696,9 @@ pub const Group = struct {
     pub const _gone = .{"unknown_fields"};
     id: ObjectId,
     members: std.ArrayList(Geometry) = .empty,
+    /// Its transform, which carries its members with it: none of them is
+    /// changed. Its own frame is its space's, as its members are in it.
+    own: Own = .{},
 
     /// Its members named by their IDs (before 27 Dec).
     pub fn _upgrade(g: *Group, old: *const space_list_.gom.serial.Old) !void {
@@ -3570,13 +3738,19 @@ pub const Stamp = struct {
     params: []const TileParam = &.{},
     /// Its own transform (the owner, 2026-11-29): rotate, skew, scale about
     /// each instance's centre (or `pivot` from it), its shape kept as made.
-    xf: geom.Transform = .{},
-    /// What its own transform turns about, from each instance's centre, mm
-    /// (the owner, 2026-11-29: the centre unless another point is chosen).
-    pivot: geom.Point = .{ .x = 0, .y = 0 },
+    /// Its own frame's origin is that centre.
+    own: Own = .{},
     /// Whether its instances turn with their grid: a polar grid's column,
     /// a grid fill's pattern (`Model.gridTurn`), before its own transform.
     turn: bool = true,
+
+    pub fn _upgrade(st: *Stamp, old: *const gom_.serial.Old) !void {
+        if (Own.wasLoose(old)) |o| st.own = o;
+        // Its centre was a pivot at 0, 0.
+        if (st.own.pivot) |p| if (p.x == 0 and p.y == 0) {
+            st.own.pivot = null;
+        };
+    }
 };
 
 /// A prototype whose tiles are placed on a panel by themselves (the owner,
@@ -3602,6 +3776,15 @@ pub const PanelTile = struct {
     tile: space_list_.RefOf(Tile) = .{},
     /// Where its prototype's sketch origin sits, mm in the panel frame.
     at: geom.Point,
+    /// Its transform, about that origin.
+    own: Own = .{},
+
+    /// Its content as placed (panel frame) to where its transform puts it.
+    /// Null when it has none.
+    pub fn map(p: PanelTile) ?geom.Affine {
+        if (p.own.plain()) return null;
+        return geom.Affine.translate(-p.at.x, -p.at.y).then(p.own.map(geom.Affine.translate(p.at.x, p.at.y), .{ .x = 0, .y = 0 }));
+    }
 };
 
 /// A tile made from a stamp and bound to a grid point: it sits where the
@@ -3833,6 +4016,9 @@ pub const Face = struct {
     /// (`.ink`), at `clearance` mm. Only text and tiles move for it.
     wrap: Wrap = .none,
     clearance: measure.Length = measure.mm(1),
+    /// Its transform, with all it holds: its own frame is the one its
+    /// content is in (`Model.faceMap`).
+    own: Own = .{},
     /// Its jobs. Filled: in this fill style (`.none`: not).
     fill: space_list_.RefOf(FillStyle) = .{},
     /// Containment: what it holds, in its own frame.
@@ -5884,8 +6070,8 @@ pub const Model = struct {
         if (T == RefPlane) {
             var b: geom.Box = .empty;
             for ([_]f64{ -0.5, 0.5 }) |u| for ([_]f64{ -0.5, 0.5 }) |v| {
-                const x = it.origin[0] + (u * it.x[0] + v * it.y[0]) * it.size;
-                const y = it.origin[1] + (u * it.x[1] + v * it.y[1]) * it.size;
+                const x = it.origin()[0] + (u * it.x()[0] + v * it.y()[0]) * it.size;
+                const y = it.origin()[1] + (u * it.x()[1] + v * it.y()[1]) * it.size;
                 b = b.join(.{ .x0 = x, .y0 = y, .x1 = x, .y1 = y });
             };
             return .of(b);
@@ -5933,11 +6119,11 @@ pub const Model = struct {
     /// its record: a panel, a content layout, an image, a placed figure or
     /// model, or a group of them.
     fn boxOfId(m: *const Model, space: usize, id: ObjectId) ?geom.Box {
-        for (m.panels.items) |p| if (p.id == id) return p.box(m.posOf(p));
+        if (m.panelIndex(id) != null) return m.shownBox(id);
         const sp = m.spaces.items[space];
-        for (sp.regions.items) |r| if (r.id == id) return r.bounds(m.posOf(r));
-        for (sp.images.items) |x| if (x.id == id) return x.box(m.posOf(x));
-        for (sp.figure_places.items) |x| if (x.id == id) return x.box(m.posOf(x));
+        for (sp.regions.items) |r| if (r.id == id) return if (m.regionMapWithin(.{ .space = space }, m.locate(id).?.region.index) != null) m.shownBox(id) else r.bounds(m.posOf(r));
+        for (sp.images.items) |x| if (x.id == id) return m.shownBox(id);
+        for (sp.figure_places.items) |x| if (x.id == id) return m.shownBox(id);
         for (sp.models.items) |x| if (x.id == id) return x.bounds(m.posOf(x));
         for (sp.groups.items) |g| if (g.id == id) {
             var b: geom.Box = .empty;
@@ -6646,15 +6832,386 @@ pub const Model = struct {
         };
     }
 
-    /// Dissolves a group; its members stay where they are, and go to the
-    /// group that held it, if any.
+    /// What group `gid` does to its member `id`, taken into the member's
+    /// own transform, so it is drawn as it is without the group.
+    fn takeIn(m: *Model, id: ObjectId, group_map: geom.Affine) void {
+        const t = m.turnable(id) orelse return;
+        var by = group_map;
+        if (t.on != .none and m.panelIndex(id) == null) {
+            const face = m.shownMap(t.on) orelse return;
+            by = face.then(group_map).then(face.inverse() orelse return);
+        }
+        m.mapObject(id, by);
+    }
+
+    /// Object `id`'s own transform made what it was and then `by`, a map
+    /// of the frame it is set in.
+    fn mapObject(m: *Model, id: ObjectId, by: geom.Affine) void {
+        const t = m.turnable(id) orelse return;
+        const now = t.own.map(t.base, t.middle).then(by);
+        const lin = (t.base.inverse() orelse return).then(now);
+        var next = t.own.with(geom.Transform.fromLinear(lin) orelse return);
+        if (m.group(id) != null and next.pivot == null) next.pivot = t.middle;
+        // Its pivot stays the same point of it; the shift is what is left.
+        next.shift = .{ .x = 0, .y = 0 };
+        const got = next.map(t.base, t.middle).apply(.{ .x = 0, .y = 0 });
+        const want = now.apply(.{ .x = 0, .y = 0 });
+        next.shift = .{ .x = want.x - got.x, .y = want.y - got.y };
+        t.own.* = next;
+    }
+
+    /// Dissolves a group; its members stay where they are, its transform
+    /// going into theirs, and go to the group that held it, if any.
     pub fn ungroup(m: *Model, id: ObjectId) Error!void {
         const at = m.findGroup(id) orelse return error.NoSuchItem;
+        {
+            const t = m.turnable(id).?;
+            if (!t.own.plain()) {
+                const map = t.own.map(t.base, t.middle);
+                const g0 = m.spaces.items[at.space].groups.items[at.index];
+                for (g0.members.items) |mb| {
+                    // One on a face that is in the group too goes with it.
+                    if (m.turnable(mb.id())) |x| if (x.on != .none and m.holdsObject(id, x.on)) continue;
+                    m.takeIn(mb.id(), map);
+                }
+            }
+        }
         const g = m.spaces.items[at.space].groups.orderedRemove(at.index);
         if (m.parentGroup(id)) |p| {
             m.dropMember(id);
             if (m.group(p)) |pg| try pg.members.appendSlice(m.a(), g.members.items);
         }
+        m.revision += 1;
+    }
+
+    /// An object with a transform of its own: that transform, its own
+    /// frame in the frame it is set in before it (`base`), its middle, and
+    /// the face it is on (`.none`: straight in its space).
+    pub const Turnable = struct { own: *Own, base: geom.Affine, middle: geom.Point, on: ObjectId = .none };
+
+    /// Object `id` as one with a transform; null: there is none, or it is
+    /// of a kind that has none (a line, a constraint, a tile in a track).
+    pub fn turnable(m: *const Model, id: ObjectId) ?Turnable {
+        if (id == .none) return null;
+        const at = struct {
+            fn f(p: geom.Point) geom.Affine {
+                return geom.Affine.translate(p.x, p.y);
+            }
+        }.f;
+        if (m.locate(id)) |loc| switch (loc) {
+            .panel => |pi| {
+                const p = m.panels.items[pi];
+                return .{ .own = &p.own, .base = at(m.posOf(p)), .middle = .{ .x = p.wMm() / 2, .y = p.hMm() / 2 }, .on = refId(p.holder) };
+            },
+            .region => |l| {
+                const r = m.regionsIn(l.parent)[l.index];
+                return .{ .own = &r.own, .base = r.base(m.posOf(r)), .middle = r.centre(), .on = if (l.parent.panelIndex()) |pi| m.panels.items[pi].id else .none };
+            },
+            .art => |l| {
+                const x = m.panels.items[l.panel].content.art.items[l.index];
+                return .{ .own = &x.own, .base = at(x.at), .middle = x.centre(), .on = m.panels.items[l.panel].id };
+            },
+        };
+        for (m.panels.items) |p| for (p.content.tiles.items) |*x| if (refId(x.tile) == id) return .{ .own = &x.own, .base = at(x.at), .middle = .{ .x = 0, .y = 0 }, .on = p.id };
+        for (m.spaces.items) |sp| {
+            for (sp.groups.items) |g| if (g.id == id) {
+                // Its pivot is kept once it turns (`setTransform`).
+                const c = g.own.pivot orelse middleOf(m.membersBox(g));
+                return .{ .own = &g.own, .base = .identity, .middle = c };
+            };
+            for (sp.figure_places.items) |x| if (x.id == id) return .{ .own = &x.own, .base = at(m.posOf(x)), .middle = .{ .x = measure.mmOf(x.w) / 2, .y = measure.mmOf(x.h) / 2 } };
+            for (sp.images.items) |x| if (x.id == id) return .{ .own = &x.own, .base = at(m.posOf(x)), .middle = .{ .x = measure.mmOf(x.w) / 2, .y = measure.mmOf(x.h) / 2 } };
+            for (sp.sketch_views.items) |x| if (x.id == id) return .{ .own = &x.own, .base = at(m.posOf(x)), .middle = .{ .x = 0, .y = 0 } };
+        }
+        return null;
+    }
+
+    /// The box round object `id` as its own transform shows it, in the
+    /// frame it is set in; its groups' and its face's transforms are not
+    /// in it. Null: it has no transform or no size.
+    pub fn ownBox(m: *const Model, id: ObjectId) ?geom.Box {
+        const t = m.turnable(id) orelse return null;
+        const b = m.boxBy(id, t.own.map(t.base, t.middle));
+        return if (b.isEmpty()) null else b;
+    }
+
+    /// The box round object `id` once `map` has mapped its own frame.
+    fn boxBy(m: *const Model, id: ObjectId, map: geom.Affine) geom.Box {
+        const zero: geom.Point = .{ .x = 0, .y = 0 };
+        if (m.locate(id)) |loc| switch (loc) {
+            .panel => |pi| {
+                const p = m.panels.items[pi];
+                return if (p.edge) |e| e.boxBy(e.matrix().then(map)) else mappedBox(p.box(zero), map);
+            },
+            .region => |l| return mappedBox(m.regionsIn(l.parent)[l.index].softArea(zero), map),
+            .art => |l| return m.panels.items[l.panel].content.art.items[l.index].boxBy(map),
+        };
+        for (m.panels.items) |p| for (p.content.tiles.items) |x| if (refId(x.tile) == id) return if (m.prototypeOf(id).on_panel) |op| mappedBox(op.box, map) else .empty;
+        for (m.spaces.items) |sp| {
+            for (sp.groups.items) |g| if (g.id == id) return mappedBox(m.membersBox(g), map);
+            for (sp.figure_places.items) |x| if (x.id == id) return mappedBox(x.box(zero), map);
+            for (sp.images.items) |x| if (x.id == id) return mappedBox(x.box(zero), map);
+        }
+        return .empty;
+    }
+
+    /// The box round group `g`'s members, as they are shown but for what
+    /// `g` and its own groups do to them.
+    fn membersBox(m: *const Model, g: *const Group) geom.Box {
+        var b: geom.Box = .empty;
+        for (g.members.items) |mb| {
+            const id = mb.id();
+            const t = m.turnable(id) orelse continue;
+            var map = t.own.map(t.base, t.middle);
+            if (t.on != .none and m.panelIndex(id) == null) {
+                // One on a panel: as that panel is shown.
+                if (m.shownMap(t.on)) |f| map = map.then(f);
+            }
+            b = b.join(m.boxBy(id, map));
+        }
+        return b;
+    }
+
+    /// The middle of what group `id` holds, as its own transform has it.
+    pub fn groupMiddle(m: *const Model, id: ObjectId) ?geom.Point {
+        const g = m.group(id) orelse return null;
+        return middleOf(m.membersBox(g));
+    }
+
+    /// The box round object `id` as it is shown in its space.
+    pub fn shownBox(m: *const Model, id: ObjectId) ?geom.Box {
+        const map = m.shownMap(id) orelse return null;
+        const b = m.boxBy(id, map);
+        return if (b.isEmpty()) null else b;
+    }
+
+    /// Whether object `id` is `inside`, or a face or group with it in.
+    fn holdsObject(m: *const Model, id: ObjectId, inside: ObjectId) bool {
+        var at = inside;
+        while (at != .none) {
+            if (at == id) return true;
+            at = m.parentGroup(at) orelse if (m.turnable(at)) |t| t.on else .none;
+        }
+        return false;
+    }
+
+    /// Whether anything in the document has a transform that carries
+    /// others: the quick way out for the many documents where none has.
+    fn anyCarries(m: *const Model) bool {
+        for (m.panels.items) |p| if (!p.own.plain()) return true;
+        for (m.spaces.items) |sp| for (sp.groups.items) |g| if (!g.own.plain()) return true;
+        return false;
+    }
+
+    /// What `id`'s groups do to it, inner ones first, but for those that
+    /// hold the face it is on too: they carry it with that face.
+    fn groupsMap(m: *const Model, id: ObjectId, on: ObjectId) geom.Affine {
+        var map: geom.Affine = .identity;
+        var at = id;
+        while (m.parentGroup(at)) |g| : (at = g) {
+            if (on != .none and m.holdsObject(g, on)) break;
+            const t = m.turnable(g) orelse break;
+            map = map.then(t.own.map(t.base, t.middle));
+        }
+        return map;
+    }
+
+    /// Object `id`'s own frame to its space, as it is shown there: its own
+    /// transform, its groups', and those of the face it is on. Null: it
+    /// has no transform (`turnable`).
+    pub fn shownMap(m: *const Model, id: ObjectId) ?geom.Affine {
+        const t = m.turnable(id) orelse return null;
+        return m.shownFrom(id, t, t.own.map(t.base, t.middle));
+    }
+
+    /// `map`, from some frame to the one object `id` (`t`) is set in, gone
+    /// on to its space: a shape drawn on a panel is in the space's own
+    /// coordinates, other objects on a face in the face's.
+    fn shownFrom(m: *const Model, id: ObjectId, t: Turnable, map: geom.Affine) geom.Affine {
+        if (!m.anyCarries()) {
+            if (t.on == .none or m.panelIndex(id) != null) return map;
+            const o = m.placeOf(t.on);
+            return map.then(geom.Affine.translate(o.x, o.y));
+        }
+        const groups = m.groupsMap(id, t.on);
+        if (t.on == .none) return map.then(groups);
+        const face = m.shownMap(t.on) orelse return map.then(groups);
+        const o = m.placeOf(t.on);
+        if (m.panelIndex(id) != null) {
+            // The shape's place is the space's: into its panel's frame.
+            return map.then(groups).then(geom.Affine.translate(-o.x, -o.y)).then(face);
+        }
+        return map.then(face).then(groups);
+    }
+
+    /// What panel `pi`'s frame goes through when it is shown, less its
+    /// position: its content and outline as made to where they are drawn,
+    /// both from its position. Null when nothing turns it.
+    pub fn faceMap(m: *const Model, pi: usize) ?geom.Affine {
+        if (!m.anyCarries()) return null;
+        const p = m.panels.items[pi];
+        const map = (m.shownMap(p.id) orelse return null);
+        const o = m.posOf(p);
+        const out = map.then(geom.Affine.translate(-o.x, -o.y));
+        const moved = geom.Affine.translate(o.x, o.y).then(geom.Affine.translate(-o.x, -o.y));
+        return if (std.meta.eql(out, moved) or std.meta.eql(out, geom.Affine.identity)) null else out;
+    }
+
+    /// The same for parent `parent`: null for a space.
+    pub fn frameMap(m: *const Model, parent: Parent) ?geom.Affine {
+        return if (parent.panelIndex()) |pi| m.faceMap(pi) else null;
+    }
+
+    /// Track `ri` of `parent`: its content as placed unturned to where it
+    /// is in the parent's frame, its groups' transforms with its own, but
+    /// not what turns the parent. Null when nothing turns it.
+    pub fn regionMapWithin(m: *const Model, parent: Parent, ri: usize) ?geom.Affine {
+        const r = m.regionsIn(parent)[ri];
+        return m.withGroups(r.id, parent, r.matrix(m.posOf(r)));
+    }
+
+    /// Track `ri` of `parent`: as `regionMapWithin`, and with what turns
+    /// the parent: to where it is drawn, from the parent's position.
+    pub fn regionMap(m: *const Model, parent: Parent, ri: usize) ?geom.Affine {
+        const own = m.regionMapWithin(parent, ri);
+        const face = m.frameMap(parent) orelse return own;
+        return (own orelse return face).then(face);
+    }
+
+    /// Line art `ai` of panel `pi`: its own frame to the panel's as made.
+    pub fn artMapWithin(m: *const Model, pi: usize, ai: usize) geom.Affine {
+        const x = m.panels.items[pi].content.art.items[ai];
+        var own = x.matrix();
+        // A panel tile's drawing: with the tile's transform.
+        if (x.tile.obj() != null) for (m.panels.items[pi].content.tiles.items) |pt| if (refId(pt.tile) == refId(x.tile)) {
+            if (pt.map()) |t| own = own.then(t);
+        };
+        return m.withGroups(x.id, .{ .panel = pi }, own) orelse own;
+    }
+
+    /// Line art `ai` of panel `pi`: its own frame to where it is drawn,
+    /// from the panel's position.
+    pub fn artMap(m: *const Model, pi: usize, ai: usize) geom.Affine {
+        const own = m.artMapWithin(pi, ai);
+        return if (m.faceMap(pi)) |f| own.then(f) else own;
+    }
+
+    /// `own` (of object `id` in `parent`'s frame) with what its groups do,
+    /// in that frame.
+    fn withGroups(m: *const Model, id: ObjectId, parent: Parent, own: ?geom.Affine) ?geom.Affine {
+        if (!m.anyCarries()) return own;
+        const on: ObjectId = if (parent.panelIndex()) |pi| m.panels.items[pi].id else .none;
+        const groups = m.groupsMap(id, on);
+        if (std.meta.eql(groups, geom.Affine.identity)) return own;
+        const from = own orelse geom.Affine.identity;
+        if (on == .none) return from.then(groups);
+        const face = m.shownMap(on) orelse return from.then(groups);
+        const back = face.inverse() orelse return own;
+        return from.then(face).then(groups).then(back);
+    }
+
+    /// Shape `pi`'s own frame to the one of what it is drawn on (its
+    /// panel, as made, or its space), when its transform or its groups'
+    /// turn it there.
+    pub fn shapeMapOn(m: *const Model, pi: usize) ?geom.Affine {
+        if (!m.anyCarries()) return null;
+        const p = m.panels.items[pi];
+        const t = m.turnable(p.id) orelse return null;
+        const groups = m.groupsMap(p.id, t.on);
+        if (t.own.plain() and std.meta.eql(groups, geom.Affine.identity)) return null;
+        const map = t.own.map(t.base, t.middle).then(groups);
+        if (t.on == .none) return map;
+        const o = m.placeOf(t.on);
+        return map.then(geom.Affine.translate(-o.x, -o.y));
+    }
+
+    /// Panel `pi`'s outline's box as it is shown, mm in its space.
+    pub fn faceBox(m: *const Model, pi: usize) geom.Box {
+        const p = m.panels.items[pi];
+        const o = m.posOf(p);
+        const map = m.faceMap(pi) orelse return p.box(o);
+        var b: geom.Box = .empty;
+        if (p.edge) |e| b = e.boxBy(geom.Affine.translate(e.at.x, e.at.y).then(map)) else b = mappedBox(p.box(.{ .x = 0, .y = 0 }), map);
+        return .{ .x0 = b.x0 + o.x, .y0 = b.y0 + o.y, .x1 = b.x1 + o.x, .y1 = b.y1 + o.y };
+    }
+
+    /// The box of panel `pi`'s ink area as it is shown, mm in its space.
+    pub fn faceInk(m: *const Model, pi: usize) geom.Box {
+        const p = m.panels.items[pi];
+        const o = m.posOf(p);
+        const map = m.faceMap(pi) orelse return p.inkArea(o);
+        return mappedBox(p.inkArea(.{ .x = 0, .y = 0 }), map.then(geom.Affine.translate(o.x, o.y)));
+    }
+
+    /// Point `q` of panel `pi`'s space in the panel's own frame.
+    pub fn inFace(m: *const Model, pi: usize, q: geom.Point) geom.Point {
+        const o = m.posOf(m.panels.items[pi]);
+        const d: geom.Point = .{ .x = q.x - o.x, .y = q.y - o.y };
+        const back = (m.faceMap(pi) orelse return d).inverse() orelse return d;
+        return back.apply(d);
+    }
+
+    /// Parent `parent`'s own frame to its space, as it is shown there.
+    pub fn frameIn(m: *const Model, parent: Parent) geom.Affine {
+        const pi = parent.panelIndex() orelse return .identity;
+        const o = m.posOf(m.panels.items[pi]);
+        const to = geom.Affine.translate(o.x, o.y);
+        return if (m.faceMap(pi)) |f| f.then(to) else to;
+    }
+
+    /// Point `q` of `parent`'s space in `parent`'s own frame.
+    pub fn inFrame(m: *const Model, parent: Parent, q: geom.Point) geom.Point {
+        return if (parent.panelIndex()) |pi| m.inFace(pi, q) else q;
+    }
+
+    /// The frame object `id` is set in to its space: what its groups and
+    /// its face do to it. Null: it has no transform (`turnable`).
+    pub fn carriedBy(m: *const Model, id: ObjectId) ?geom.Affine {
+        return m.shownFrom(id, m.turnable(id) orelse return null, .identity);
+    }
+
+    /// Move `by` in `parent`'s space, in `parent`'s own frame.
+    pub fn onFace(m: *const Model, parent: Parent, by: geom.Point) geom.Point {
+        var f = m.frameMap(parent) orelse return by;
+        f.e = 0;
+        f.f = 0;
+        return (f.inverse() orelse return by).apply(by);
+    }
+
+    /// How far object `id` must be moved in the frame it is set in to be
+    /// seen moved `by` in its space: its groups and its face undone.
+    pub fn moveFor(m: *const Model, id: ObjectId, by: geom.Point) geom.Point {
+        if (!m.anyCarries()) return by;
+        const map = m.carriedBy(id) orelse return by;
+        const o = map.apply(.{ .x = 0, .y = 0 });
+        const back = map.inverse() orelse return by;
+        const to = back.apply(.{ .x = o.x + by.x, .y = o.y + by.y });
+        return to;
+    }
+
+    /// Sets object `id`'s transform about its pivot: rotate, skew and
+    /// scale as typed. Its geometry, and a group's members, are never
+    /// changed by it.
+    pub fn setTransform(m: *Model, id: ObjectId, own: Own) Error!void {
+        const t = m.turnable(id) orelse return error.NoSuchItem;
+        var next = own;
+        next.pivot = t.own.pivot;
+        next.shift = t.own.shift;
+        if (!next.valid()) return error.BadSize;
+        // A group's middle goes with its members: it turns about where
+        // that was when it was first turned.
+        if (m.group(id) != null and next.pivot == null) next.pivot = t.middle;
+        t.own.* = next;
+        m.revision += 1;
+    }
+
+    /// Chooses the point object `id` turns about, mm in its own frame
+    /// (null: its middle). It stays drawn where it is.
+    pub fn setPivot(m: *Model, id: ObjectId, pivot: ?geom.Point) Error!void {
+        const t = m.turnable(id) orelse return error.NoSuchItem;
+        const g = m.group(id);
+        const to = pivot orelse if (g) |x| middleOf(m.membersBox(x)) else null;
+        t.own.setPivot(t.base, t.middle, to);
         m.revision += 1;
     }
 
@@ -6678,7 +7235,7 @@ pub const Model = struct {
     }
 
     /// Moves every object of group `id` (nested groups included) by
-    /// (`dx`, `dy`) mm.
+    /// (`dx`, `dy`) mm, in the coordinates its members are set in.
     pub fn moveGroup(m: *Model, id: ObjectId, dx: f64, dy: f64) Error!void {
         if (m.group(id) == null) return error.NoSuchItem;
         var objs: std.ArrayList(ObjectId) = .empty;
@@ -6692,15 +7249,26 @@ pub const Model = struct {
                 },
                 .art => |l| {
                     const at = &m.panels.items[l.panel].content.art.items[l.index].at;
-                    at.* = .{ .x = at.x + dx, .y = at.y + dy };
+                    const d = m.onFace(.{ .panel = l.panel }, .{ .x = dx, .y = dy });
+                    at.* = .{ .x = at.x + d.x, .y = at.y + d.y };
                 },
                 .region => |l| {
                     const rg = m.regionsIn(l.parent)[l.index];
                     const o = m.posOf(rg);
-                    try m.setPlace(rg.id, .{ .x = o.x + dx, .y = o.y + dy });
+                    const d = m.onFace(l.parent, .{ .x = dx, .y = dy });
+                    try m.setPlace(rg.id, .{ .x = o.x + d.x, .y = o.y + d.y });
                 },
             }
         }
+        // Its transform, and those of the groups in it, go with them.
+        const Go = struct {
+            fn go(mm: *Model, gid: ObjectId, x: f64, y: f64) void {
+                const g = mm.group(gid) orelse return;
+                if (g.own.pivot) |*p| p.* = .{ .x = p.x + x, .y = p.y + y };
+                for (g.members.items) |mb| go(mm, mb.id(), x, y);
+            }
+        };
+        Go.go(m, id, dx, dy);
         m.revision += 1;
     }
 
@@ -7245,35 +7813,6 @@ pub const Model = struct {
         if (!(clearance >= 0)) return error.BadSize;
         list[index].wrap = wrap;
         list[index].clearance = clearance;
-        m.revision += 1;
-    }
-
-    /// Sets line art's transform (rotate, skew, scale about its object
-    /// origin), over its shapes as made: they are never changed by it.
-    pub fn setArtTransform(m: *Model, panel: usize, index: usize, xf: geom.Transform) Error!void {
-        if (panel >= m.panels.items.len) return error.NoSuchItem;
-        const list = m.panels.items[panel].content.art.items;
-        if (index >= list.len) return error.NoSuchItem;
-        if (!xf.valid()) return error.BadSize;
-        list[index].xf = xf;
-        m.revision += 1;
-    }
-
-    /// Chooses the point line art turns about, in its own frame (null: its
-    /// centre). Its drawing is unchanged: what the transform does at the
-    /// new point goes into its shift.
-    pub fn setArtPivot(m: *Model, panel: usize, index: usize, pivot: ?geom.Point) Error!void {
-        if (panel >= m.panels.items.len) return error.NoSuchItem;
-        const list = m.panels.items[panel].content.art.items;
-        if (index >= list.len) return error.NoSuchItem;
-        const pa = list[index];
-        const was = pa.pivotLocal();
-        pa.pivot = pivot;
-        const now = pa.pivotLocal();
-        const d: geom.Point = .{ .x = now.x - was.x, .y = now.y - was.y };
-        const ld = pa.xf.linear().apply(d);
-        pa.shift.x += ld.x - d.x;
-        pa.shift.y += ld.y - d.y;
         m.revision += 1;
     }
 
@@ -8059,12 +8598,7 @@ pub const Model = struct {
     }
 
     fn checkRefPlane(p: RefPlane) Error!void {
-        const dot = p.x[0] * p.y[0] + p.x[1] * p.y[1] + p.x[2] * p.y[2];
-        const lx = @sqrt(p.x[0] * p.x[0] + p.x[1] * p.x[1] + p.x[2] * p.x[2]);
-        const ly = @sqrt(p.y[0] * p.y[0] + p.y[1] * p.y[1] + p.y[2] * p.y[2]);
-        if (@abs(lx - 1) > 1e-6 or @abs(ly - 1) > 1e-6 or @abs(dot) > 1e-6) return error.BadValue;
-        for (p.origin) |v| if (!std.math.isFinite(v)) return error.BadValue;
-        if (!(p.size > 0)) return error.BadValue;
+        if (!p.place.at.finite() or !p.place.rigid(1e-6) or !(p.size > 0)) return error.BadValue;
     }
 
     pub fn removeProjection(m: *Model, id: ObjectId) Error!void {
@@ -8087,13 +8621,9 @@ pub const Model = struct {
     }
 
     fn checkProjection(p: Projection) Error!void {
-        const dot = p.x[0] * p.normal[0] + p.x[1] * p.normal[1] + p.x[2] * p.normal[2];
-        const lx = @sqrt(p.x[0] * p.x[0] + p.x[1] * p.x[1] + p.x[2] * p.x[2]);
-        const ln = @sqrt(p.normal[0] * p.normal[0] + p.normal[1] * p.normal[1] + p.normal[2] * p.normal[2]);
-        if (!(@abs(lx - 1) < 1e-6 and @abs(ln - 1) < 1e-6 and @abs(dot) < 1e-6)) return error.BadValue;
+        if (!p.plane.at.finite() or !p.plane.rigid(1e-6)) return error.BadValue;
         if (p.depth) |d| if (!(measure.mmOf(d) > 0 and std.math.isFinite(measure.mmOf(d)))) return error.BadValue;
         if (p.mode == .follow and p.depth == null) return error.BadValue;
-        for (p.origin) |v| if (!std.math.isFinite(v)) return error.BadValue;
     }
 
     /// Places 3D reference `reference` in space `space`, its footprint's
@@ -8359,26 +8889,24 @@ pub const Model = struct {
         return art_.transformShapes(al, ink, t);
     }
 
-    /// A transformed figure placement's ink, in the panel frame: the
-    /// figure's geometry transformed first (fitted to the placement's
-    /// width as made, then its transform about its origin), its ink made
+    /// A figure placement's ink as `map` (its own frame to the one wanted)
+    /// draws it: the figure's geometry transformed first, its ink made
     /// after, so strokes keep their weight (the owner, 2026-11-29). Null
-    /// when `x` is not a transformed figure placement.
-    pub fn figureInkMapped(m: *const Model, al: std.mem.Allocator, x: PanelArt) std.mem.Allocator.Error!?[]const art_.Shape {
-        if (x.figure.obj() == null or x.xf.isIdentity()) return null;
+    /// when `x` is no figure placement, or `map` only moves it.
+    pub fn figureInkMapped(m: *const Model, al: std.mem.Allocator, x: PanelArt, map: geom.Affine) std.mem.Allocator.Error!?[]const art_.Shape {
+        if (x.figure.obj() == null or (map.a == 1 and map.b == 0 and map.c == 0 and map.d == 1)) return null;
         const fi = m.figureIndex(refId(x.figure)) orelse return null;
         const f = m.figures.items[fi].*;
-        const plain = try figure_.ink(al, f, figure_tolerance);
-        const b = figure_.inkBounds(plain);
+        const b = figure_.inkBounds(try figure_.ink(al, f, figure_tolerance));
         const lb = x.localBox();
         if (b.isEmpty() or !(b.width() > 0) or lb.isEmpty()) return null;
         const k = lb.width() / b.width();
-        // Native to its own frame (as figureShapes makes it), and back.
+        // Its drawing to its own frame (as `figureShapes` makes it), then
+        // as mapped, back at the drawing's size, where its pens are.
         const n = geom.Affine.translate(-b.x0, -b.y0).then(geom.Affine.scale(k));
-        const n_inv = n.inverse() orelse return null;
-        const pre = n.then(x.xf.about(x.holds.on(lb))).then(n_inv);
-        const ink = try figure_.ink(al, try figure_.mapped(al, f, pre), figure_tolerance);
-        return try art_.transformShapes(al, ink, n.then(geom.Affine.translate(x.at.x, x.at.y)));
+        const back = geom.Affine.scale(1 / k);
+        const ink = try figure_.ink(al, try figure_.mapped(al, f, n.then(map).then(back)), figure_tolerance);
+        return try art_.transformShapes(al, ink, geom.Affine.scale(k));
     }
 
     /// Places figure `figure` on panel `panel` as line art: its ink's
@@ -9420,10 +9948,10 @@ pub const Model = struct {
         const inst = g.instances.items[ii];
         const st = g.stamps.items[m.stampIndex(parent, gi, refId(inst.stamp)) orelse return null];
         const turn = if (st.turn and inst.loose == null) m.gridTurn(parent, gi, @as(f64, @floatFromInt(inst.col)) + @as(f64, @floatFromInt(inst.cols - 1)) / 2) else 0;
-        if (st.xf.isIdentity() and turn == 0) return null;
+        if (st.own.plain() and turn == 0) return null;
         const box = m.instanceBox(parent, gi, ii) orelse return null;
         const c: geom.Point = .{ .x = (box.x0 + box.x1) / 2, .y = (box.y0 + box.y1) / 2 };
-        const own = st.xf.about(.{ .x = c.x + st.pivot.x, .y = c.y + st.pivot.y });
+        const own = geom.Affine.translate(-c.x, -c.y).then(st.own.map(geom.Affine.translate(c.x, c.y), .{ .x = 0, .y = 0 }));
         if (turn == 0) return own;
         return own.then((geom.Transform{ .rotate = turn }).about(.{ .x = c.x - st.offset.x, .y = c.y - st.offset.y }));
     }
@@ -9586,6 +10114,7 @@ pub const Model = struct {
         if (m.protoIndex(refId(stamp.prototype)) == null) return error.NoSuchPrototype;
         if (!(measure.mmOf(stamp.w) > 0 and measure.mmOf(stamp.h) > 0)) return error.BadSize;
         if (stamp.sketch.obj() != null and m.sketchIndex(refId(stamp.sketch)) == null) return error.NoSuchItem;
+        if (!stamp.own.valid()) return error.BadSize;
         var st = stamp;
         st.id = g.stamps.items[si].id;
         st.name = try m.a().dupe(u8, stamp.name);
@@ -10705,9 +11234,7 @@ pub const Model = struct {
                     r.direction = b.direction;
                     r.rotation = b.rotation;
                     r.turn = b.turn;
-                    r.xf = b.xf;
-                    r.pivot = b.pivot;
-                    r.shift = b.shift;
+                    r.own = b.own;
                     r.stack = b.stack;
                     r.style = b.style;
                     r.spacing = b.spacing;
@@ -10715,7 +11242,7 @@ pub const Model = struct {
                     r.alignment = b.alignment;
                     r.pen = b.pen;
                     r.annotation = b.annotation;
-                    if (!std.meta.eql(was.length, r.length) or !std.meta.eql(was.depth, r.depth) or !std.meta.eql(was.u, r.u) or !std.meta.eql(was.turn, r.turn) or !std.meta.eql(was.xf, r.xf) or was.annotation != r.annotation or refId(was.pen) != refId(r.pen) or was.alignment != r.alignment or refId(was.style) != refId(r.style)) m.revision += 1;
+                    if (!std.meta.eql(was.length, r.length) or !std.meta.eql(was.depth, r.depth) or !std.meta.eql(was.u, r.u) or !std.meta.eql(was.turn, r.turn) or !std.meta.eql(was.own, r.own) or was.annotation != r.annotation or refId(was.pen) != refId(r.pen) or was.alignment != r.alignment or refId(was.style) != refId(r.style)) m.revision += 1;
                 };
                 if (m.posOf(r).x != origin.x or m.posOf(r).y != origin.y) try m.setPlace(r.id, origin);
                 // Its text: the base track's (text and breaks; no tiles),
@@ -14492,8 +15019,16 @@ pub const Model = struct {
                 out = (sk.groups.get(made.object) catch return error.BadSize).geometry.items[0];
             },
             .trim => |e| {
-                const made = sketch_.trim.trim(sk, al, e.g, e.at) catch |err| return trimError(err);
-                if (cuts) |l| if (made.change) |c| try l.append(al, c);
+                const made = if (e.orphans) blk: {
+                    var changes: std.ArrayList(SketchCut) = .empty;
+                    const made = sketch_.trim.trimWithOrphans(sk, al, e.g, e.at, &changes) catch |err| return trimError(err);
+                    if (cuts) |l| try l.appendSlice(al, changes.items);
+                    break :blk made;
+                } else blk: {
+                    const made = sketch_.trim.trim(sk, al, e.g, e.at) catch |err| return trimError(err);
+                    if (cuts) |l| if (made.change) |c| try l.append(al, c);
+                    break :blk made;
+                };
                 out = made.geom orelse e.g;
             },
             .split => |e| {
@@ -19009,39 +19544,6 @@ pub const Model = struct {
         m.revision += 1;
     }
 
-    /// Sets a track region's extent, in its pitch: `along` its tracks and
-    /// `across` them (how many tracks deep, fractions allowed).
-    /// Sets track `region`'s transform (rotate, skew, scale about its
-    /// pivot); its content is set as before, then mapped.
-    pub fn setRegionTransform(m: *Model, parent: Parent, region: usize, xf: geom.Transform) Error!void {
-        if (!m.hasParent(parent)) return error.NoSuchItem;
-        const regs = m.regionsIn(parent);
-        if (region >= regs.len) return error.NoSuchItem;
-        if (!xf.valid()) return error.BadSize;
-        regs[region].xf = xf;
-        m.revision += 1;
-    }
-
-    /// Chooses the point track `region` turns about, mm from its origin
-    /// (null: its centre). It stays drawn where it is: the difference its
-    /// transform makes at the new point goes into its shift.
-    pub fn setRegionPivot(m: *Model, parent: Parent, region: usize, pivot: ?geom.Point) Error!void {
-        if (!m.hasParent(parent)) return error.NoSuchItem;
-        const regs = m.regionsIn(parent);
-        if (region >= regs.len) return error.NoSuchItem;
-        const r = regs[region];
-        const was = r.pivotAt(m.posOf(r.*));
-        r.pivot = pivot;
-        const now = r.pivotAt(m.posOf(r));
-        // In the frame the transform acts in: after the track's turn.
-        const t = (geom.Transform{ .rotate = std.math.degreesToRadians(measure.degOf(r.turn)) }).linear();
-        const d = t.apply(.{ .x = now.x - was.x, .y = now.y - was.y });
-        const ld = r.xf.linear().apply(d);
-        r.shift.x += ld.x - d.x;
-        r.shift.y += ld.y - d.y;
-        m.revision += 1;
-    }
-
     /// Sets track `region`'s size `name` (`length`, `depth`, `spacing`)
     /// as typed (Mnemopyx 2026-12-20): a formula (`=…`, its `u` the
     /// track's), a number of u (`4 u`: the formula `=4*u`), or a length in
@@ -19433,7 +19935,7 @@ pub const Model = struct {
     /// A plain row track's box (panel frame), when `r` is one: unturned,
     /// not closed.
     fn plainTrackBox(r: TileRegion, origin: geom.Point) ?geom.Box {
-        if (r.ring != null or r.direction != 0 or r.rotation != 0 or measure.degOf(r.turn) != 0 or !r.xf.isIdentity()) return null;
+        if (r.ring != null or r.direction != 0 or r.rotation != 0 or measure.degOf(r.turn) != 0 or !r.own.plain()) return null;
         return .{ .x0 = origin.x, .x1 = origin.x + r.wU() * r.pitchMm(), .y0 = origin.y - r.hU() * r.pitchMm(), .y1 = origin.y };
     }
 
@@ -19561,6 +20063,7 @@ pub const Model = struct {
         const at = m.panels.items[pi].content.tiles.items[where.index].at;
         const pt_proto = m.prototypeOf(id);
         const op = pt_proto.on_panel orelse return error.WrongKind;
+        const turned = m.panels.items[pi].content.tiles.items[where.index].map();
         var scratch: std.heap.ArenaAllocator = .init(m.arena.child_allocator);
         defer scratch.deinit();
         const sa = scratch.allocator();
@@ -19593,6 +20096,7 @@ pub const Model = struct {
             for (items) |it| try m.place(parent, ri, null, it);
             try members.append(sa, m.regionsIn(parent)[ri].id);
         }
+        if (turned) |t| for (members.items) |x| m.mapObject(x, t);
         m.removeTile(id);
         if (members.items.len == 0) return error.NoSuchItem;
         var nb: [64]u8 = undefined;
@@ -22266,17 +22770,18 @@ test "line art turns about its centre, or a point chosen, its drawing kept when 
     defer m.deinit();
     const p = try m.placePanel("A", .{ .w = measure.mm(50), .h = measure.mm(50) }, .{ .x = 0, .y = 0 });
     const i = try m.addArt(p, .{ .name = "art", .at = .{ .x = 10, .y = 5 }, .shapes = &.{} });
-    try m.setArtTransform(p, i, .{ .rotate = 0.7, .skew_x = 0.2 });
+    const id = m.panels.items[p].content.art.items[i].id;
+    try m.setTransform(id, .of(.{ .rotate = 0.7, .skew_x = 0.2 }));
     const q: geom.Point = .{ .x = 3, .y = -2 };
     const before = m.panels.items[p].content.art.items[i].matrix().apply(q);
-    try m.setArtPivot(p, i, .{ .x = 4, .y = 1 });
+    try m.setPivot(id, .{ .x = 4, .y = 1 });
     const pa = m.panels.items[p].content.art.items[i];
     const after = pa.matrix().apply(q);
     try std.testing.expectApproxEqAbs(before.x, after.x, 1e-12);
     try std.testing.expectApproxEqAbs(before.y, after.y, 1e-12);
     // The next turn leaves the chosen point where it is drawn.
     const at = pa.matrix().apply(.{ .x = 4, .y = 1 });
-    try m.setArtTransform(p, i, .{ .rotate = 1.9, .skew_x = 0.2 });
+    try m.setTransform(id, .of(.{ .rotate = 1.9, .skew_x = 0.2 }));
     const now = m.panels.items[p].content.art.items[i].matrix().apply(.{ .x = 4, .y = 1 });
     try std.testing.expectApproxEqAbs(at.x, now.x, 1e-12);
     try std.testing.expectApproxEqAbs(at.y, now.y, 1e-12);
@@ -23021,7 +23526,7 @@ test "fallback extents: a reference plane seen from above, a group by its member
     const p = try m.placePanel("A", .{ .w = measure.mm(30), .h = measure.mm(40) }, .{ .x = 10, .y = 20 });
     const q = try m.placePanel("B", .{ .w = measure.mm(10), .h = measure.mm(10) }, .{ .x = 50, .y = 0 });
     const g = try m.makeGroup(&.{ m.panels.items[p].id, m.panels.items[q].id }, "G");
-    _ = try m.addRefPlane(0, .{ .origin = .{ 100, 100, 0 }, .size = 20 });
+    _ = try m.addRefPlane(0, .{ .place = standing(.{ 100, 100, 0 }, .{ 1, 0, 0 }, .{ 0, 1, 0 }), .size = 20 });
     _ = try m.giveIds();
     try m.syncLogic();
     try m.makeFallbacks();
@@ -23140,4 +23645,60 @@ test "a new canvas and a new sketch take the default units; what is made in them
     try std.testing.expectEqual(units_.mm, m.unitsOf(ci).length);
     try std.testing.expectEqual(units_.rad, m.unitsOf(ci).angle);
     try std.testing.expectError(error.BadValue, m.setSpaceUnits(ci, "deg", ""));
+}
+
+test "a group's transform carries its members, a panel's its content; ungrouped, nothing moves" {
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const near = struct {
+        fn f(a: geom.Affine, b: geom.Affine) !void {
+            inline for (@typeInfo(geom.Affine).@"struct".field_names) |n| try std.testing.expectApproxEqAbs(@field(a, n), @field(b, n), 1e-9);
+        }
+    }.f;
+    const p = try m.placePanel("A", .{ .w = measure.mm(50), .h = measure.mm(20) }, .{ .x = 100, .y = 0 });
+    const q = try m.placePanel("B", .{ .w = measure.mm(10), .h = measure.mm(10) }, .{ .x = 0, .y = 40 });
+    const i = try m.addArt(p, .{ .name = "art", .at = .{ .x = 10, .y = 5 }, .shapes = &.{} });
+    const pid = m.panels.items[p].id;
+    const qid = m.panels.items[q].id;
+    const art = m.panels.items[p].content.art.items[i].id;
+    try std.testing.expect(m.faceMap(p) == null);
+    // Its panel turned a quarter about its middle: its content with it.
+    try m.setTransform(pid, .{ .rotate = measure.deg(90) });
+    const at = m.shownMap(art).?.apply(.{ .x = 0, .y = 0 });
+    try std.testing.expectApproxEqAbs(@as(f64, 130), at.x, 1e-9);
+    try std.testing.expectApproxEqAbs(@as(f64, -5), at.y, 1e-9);
+    const b = m.faceBox(p);
+    try std.testing.expectApproxEqAbs(@as(f64, 115), b.x0, 1e-9);
+    try std.testing.expectApproxEqAbs(@as(f64, 35), b.y1, 1e-9);
+    // Its geometry is as it was.
+    try std.testing.expectEqual(@as(f64, 50), m.panels.items[p].wMm());
+    // The art's own frame to its panel's, through `artMap`, is the same.
+    try near(m.shownMap(art).?, m.artMap(p, i).then(geom.Affine.translate(100, 0)));
+
+    // A group of the two, skewed and turned; then the group in another.
+    const g = try m.makeGroup(&.{ pid, qid }, "Pair");
+    try m.setTransform(g, .{ .rotate = measure.deg(30), .skew_x = measure.deg(20), .scale_x = 2 });
+    const outer = try m.makeGroup(&.{g}, "Outer");
+    try m.setTransform(outer, .{ .rotate = measure.deg(-10), .scale_y = 0.5 });
+    const was = .{ m.shownMap(pid).?, m.shownMap(qid).?, m.shownMap(art).? };
+    try std.testing.expect(!std.meta.eql(was[0], was[1]));
+    // Moving the group moves what is drawn, by as much in its own frame.
+    const d = m.moveFor(g, .{ .x = 3, .y = -4 });
+    try m.moveGroup(g, d.x, d.y);
+    try near(m.shownMap(pid).?, was[0].then(geom.Affine.translate(3, -4)));
+    try near(m.shownMap(art).?, was[2].then(geom.Affine.translate(3, -4)));
+    try m.moveGroup(g, -d.x, -d.y);
+    // Another pivot: drawn where it was.
+    try m.setPivot(g, .{ .x = 7, .y = 9 });
+    try near(m.shownMap(qid).?, was[1]);
+    // Dissolved, inner first: each member keeps where it was drawn.
+    try m.ungroup(g);
+    try near(m.shownMap(pid).?, was[0]);
+    try near(m.shownMap(qid).?, was[1]);
+    try near(m.shownMap(art).?, was[2]);
+    try m.ungroup(outer);
+    try near(m.shownMap(pid).?, was[0]);
+    try near(m.shownMap(qid).?, was[1]);
+    try near(m.shownMap(art).?, was[2]);
 }

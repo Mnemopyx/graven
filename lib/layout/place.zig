@@ -52,13 +52,30 @@ pub const PlacedTile = struct {
     /// The prototype it is drawn as, when not its own: its back face
     /// (`Placed.backs`).
     face_of: model.PrototypeId = .none,
-    /// Its own turn, when it is one of a closed track's pieces (plan 7):
-    /// placed upright in its boxes, then mapped by this whole (with its
-    /// text), as a turned track's content is.
+    /// What it is mapped by whole (with its text), once placed upright in
+    /// its boxes: its own turn when it is one of a closed track's pieces
+    /// (plan 7), its track's transform, its panel's.
     xf: ?geom.Affine = null,
     /// Its face before `xf` (or its track's transform) mapped it: where its
     /// slots' boxes are laid out, then mapped by the same.
     face_upright: ?Box = null,
+    /// Its body then too.
+    body_upright: ?Box = null,
+
+    /// Its body's outline as shown: its box, turned with it.
+    pub fn bodyOutline(t: PlacedTile, a: Allocator) !geom.Region {
+        const b = t.body_upright orelse t.body;
+        const r = try art.primitive(a, "body", .{ .rect = .{ .w = b.width(), .h = b.height() } }, .{});
+        const at = geom.Affine.translate(b.x0, b.y0);
+        return r[0].outline.transformed(a, if (t.xf) |m| at.then(m) else at);
+    }
+
+    /// How far it is turned as shown, degrees counter-clockwise: what stands
+    /// on it (a keycap) turns with it, though nothing solid is skewed.
+    pub fn turned(t: PlacedTile) f64 {
+        const m = t.xf orelse return 0;
+        return std.math.radiansToDegrees(std.math.atan2(m.b, m.a));
+    }
 };
 
 pub const PlacedLabel = struct {
@@ -822,6 +839,10 @@ pub const Placed = struct {
     /// cut their union). Null when it has no edge. Should the cut not join
     /// up, the edge and the cutters together, filled even-odd.
     body: ?geom.Region = null,
+    /// What turned the panel, last of all (`Model.faceMap`): everything
+    /// here is as mapped by it already. For what is laid out by the
+    /// panel's own box besides (folds, holes a feature drills).
+    map: ?geom.Affine = null,
     /// What a print of it shows, when it shows only part (a panel's tile
     /// on a sheet, plan 8): text and art outside it are left out.
     clip: ?Box = null,
@@ -1611,12 +1632,13 @@ pub const KeepOut = struct {
         return .{ .box = wb, .polys = polys.items, .clearance = clearance, .inside = inside };
     }
 
-    pub fn of(a: Allocator, pa: model.PanelArt) Allocator.Error!KeepOut {
-        const b = pa.box();
+    /// Line art `pa` as a keep-out: `mx` its own frame to the panel's, `b`
+    /// its bounds there.
+    pub fn of(a: Allocator, pa: model.PanelArt, mx: geom.Affine, b: Box) Allocator.Error!KeepOut {
         // A figure's placement with a wrap: its tracks flow round the wrap,
         // which holds the clearance already.
         if (pa.figure.obj() != null and pa.wrap != .none) if (pa.border.fractions() != null) {
-            const o = try pa.borderOutline(a);
+            const o = try pa.borderOutline(a, mx);
             var polys: std.ArrayList([]const Point) = .empty;
             var wb: Box = .empty;
             for (o.wires) |c| {
@@ -1643,7 +1665,6 @@ pub const KeepOut = struct {
                 };
                 for (1..n + 1) |i| try pts.append(a, pointOn(sg, @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(n))));
             }
-            const mx = pa.matrix();
             for (pts.items) |*q| q.* = mx.apply(q.*);
             try polys.append(a, pts.items);
         };
@@ -2867,10 +2888,14 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
     var placed_art: std.ArrayList(PlacedArt) = .empty;
     var placed_rules: std.ArrayList(PlacedRule) = .empty;
     for (m.artIn(parent), 0..) |pa, ai| {
-        try placed_art.append(a, .{ .index = ai, .box = pa.box(), .shapes = (try m.figureInkMapped(a, pa.*)) orelse try art.transformShapes(a, pa.shapes, pa.matrix()), .cutout = pa.cutout });
-        bounds = bounds.join(pa.box());
+        // Its own transform and its groups' (what turns the panel itself
+        // comes last: `mapPlaced`).
+        const mx = if (parent.panelIndex()) |pi| m.artMapWithin(pi, ai) else pa.matrix();
+        const box = if (std.meta.eql(mx, pa.matrix())) pa.box() else pa.boxBy(mx);
+        try placed_art.append(a, .{ .index = ai, .box = box, .shapes = (try m.figureInkMapped(a, pa.*, mx)) orelse try art.transformShapes(a, pa.shapes, mx), .cutout = pa.cutout });
+        bounds = bounds.join(box);
         if (pa.wrap == .none) continue;
-        const k = try KeepOut.of(a, pa.*);
+        const k = try KeepOut.of(a, pa.*, mx, box);
         try label_keepouts.append(a, k);
         if (pa.wrap_tracks) try keepouts.append(a, k);
     }
@@ -2902,6 +2927,15 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
             };
             if (!on_here) continue;
             const d: Point = .{ .x = m.posOf(q).x - po.x, .y = m.posOf(q).y - po.y };
+            // Turned: round its outline as it is shown, or that one's box.
+            if (m.shapeMapOn(qi)) |mx| {
+                const o = (try m.panelOutline(a, qi)).transformed(a, mx) catch return error.OutOfMemory;
+                var k = try KeepOut.ofOutline(a, o, .{ .x = 0, .y = 0 }, q.clearanceMm(), false);
+                if (q.wrap == .bounds) k.polys = &.{};
+                try keepouts.append(a, k);
+                try label_keepouts.append(a, k);
+                continue;
+            }
             const k: KeepOut = if (q.wrap == .bounds)
                 .{ .box = .{ .x0 = d.x, .y0 = d.y, .x1 = d.x + q.wMm(), .y1 = d.y + q.hMm() }, .polys = &.{}, .clearance = q.clearanceMm() }
             else
@@ -2987,7 +3021,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
     if (parent.panelIndex()) |pi| for (m.panels.items[pi].content.tiles.items) |pt| {
         const op = m.prototypeOf(model.refId(pt.tile)).on_panel orelse continue;
         const box: Box = .{ .x0 = pt.at.x + op.box.x0, .x1 = pt.at.x + op.box.x1, .y0 = pt.at.y + op.box.y0, .y1 = pt.at.y + op.box.y1 };
-        try tiles.append(a, .{ .id = model.refId(pt.tile), .region = 0, .row = 0, .pitch_box = box, .body = box, .face = box, .shapes = &.{}, .grid = .legend });
+        try tiles.append(a, .{ .id = model.refId(pt.tile), .region = 0, .row = 0, .pitch_box = box, .body = box, .face = box, .shapes = &.{}, .grid = .legend, .xf = pt.map() });
     };
     // Holes that overlap: the panel is cut by their union, seldom what was
     // meant. Each pair once, the first hole's tile named first.
@@ -3962,8 +3996,8 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
         const regs_here = m.regionsIn(parent);
         const mats = try a.alloc(?geom.Affine, regs_here.len);
         var any = false;
-        for (regs_here, mats) |r, *mx| {
-            mx.* = r.matrix(m.posOf(r));
+        for (mats, 0..) |*mx, ri| {
+            mx.* = m.regionMapWithin(parent, ri);
             if (mx.* != null) any = true;
         }
         for (tiles.items) |t| if (t.xf != null) {
@@ -3971,13 +4005,15 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
         };
         if (any) {
             for (tiles.items) |*t| {
-                if (t.grid != null or t.region >= mats.len) continue;
+                if (t.xf == null and (t.grid != null or t.region >= mats.len)) continue;
                 const mx = t.xf orelse mats[t.region] orelse continue;
                 t.shapes = try art.transformShapes(a, t.shapes, mx);
                 t.pitch_box = mappedBox(t.pitch_box, mx);
+                t.body_upright = t.body;
                 t.body = mappedBox(t.body, mx);
                 t.face_upright = t.face;
                 t.face = mappedBox(t.face, mx);
+                t.xf = mx;
             }
             for (placed_labels.items) |*l| {
                 const mx: geom.Affine = if (l.member) |k| blk: {
@@ -3987,7 +4023,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                     const t = for (tiles.items) |t| {
                         if (t.id == tid) break t;
                     } else continue;
-                    if (t.grid != null or t.region >= mats.len) continue;
+                    if (t.xf == null and (t.grid != null or t.region >= mats.len)) continue;
                     break :blk t.xf orelse mats[t.region] orelse continue;
                 } else continue;
                 l.unmapped = l.origin;
@@ -4004,15 +4040,18 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                 const mx = t.xf orelse mats[t.region] orelse continue;
                 t.shapes = try art.transformShapes(a, t.shapes, mx);
                 t.pitch_box = mappedBox(t.pitch_box, mx);
+                t.body_upright = t.body;
                 t.body = mappedBox(t.body, mx);
+                t.face_upright = t.face;
                 t.face = mappedBox(t.face, mx);
+                t.xf = mx;
             }
             for (back_labels.items) |*l| {
                 const tid = l.tile orelse continue;
                 const t = for (tiles.items) |t| {
                     if (t.id == tid) break t;
                 } else continue;
-                if (t.grid != null or t.region >= mats.len) continue;
+                if (t.xf == null and (t.grid != null or t.region >= mats.len)) continue;
                 const mx = t.xf orelse mats[t.region] orelse continue;
                 l.unmapped = l.origin;
                 l.origin = mx.apply(l.origin);
@@ -4100,10 +4139,50 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
         }
     }
     if (edge) |e| bounds = bounds.join(e.bounds());
-    const body: ?geom.Region = if (edge) |e| try panelBody(a, e, placed_art.items, tiles.items) else null;
+    var body: ?geom.Region = if (edge) |e| try panelBody(a, e, placed_art.items, tiles.items) else null;
+
+    // A panel turned, skewed or scaled, or in a group that is: laid out as
+    // made, then mapped whole, last of all.
+    var face_map: ?geom.Affine = null;
+    if (parent.panelIndex()) |pi| if (m.faceMap(pi)) |f| {
+        face_map = f;
+        if (edge == null) {
+            const this = m.panels.items[pi].*;
+            const shapes = try art.primitive(a, "edge", .{ .rect = .{ .w = this.wMm(), .h = this.hMm() } }, .{});
+            edge = shapes[0].outline;
+        }
+        edge = edge.?.transformed(a, f) catch return error.OutOfMemory;
+        if (body) |b| body = b.transformed(a, f) catch return error.OutOfMemory;
+        for (tiles.items) |*t| try mapTile(a, t, f);
+        for (back_tiles.items) |*t| try mapTile(a, t, f);
+        for (placed_labels.items) |*l| mapLabel(l, f);
+        for (back_labels.items) |*l| mapLabel(l, f);
+        for (tracks.items) |*tr| {
+            if (tr.map == null) tr.band = tr.box;
+            tr.map = if (tr.map) |was| was.then(f) else f;
+            tr.box = mappedBox(tr.band, tr.map.?);
+        }
+        for (placed_art.items) |*x| {
+            const pa = m.panels.items[pi].content.art.items[x.index].*;
+            const mx = m.artMapWithin(pi, x.index).then(f);
+            x.shapes = (try m.figureInkMapped(a, pa, mx)) orelse try art.transformShapes(a, x.shapes, f);
+            x.box = pa.boxBy(mx);
+        }
+        for (placed_rules.items) |*x| {
+            x.shapes = try art.transformShapes(a, x.shapes, f);
+            x.box = mappedBox(x.box, f);
+        }
+        for (issues.items) |*i| if (!i.back) if (i.box) |b| {
+            i.box = mappedBox(b, f);
+        };
+        const o: Box = outline.?;
+        const all = bounds.x0 >= o.x0 - 1e-9 and bounds.y0 >= o.y0 - 1e-9 and bounds.x1 <= o.x1 + 1e-9 and bounds.y1 <= o.y1 + 1e-9;
+        bounds = if (all) edge.?.bounds() else edge.?.bounds().join(mappedBox(bounds, f));
+    };
 
     return .{
         .arena = arena,
+        .map = face_map,
         .exits = try exits.toOwnedSlice(a),
         .wraps = try wraps.toOwnedSlice(a),
         .edge = edge,
@@ -4120,6 +4199,28 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
         .issues = try issues.toOwnedSlice(a),
         .bounds = bounds,
     };
+}
+
+/// A placed tile with its panel mapped by `f`.
+fn mapTile(a: Allocator, t: *PlacedTile, f: geom.Affine) Allocator.Error!void {
+    t.shapes = try art.transformShapes(a, t.shapes, f);
+    t.pitch_box = mappedBox(t.pitch_box, f);
+    if (t.body_upright == null) t.body_upright = t.body;
+    t.body = mappedBox(t.body, f);
+    if (t.face_upright == null) t.face_upright = t.face;
+    t.xf = if (t.xf) |was| was.then(f) else f;
+    t.face = mappedBox(t.face_upright.?, t.xf.?);
+}
+
+/// A placed label with its panel mapped by `f`.
+fn mapLabel(l: *PlacedLabel, f: geom.Affine) void {
+    if (l.unmapped == null) l.unmapped = l.origin;
+    l.origin = f.apply(l.origin);
+    l.box = mappedBox(l.box, f);
+    var lin = f;
+    lin.e = 0;
+    lin.f = 0;
+    l.lin = l.lin.then(lin);
 }
 
 /// Whether two sets of handoffs are the same (in any order).
@@ -5211,11 +5312,48 @@ test "text on a sketch's panel flows round the sketch's ink" {
     try testing.expectApproxEqAbs(@as(f64, 53.5), s.body.?.wires[1].bounds().x0, 0.01);
 }
 
-/// Box `b` mapped by `m`: the bounds of its corners.
-fn mappedBox(b: geom.Box, m: geom.Affine) geom.Box {
-    var out: geom.Box = .empty;
-    for ([_]geom.Point{ .{ .x = b.x0, .y = b.y0 }, .{ .x = b.x1, .y = b.y0 }, .{ .x = b.x1, .y = b.y1 }, .{ .x = b.x0, .y = b.y1 } }) |p| out = out.addPoint(m.apply(p));
-    return out;
+const mappedBox = model.mappedBox;
+
+test "a turned panel is laid out as made, then mapped whole" {
+    const gpa = testing.allocator;
+    const face = try font.Face.init(gpa, testdata.truetype, 0);
+    defer face.deinit();
+    const faces = [_]*font.Face{face};
+    var m: Model = .init(gpa);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const p = try m.addPanel("page", 60, 20);
+    const pid = m.panels.items[p].id;
+    const body = try m.addStyle("Body", .{ .cap_height = 4 });
+    const r = try m.addTracks(.{ .panel = p }, .{ .name = "a", .origin = .{ .x = 5, .y = 15 }, .style = body, .count = 1, .length = 3, .pitch = 10 });
+    try m.insertRun(.{ .panel = p }, r, 0, .{ .style = m.refFor(model.TextStyle, body), .content = "HOD" });
+    var labels: Labels = .init(gpa, &faces);
+    defer labels.deinit();
+    var was = try solve(gpa, &m, .{ .panel = p }, &labels);
+    defer was.deinit();
+    try testing.expect(was.map == null and was.edge == null);
+    const g = try m.makeGroup(&.{pid}, "One");
+    try m.setTransform(g, .{ .rotate = model.measure.deg(90) });
+    try m.setTransform(pid, .{ .skew_x = model.measure.deg(20) });
+    var now = try solve(gpa, &m, .{ .panel = p }, &labels);
+    defer now.deinit();
+    const f = now.map.?;
+    // Its outline is there, a parallelogram on its side.
+    try testing.expectApproxEqAbs(@as(f64, 20), now.edge.?.bounds().width(), 1e-9);
+    try testing.expectApproxEqAbs(60 + 20 * @tan(std.math.degreesToRadians(20.0)), now.edge.?.bounds().height(), 1e-9);
+    // Its text and its track's band go by the one map.
+    const q = f.apply(was.labels[0].origin);
+    try testing.expectApproxEqAbs(q.x, now.labels[0].origin.x, 1e-9);
+    try testing.expectApproxEqAbs(q.y, now.labels[0].origin.y, 1e-9);
+    try testing.expectEqual(was.labels[0].origin.x, now.labels[0].at().x);
+    try testing.expectEqual(was.tracks[0].box.x0, now.tracks[0].unmapped().x0);
+    // Undone: exactly as it was.
+    try m.setTransform(pid, .{});
+    try m.setTransform(g, .{});
+    var back = try solve(gpa, &m, .{ .panel = p }, &labels);
+    defer back.deinit();
+    try testing.expect(back.map == null);
+    try testing.expectEqual(was.labels[0].origin.x, back.labels[0].origin.x);
 }
 
 test "a flow from a turned track into an unturned one: each track maps only its own share" {
@@ -5232,7 +5370,7 @@ test "a flow from a turned track into an unturned one: each track maps only its 
     try m.joinTracks(.{ .panel = p }, a, b);
     // Three words; 30 mm rows hold two, so the third goes on into b.
     try m.insertRun(.{ .panel = p }, a, 0, .{ .style = m.refFor(model.TextStyle, body), .content = "HOD ADD HOD" });
-    try m.setRegionTransform(.{ .panel = p }, a, .{ .rotate = std.math.pi / 2.0 });
+    try m.setTransform(m.regionsIn(.{ .panel = p })[a].id, .{ .rotate = model.measure.deg(90) });
     var labels: Labels = .init(gpa, &faces);
     defer labels.deinit();
     var s = try solve(gpa, &m, .{ .panel = p }, &labels);

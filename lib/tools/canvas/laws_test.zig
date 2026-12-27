@@ -43,7 +43,7 @@ const Bench = struct {
         const proto = try b.h.do(m, .addPrototype, .{ "key", .{ .tracks = &.{.{ .name = "top" }} } });
         const g = try b.h.do(m, .addGrid, .{ .{ .panel = q }, .{ .x = 5, .y = 5 }, .{ .cols = 3, .rows = 2, .pitch_x = layout.model.measure.mm(10), .pitch_y = layout.model.measure.mm(10) } });
         const stamp = try b.h.do(m, .addStamp, .{ .{ .panel = q }, g, .{ .name = "Keys", .prototype = m.protoRef(proto), .w = layout.model.measure.mm(8), .h = layout.model.measure.mm(8) } });
-        b.conditions = .{ .chosen = &b.chosen, .options = .{ .stamp = .{ .parent = .{ .panel = q }, .grid = g, .stamp = stamp }, .sketch = m.sketches.items[sk].id, .figure = m.figures.items[f].id, .layer = m.spaces.items[0].layers.items[0].id, .target = .{ .track = .{ .parent = .{ .space = 0 }, .region = 0 } } } };
+        b.conditions = .{ .chosen = &b.chosen, .options = .{ .stamp = .{ .parent = .{ .panel = q }, .grid = g, .stamp = stamp }, .sketch = m.sketches.items[sk].id, .figure = m.figures.items[f].id, .layer = m.spaces.items[0].layers.items[0].id, .target = m.regionsIn(.{ .space = 0 })[0].id } };
         b.s = .init(gpa, &b.host);
     }
     fn deinit(b: *Bench) void {

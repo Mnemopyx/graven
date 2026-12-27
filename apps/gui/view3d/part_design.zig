@@ -308,8 +308,7 @@ pub fn newSketchOnFace(pi: usize) void {
     const home = m.homeOf(m.sketches.items[idx].id) orelse return;
     sketch_session.openHome(home);
     // Framed on the face: its edges as the sketch has them.
-    const b = app.panelBox(pi);
-    doc.state.view.fit = .{ .x0 = 0, .y0 = 0, .x1 = b.width(), .y1 = b.height() };
+    doc.state.view.fit = m.panels.items[pi].box(.{ .x = 0, .y = 0 });
     app.sayFmt(.info, "{s} on {s}'s top face, its edges as construction: draw closed shapes, then D pockets them (Shift+D through all), E pads them. ", .{ doc.state.model.nameOf(m.sketches.items[idx]), doc.state.model.nameOf(m.panels.items[pi]) });
 }
 
@@ -320,6 +319,7 @@ fn faceSketchMade(pi: usize, face: layout.model.FabFace) ?usize {
     // The face's edges, read before the new space shifts the solved parts.
     const ar = dvui.currentWindow().arena();
     var curves: std.ArrayList([]const geom.Point) = .empty;
+    const back: ?geom.Affine = if (m.faceMap(pi)) |f| f.inverse() else null;
     if (app.placedOf(.{ .panel = pi })) |placed| {
         var outlines: std.ArrayList(geom.Region) = .empty;
         if (layout.fab.edgeOf(ar, m, pi, placed)) |e| outlines.append(ar, e) catch {} else |_| {}
@@ -328,6 +328,10 @@ fn faceSketchMade(pi: usize, face: layout.model.FabFace) ?usize {
         for (outlines.items) |o| for (o.wires) |c| {
             const pts = geom.grow.flatten(ar, c, 0.02) catch continue;
             if (pts.len < 2) continue;
+            // What is placed is as shown: back into the panel's own frame.
+            if (back) |b| for (pts) |*q| {
+                q.* = b.apply(q.*);
+            };
             const closed = ar.alloc(geom.Point, pts.len + 1) catch continue;
             @memcpy(closed[0..pts.len], pts);
             closed[pts.len] = pts[0];
@@ -352,9 +356,8 @@ pub fn partDemo() void {
     } else return;
     doc.state.context = .{ .panel = pi };
     if (m.panels.items[pi].part.fab.layers.len == 0) partPad();
-    const b = app.panelBox(pi);
-    const w = b.width();
-    const h = b.height();
+    const w = m.panels.items[pi].wMm();
+    const h = m.panels.items[pi].hMm();
     const Sk = layout.model.SketchEdit;
     // A recess: a rectangle in the middle.
     var recess: ?u32 = null;

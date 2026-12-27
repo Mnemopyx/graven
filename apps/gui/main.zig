@@ -2364,10 +2364,9 @@ pub fn panelOrigin(pi: usize) geom.Point {
     return doc.state.model.posOf(doc.state.model.panels.items[pi]);
 }
 
+/// The box round panel `pi` as it is shown in its space (turned, when it is).
 pub fn panelBox(pi: usize) geom.Box {
-    const p = doc.state.model.panels.items[pi].*;
-    const o = panelOrigin(pi);
-    return .{ .x0 = o.x, .y0 = o.y, .x1 = o.x + p.wMm(), .y1 = o.y + p.hMm() };
+    return doc.state.model.faceBox(pi);
 }
 
 /// Whether the document named on the command line has been opened.
@@ -2755,6 +2754,17 @@ fn frame() !dvui.App.Result {
         open_sketch_pending = null;
         if (act(.homeSpace, .{ski})) |home| sketch_session.openHome(home) else |_| tell("The sketch's own space was not made. ");
     }
+    // GRAVEN_PANEL_TURN=degrees: every panel of the document turned whole.
+    if (!panel_turn_done) if (platform.env("GRAVEN_PANEL_TURN")) |v| {
+        const deg = std.fmt.parseFloat(f64, v) catch 0;
+        for (doc.state.model.panels.items) |p| {
+            panel_turn_done = true;
+            act(.setTransform, .{ p.id, .{ .rotate = layout.model.measure.deg(deg) } }) catch {};
+        }
+        if (panel_turn_done) if (platform.env("GRAVEN_SAVE")) |path| {
+            _ = writeDocument(path);
+        };
+    };
     // GRAVEN_TRACK_TURN=degrees: every track of the sample turned so, once
     // it has some (track rotation to look at).
     if (!track_turn_done) if (platform.env("GRAVEN_TRACK_TURN")) |v| {
@@ -2769,7 +2779,7 @@ fn frame() !dvui.App.Result {
                 track_turn_done = true;
                 seen += 1;
                 if (only) |o| if (o != seen - 1) continue;
-                act(.setRegionTransform, .{ pi, ri, geom.Transform{ .rotate = std.math.degreesToRadians(deg) } }) catch {};
+                act(.setTransform, .{ doc.state.model.regionsIn(pi)[ri].id, .of(.{ .rotate = std.math.degreesToRadians(deg) }) }) catch {};
             }
         }
     };
@@ -4079,8 +4089,8 @@ const Opening = struct {
                 doc.hist.markSaved();
                 // Shown whole: its panels fill the view.
                 var all: ?geom.Box = null;
-                for (doc.state.model.panels.items) |pn| {
-                    all = if (all) |b| b.join(pn.box(doc.state.model.posOf(pn))) else pn.box(doc.state.model.posOf(pn));
+                for (0..doc.state.model.panels.items.len) |pi| {
+                    all = if (all) |b| b.join(panelBox(pi)) else panelBox(pi);
                 }
                 if (all) |b| doc.state.view.fit = b;
                 tell("Opened the example as a new, untitled document. ");
@@ -6403,13 +6413,13 @@ fn contextExtents() geom.Box {
     switch (doc.state.context) {
         .file, .worksheet, .prototypes => return if (openCanvas()) contentExtents() else doc.state.model.sheet.box(),
         .space => return contentExtents(),
-        .panel => |pi| return doc.state.model.panels.items[pi].box(doc.state.model.posOf(doc.state.model.panels.items[pi])),
-        .art => |l| return sheet_view.onSheet(.{ .panel = l.panel }, doc.state.model.panels.items[l.panel].content.art.items[l.index].box()),
+        .panel => |pi| return panelBox(pi),
+        .art => |l| return doc.state.model.shownBox(doc.state.model.panels.items[l.panel].content.art.items[l.index].id) orelse .empty,
         .view => |v| if (canvas_insets.insetAt(v.space, v.index)) |sv| {
             const b = canvas_insets.insetBox(sv);
             if (!b.isEmpty()) return canvas_insets.withNameRoom(b);
         },
-        .image => |im| if (canvas_images.imageAt(im.space, im.index)) |image| return image.box(doc.state.model.posOf(image)),
+        .image => |im| if (canvas_images.imageAt(im.space, im.index)) |image| return doc.state.model.shownBox(image.id) orelse .empty,
         // A sketch placed in a space, a figure placed, a group, a track,
         // a definition (its uses in the shown space): what Reveal shows.
         .sketch, .figure_place, .group, .region, .sketch_def, .figure_def => if (revealBox()) |b| return b,
@@ -6642,7 +6652,7 @@ pub fn revealBox() ?geom.Box {
     switch (doc.state.context) {
         .panel => |pi| {
             if (pi >= doc.state.model.panels.items.len) return null;
-            return doc.state.model.panels.items[pi].box(doc.state.model.posOf(doc.state.model.panels.items[pi]));
+            return panelBox(pi);
         },
         .art, .view, .image, .flow => {
             const b = contextExtents();
@@ -6654,7 +6664,7 @@ pub fn revealBox() ?geom.Box {
             for (canvas_tracks.trackOutline(rg.parent, rg.region)) |q| b = b.join(.{ .x0 = q.x, .y0 = q.y, .x1 = q.x, .y1 = q.y });
             return if (b.isEmpty()) null else b;
         },
-        .figure_place => |f| return if (canvas_figures.figurePlaceAt(f.space, f.index)) |fp| fp.box(doc.state.model.posOf(fp)) else null,
+        .figure_place => |f| return if (canvas_figures.figurePlaceAt(f.space, f.index)) |fp| doc.state.model.shownBox(fp.id) else null,
         .sketch => |sv| {
             if (sv.space >= doc.state.model.spaces.items.len) return null;
             const views = doc.state.model.spaces.items[sv.space].sketch_views.items;
@@ -6721,7 +6731,7 @@ fn usesOf(a: std.mem.Allocator, ctx: Context) []Use {
         .figure_def => |fi| if (fi < m.figures.items.len) {
             const fid = m.figures.items[fi].id;
             for (m.spaces.items, 0..) |sp, s| for (sp.figure_places.items) |fp| {
-                if (layout.model.refId(fp.figure) == fid) add(a, &list, s, fp.box(doc.state.model.posOf(fp)));
+                if (layout.model.refId(fp.figure) == fid) add(a, &list, s, m.shownBox(fp.id) orelse continue);
             };
             sketch = m.sketchIndex(refId(m.figures.items[fi].sketch));
         },
@@ -6740,7 +6750,7 @@ fn usesOf(a: std.mem.Allocator, ctx: Context) []Use {
             if (refId(v.sketch) == id) add(a, &list, s, sketchUseBox(si, doc.state.model.posOf(v)));
         };
         // Panels made from it.
-        for (m.panels.items, 0..) |p, pi| if (refId(p.sketch) == id) add(a, &list, m.spaceOf(pi), p.box(doc.state.model.posOf(p)));
+        for (m.panels.items, 0..) |p, pi| if (refId(p.sketch) == id) add(a, &list, m.spaceOf(pi), m.faceBox(pi));
         // Grid instances drawn from it (a stamp's shape), or every
         // instance of a grid whose points it gives.
         for (doc.state.solved, 0..) |*placed, k| {
@@ -8357,6 +8367,7 @@ var env_sheet_frames: u8 = 0;
 pub var status_name_buf: [64]u8 = undefined;
 
 var track_turn_done = false;
+var panel_turn_done = false;
 /// New sketch asked for from the canvas: made at the next frame's start.
 var new_sketch_pending = false;
 /// The panel whose top face the new sketch is drawn on (N with a panel
@@ -10617,7 +10628,7 @@ const handlers_shell = [_]ButtonHandler{
     handler("tool.transform", struct {
         fn f(_: i32) void {
             canvas_run.toggle(.transform);
-            if (doc.state.tool == .transform and canvas_transform.xfTarget() == null) tell("Transform: choose an object first (a track, line art or a placed figure). ");
+            if (doc.state.tool == .transform and canvas_transform.xfTarget() == null) tell("Transform: choose an object first (a shape, panel, track, figure, image or group). ");
         }
     }.f),
     handler("tool.transform-mode", struct {
@@ -11548,17 +11559,18 @@ const handlers_sketch = [_]ButtonHandler{
                 return;
             }
             switch (doc.state.context) {
-                .art => |l| act(.setArtPivot, .{ l.panel, l.index, @as(?geom.Point, null) }) catch {},
-                .region => |r| act(.setRegionPivot, .{ r.parent, r.region, @as(?geom.Point, null) }) catch {},
                 .grid => |g| {
                     const stamps = doc.state.model.gridsIn(g.parent)[g.index].stamps.items;
                     const si: usize = @intCast(@max(0, arg));
                     if (si >= stamps.len) return;
                     var next = stamps[si].*;
-                    next.pivot = .{ .x = 0, .y = 0 };
+                    next.own.pivot = null;
                     act(.setStamp, .{ g.parent, g.index, si, next }) catch {};
                 },
-                else => {},
+                else => {
+                    const id = canvas_transform.target();
+                    if (id != .none) act(.setPivot, .{ id, @as(?geom.Point, null) }) catch {};
+                },
             }
         }
     }.f),
@@ -11569,18 +11581,19 @@ const handlers_sketch = [_]ButtonHandler{
                 return;
             }
             switch (doc.state.context) {
-                .art => |l| act(.setArtTransform, .{ l.panel, l.index, geom.Transform.identity }) catch {},
-                .region => |r| act(.setRegionTransform, .{ r.parent, r.region, geom.Transform.identity }) catch {},
                 // A stamp's (its index the argument).
                 .grid => |g| {
                     const stamps = doc.state.model.gridsIn(g.parent)[g.index].stamps.items;
                     const si: usize = @intCast(@max(0, arg));
                     if (si >= stamps.len) return;
                     var next = stamps[si].*;
-                    next.xf = .identity;
+                    next.own = next.own.with(.identity);
                     act(.setStamp, .{ g.parent, g.index, si, next }) catch {};
                 },
-                else => {},
+                else => {
+                    const id = canvas_transform.target();
+                    if (id != .none) act(.setTransform, .{ id, .{} }) catch {};
+                },
             }
         }
     }.f),
@@ -12385,6 +12398,7 @@ fn properties() !void {
                 actionButton(@src(), "panel.name-tiles", std.fmt.bufPrint(&lb, "Name tiles in order: {s}1, {s}2 …", .{ prefix, prefix }) catch "Name tiles in order", 0, .{ .expand = .horizontal, .id_extra = 31 });
             }
             actionButton(@src(), "panel.add-closed-track", null, 0, .{ .expand = .horizontal, .id_extra = 32 });
+            canvas_transform.objectProps(panel.id, 9800);
             canvas_panels.panelFoldProps(pi);
             if (panel.sketch.obj() != null) sketch_properties.sketchPanelProperties(pi) else if (panel.construction != null) shapedContainerProperties(pi) else propText("Outline", "{s}", .{if (panel.edge) |e| e.prim.label() else "Rectangle"}, 8);
             if (doc.state.model.spaces.items.len > 0) if (canvas_layers.layerChoice(doc.state.model.spaceOf(pi), canvas_layers.panelLayer(pi), 10)) |l| try act(.setPanelLayer, .{ pi, l });
@@ -12433,9 +12447,7 @@ fn properties() !void {
             if (!region.supported()) propText(asElement("track.orientation-issue"), "{s}", .{"set as the nearest of rows or columns for now"}, 133);
             // Its transform (the owner, 2026-11-29: track rotation): set as
             // unturned, then turned, skewed or scaled whole.
-            if (canvas_transform.transformProps(region.xf, 9800, 0, region.pivot != null)) |xf| actM(mergeKey(.{ "trackTransform", r.parent, r.region }), .setRegionTransform, .{ r.parent, r.region, xf }) catch {
-                tell("That transform cannot be used. ");
-            };
+            canvas_transform.objectProps(region.id, 9800);
             {
                 // Typed as a length in any unit, a number of u (`4 u`: the
                 // formula `=4*u`, its u the track's) or a formula
@@ -12628,6 +12640,7 @@ fn tileProperties(id: TileId) !void {
         propText("On panel", "{s}", .{doc.state.model.nameOf(doc.state.model.panels.items[pt.panel])}, 11);
         if (canvas_grids.numberProp("X, mm", at.x, -100000, 100000, 12)) |v| actM(mergeKey(.{ "panel tile x", id }), .movePanelTile, .{ id, geom.Point{ .x = v, .y = at.y } }) catch {};
         if (canvas_grids.numberProp("Y, mm", at.y, -100000, 100000, 13)) |v| actM(mergeKey(.{ "panel tile y", id }), .movePanelTile, .{ id, geom.Point{ .x = at.x, .y = v } }) catch {};
+        canvas_transform.objectProps(id, 9800);
         keyButton(@src(), "place-another", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
         keyButton(@src(), "explode", 0, .{ .expand = .horizontal });
     }
@@ -14529,7 +14542,7 @@ fn outlineProblems(a: std.mem.Allocator, list: *std.ArrayList(Problem)) void {
         if (!(m.panelOutlineLost(pi) catch continue)) continue;
         const si = m.sketchIndex(layout.model.refId(pn.sketch)) orelse continue;
         const text = std.fmt.allocPrint(a, "Panel “{s}”: its outline in sketch “{s}” is not closed any more. It keeps its last outline and what it holds.", .{ m.nameOf(pn), m.nameOf(m.sketches.items[si]) }) catch continue;
-        const areas = a.dupe(ProblemArea, &.{.{ .parent = .{ .panel = pi }, .box = pn.box(m.posOf(pn)) }}) catch continue;
+        const areas = a.dupe(ProblemArea, &.{.{ .parent = .{ .panel = pi }, .box = m.faceBox(pi) }}) catch continue;
         list.append(a, .{ .kind = .outline_lost, .key = problemKey(.outline_lost, &.{@backingInt(pn.id)}, ""), .level = .warning, .text = text, .parent = .{ .panel = pi }, .sketch = si, .areas = areas }) catch {};
     }
 }
@@ -14920,7 +14933,7 @@ pub fn refreshProblems() void {
                 const fi: usize = @intFromFloat(iss.amount);
                 if (fi >= panel.part.folds.len) continue;
                 var areas: std.ArrayList(ProblemArea) = .empty;
-                areas.append(a, .{ .parent = w.parent, .box = sheet_view.onSheet(w.parent, iss.box orelse panel.part.folds[fi].band(panel.wMm(), panel.hMm())) }) catch {};
+                areas.append(a, .{ .parent = w.parent, .box = if (iss.box) |ib| sheet_view.onSheet(w.parent, ib) else canvas_select.boxInSpace(w.parent, panel.part.folds[fi].band(panel.wMm(), panel.hMm())) }) catch {};
                 const what = if (iss.tile) |t| doc.state.model.tileConst(t).designator else "a text";
                 const text = std.fmt.allocPrint(a, "Text of {s} on panel “{s}” lies in a fold's hinge gap: on a folding board it falls on the crease.", .{ what, doc.state.model.nameOf(panel) }) catch continue;
                 const subject: u128 = if (iss.tile) |t| @backingInt(t) else (iss.region orelse 0) + (1 << 40);
@@ -14950,7 +14963,7 @@ pub fn refreshProblems() void {
             const g = doc.state.model.gridsIn(x.parent)[x.grid];
             const inst = g.instances.items[x.index];
             var areas: std.ArrayList(ProblemArea) = .empty;
-            if (doc.state.model.instanceBox(x.parent, x.grid, x.index)) |b| areas.append(a, .{ .parent = x.parent, .box = sheet_view.onSheet(x.parent, b) }) catch {};
+            if (doc.state.model.instanceBox(x.parent, x.grid, x.index)) |b| areas.append(a, .{ .parent = x.parent, .box = canvas_select.boxInSpace(x.parent, b) }) catch {};
             const text = std.fmt.allocPrint(a, "{s} of {s}: its corner is outside the fill now; it stays where the pattern puts it.", .{ doc.state.model.tileConst(refId(inst.tile)).designator, doc.state.model.nameOf(g) }) catch continue;
             list.append(a, .{ .kind = .grid_point_gone, .key = problemKey(.grid_point_gone, &.{ @backingInt(refId(inst.tile)), inst.col, inst.row }, ""), .level = .warning, .text = text, .tile = refId(inst.tile), .parent = x.parent, .grid = x.grid, .sketch = doc.state.model.sketchIndex(refId(g.sketch)), .areas = areas.items }) catch {};
         }

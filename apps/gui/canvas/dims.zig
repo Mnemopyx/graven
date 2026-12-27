@@ -340,14 +340,12 @@ pub fn drawConstraintsLayer(area: dvui.Rect.Physical, space: usize) void {
     for (m.constraints.items) |c| {
         const parent = constrain.constraintParent(m, c.*) orelse continue;
         if (constrain.spaceOf(m, parent) != space) continue;
-        const off = constrain.frameOffset(m, parent);
         const hot = (doc.picked_constraint != null and doc.picked_constraint.? == c.id) or (if (canvas_select.engageTarget()) |h| canvas_select.isDimKind(h.kind) and h.id == c.id else false) or canvas_run.holdsDimension(c.id);
         const lit = if (canvas_select.constraintIssue(c.id) != null) canvas_colours.now.problem else if (hot) canvas_colours.now.selected else canvas_colours.now.constraint;
         // An informational dimension: grey, it only shows what is there.
         const colour = if (c.driving or hot or canvas_select.constraintIssue(c.id) != null) lit else canvas_colours.now.dimension_informational.opacity(0.5);
         const ink: dvui.ColorOrGradient = .{ .color = colour };
         const v = c.a.feature.vertical();
-        _ = off;
         switch (c.kind) {
             .offset => {
                 const g = dimGeom(c.*) orelse continue;
@@ -369,8 +367,8 @@ pub fn drawConstraintsLayer(area: dvui.Rect.Physical, space: usize) void {
                 var named = c.objects();
                 while (named.next()) |id| {
                     const ep = constrain.parentOf(m, id) orelse continue;
-                    const b = canvas_select.offsetBox(constrain.boxOf(m, id) orelse continue, constrain.frameOffset(m, ep));
-                    const at: geom.Point = if (v) .{ .x = b.x1, .y = (b.y0 + b.y1) / 2 } else .{ .x = (b.x0 + b.x1) / 2, .y = b.y1 };
+                    const b = constrain.boxOf(m, id) orelse continue;
+                    const at = canvas_select.inSpace(ep, if (v) .{ .x = b.x1, .y = (b.y0 + b.y1) / 2 } else .{ .x = (b.x0 + b.x1) / 2, .y = b.y1 });
                     const q = doc.state.view.toPx(area, at);
                     strokeText("=", .{ .at = .{ .x = q.x + 3 * px, .y = q.y + 2 * px }, .size = dim_cap * px, .y_down = true, .align_y = 1 }, colour);
                 }
@@ -387,8 +385,7 @@ pub fn drawConstraintMarks(area: dvui.Rect.Physical) void {
     // The context object's origin: a ring with a cross (not while text is
     // typed: `quietText`).
     if (!canvas_tracks.quietText()) if (canvas_select.contextObject()) |id| if (constrain.parentOf(m, id)) |parent| if (constrain.originOf(m, id)) |o| {
-        const off = constrain.frameOffset(m, parent);
-        const q = doc.state.view.toPx(area, .{ .x = o.x + off.x, .y = o.y + off.y });
+        const q = doc.state.view.toPx(area, canvas_select.inSpace(parent, o));
         const r: f32 = 5 * px;
         var ring: [17]dvui.Point.Physical = undefined;
         for (&ring, 0..) |*p, k| {
@@ -448,21 +445,22 @@ fn drawLayFlash(area: dvui.Rect.Physical) void {
     const other = if (c.isSet()) end else if (f.end == 0) c.b else c.a;
     const parent = constrain.parentOf(m, if (end.object != .none) end.object.id() else other.object.id()) orelse return;
     const off = constrain.frameOffset(m, parent);
+    const to = m.frameIn(parent);
     const far = 1e5;
     const box: geom.Box = if (end.object != .none)
         canvas_select.offsetBox(constrain.boxOf(m, end.object.id()) orelse return, off)
-    else if (parent == .panel) canvas_select.offsetBox(m.panels.items[parent.panel].box(doc.state.model.posOf(m.panels.items[parent.panel])), off) else .{ .x0 = -far, .x1 = far, .y0 = -far, .y1 = far };
+    else if (parent == .panel) m.panels.items[parent.panel].box(off) else .{ .x0 = -far, .x1 = far, .y0 = -far, .y1 = far };
     const px = dvui.windowNaturalScale();
     if (c.kind == .equal_size) {
         const pts = [_]geom.Point{ .{ .x = box.x0, .y = box.y0 }, .{ .x = box.x1, .y = box.y0 }, .{ .x = box.x1, .y = box.y1 }, .{ .x = box.x0, .y = box.y1 }, .{ .x = box.x0, .y = box.y0 } };
         var q: [5]dvui.Point.Physical = undefined;
-        for (pts, &q) |p, *o| o.* = doc.state.view.toPx(area, p);
+        for (pts, &q) |p, *o| o.* = doc.state.view.toPx(area, to.apply(.{ .x = p.x - off.x, .y = p.y - off.y }));
         dvui.Path.stroke(.{ .points = &q }, .{ .thickness = 8 * px, .color = .{ .color = canvas_colours.now.listed.opacity(0.35) } });
         dvui.Path.stroke(.{ .points = &q }, .{ .thickness = 2.5 * px, .color = .{ .color = canvas_colours.now.listed } });
         return;
     }
     const pos = (constrain.featureAt(m, parent, end) orelse return) + if (end.feature.vertical()) off.y else off.x;
-    const line = canvas_select.featureLine(end.feature, pos, box);
+    const line = canvas_select.shownLine(to, off, canvas_select.featureLine(end.feature, pos, box));
     const h: canvas_select.FeatureHit = .{ .end = end, .parent = parent, .p0 = line[0], .p1 = line[1] };
     strokeFeature(area, h, canvas_colours.now.listed.opacity(0.35), 9);
     strokeFeature(area, h, canvas_colours.now.listed, 3);

@@ -91,6 +91,7 @@ Screen points for clicks are device pixels (twice the layout's). Under Xvfb ther
 |---|---|
 | `GRAVEN_SAMPLE=name` | `name.gnf` from `examples/`, `examples/features/` or `examples/starters/` opened as an untitled copy, as it was kept (its tabs too). What each holds: [examples/README.md](examples/README.md), or `graven describe <file>`. No scene is made in code: a new one to look at is a file added to `examples/features/` (made in the GUI, or by a script through the CLI), given its title and description with `graven describe`, compacted and marked read-only |
 | `GRAVEN_TRACK_TURN=deg[,n]` | every track of the document turned so, or only the nth (e.g. with `GRAVEN_SAMPLE=text`) |
+| `GRAVEN_PANEL_TURN=deg` | every panel of the document turned that much (e.g. with `GRAVEN_SAMPLE=pc-keyboard GRAVEN_DEPTH=1`); `GRAVEN_SAVE=file.gnf` then writes it |
 | `GRAVEN_WORK_AREA=x0,y0,x1,y1` | a frame (work area) with that boundary (mm), the canvas's panels moved into it and shown: panels past it flagged as `outside_work_area` problems (e.g. with `GRAVEN_SAMPLE=hp15c` and `0,0,120,150`) |
 | `GRAVEN_DEPTH=1` | the first view opened as a 3D viewport of the canvas (3 from a 2D view opens one beside: panels as solids from their own design, on the canvas's plane; no plan) |
 | `GRAVEN_TILE_DEPTH=mm` | with `GRAVEN_DEPTH`: every tile prototype that height in 3D (`mm!`: their 3D references dropped too, so the height shows; e.g. `GRAVEN_SAMPLE=pc-keyboard GRAVEN_DEPTH=1 'GRAVEN_TILE_DEPTH=6!'`) |

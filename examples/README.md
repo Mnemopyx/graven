@@ -85,6 +85,7 @@ One small document for each thing Graven does, to look at and to test with (`GRA
 | `sketch-fab.gnf` | The sketch panel with its ink and fills as the sources of fabrication layers. |
 | `sketch-texts.gnf` | The sketch panel with its texts in a sheet, a column for each language. |
 | `drawing-panel.gnf` | A sketch holding a drawing, and a plain panel with text to place it on. |
+| `turned.gnf` | A turned panel with text, a figure and a grid on it, a skewed group, a skewed figure and a turned sketch, each by a transform of its own. |
 | `transforms.gnf` | One drawing placed four times on a panel: as made, turned, skewed, and mirrored and stretched. |
 | `faces.gnf` | A plate, a disc and a triangle from one sketch, each a panel. |
 | `faces-open.gnf` | The three panels with the plate's top edge taken away, so its panel is flagged. |

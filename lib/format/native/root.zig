@@ -71,14 +71,17 @@ pub const model_block = "MODL".*;
 /// what they hold, whatever its kind (`model.Geometry`; 2026-12-27).
 /// 11: a panel names the face of its sketch it is on. 12: a panel is a
 /// face with jobs (`model.Face`: filled, holding content, a part), not a
-/// kind of its own (2026-12-27).
-pub const model_version: u16 = 13;
+/// kind of its own (2026-12-27). 13: tracks and placed figures may be in
+/// outlines drawn by hand. 14: panels, shapes, tracks, line art, placed
+/// copies, figures, images and groups each keep a transform (`model.Own`),
+/// and a 3D placement is a gom4z `Transform3` (2026-12-27).
+pub const model_version: u16 = 14;
 /// The oldest version read.
 pub const oldest_model_version: u16 = 7;
 /// The oldest model version a reader must have for this one's files:
 /// raised only by a change older readers would get wrong (they keep what
 /// they do not know and write it back).
-pub const reads_from_model_version: u16 = 13;
+pub const reads_from_model_version: u16 = 14;
 
 pub const Error = Allocator.Error || error{ BadFile, BadChecksum, Truncated, UnknownTag, NoModel, TooNew, TooOld, BadProgram, UnknownAction };
 

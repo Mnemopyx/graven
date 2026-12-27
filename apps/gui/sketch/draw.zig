@@ -114,7 +114,7 @@ pub fn skDrawGeometry(area: dvui.Rect.Physical, it: sketch_session.SkPlace, g: s
         .line, .ray => {
             const l = marks.lineOf(s, g) orelse return;
             // Far enough to cross the whole view.
-            const far = (area.w + area.h) / doc.state.view.ppm * 2 + sketch_pick.skDist(.{ .x = doc.state.view.cx - it.at.x, .y = doc.state.view.cy - it.at.y }, l.p);
+            const far = (area.w + area.h) / doc.state.view.ppm * 2 + sketch_pick.skDist(sketch_session.skLocal(it, .{ .x = doc.state.view.cx, .y = doc.state.view.cy }), l.p);
             const t0: f64 = if (g.kind == .ray) 0 else -far;
             const p0: geom.Point = .{ .x = l.p.x + t0 * l.d.x, .y = l.p.y + t0 * l.d.y };
             const p1: geom.Point = .{ .x = l.p.x + far * l.d.x, .y = l.p.y + far * l.d.y };

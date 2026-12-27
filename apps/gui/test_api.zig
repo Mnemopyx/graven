@@ -46,6 +46,11 @@ const canvas_layers = @import("canvas/layers.zig");
 /// DVUI's testing backend and drive its widgets by tag: the model and
 /// history as they stand.
 pub const testing_api = struct {
+    /// What is chosen.
+    pub fn context() app.Context {
+        return doc.state.context;
+    }
+
     /// A tool's preview or result, or the canvas's layout, is still being
     /// worked out, a save is under way, or a file being read or written.
     pub fn toolBusy() bool {
@@ -449,7 +454,7 @@ pub const testing_api = struct {
     /// A point just inside panel `name`'s left edge, mid-height.
     pub fn panelEdge(name: []const u8) ?dvui.Point.Physical {
         const pi = panelNamed(name) orelse return null;
-        const b = doc.state.model.panels.items[pi].box(doc.state.model.posOf(doc.state.model.panels.items[pi]));
+        const b = doc.state.model.faceBox(pi);
         return toScreen(.{ .x = b.x0 + 0.3 * canvas_tracks.edgeMm(), .y = (b.y0 + b.y1) / 2 });
     }
     pub fn handleCount() usize {
@@ -768,7 +773,7 @@ pub const testing_api = struct {
     /// Grid `gi` of panel `pi`'s point at `col`, `row` on the screen.
     pub fn gridPoint(pi: usize, gi: usize, col: u32, row: u32) ?dvui.Point.Physical {
         const p: Parent = .{ .panel = pi };
-        return toScreen(canvas_select.onSheetPoint(p, doc.state.model.gridPoint(p, gi, @floatFromInt(col), @floatFromInt(row))));
+        return toScreen(canvas_select.inSpace(p, doc.state.model.gridPoint(p, gi, @floatFromInt(col), @floatFromInt(row))));
     }
     /// Cell `r`, `c` of sheet `id` on the screen, in the active view.
     pub fn cellRect(id: layout.model.ObjectId, r: usize, c: usize) ?dvui.Rect.Physical {

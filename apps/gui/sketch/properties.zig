@@ -16,6 +16,7 @@ const app = @import("../main.zig");
 const prompts = @import("../prompts.zig");
 const canvas_tracks = @import("../canvas/tracks.zig");
 const canvas_select = @import("../canvas/select.zig");
+const canvas_transform = @import("../canvas/transform.zig");
 const canvas_pointer = @import("../canvas/pointer.zig");
 const canvas_grids = @import("../canvas/grids.zig");
 const canvas_dims = @import("../canvas/dims.zig");
@@ -862,6 +863,7 @@ pub fn sketchProperties(space: usize, index: usize) void {
     if (it.sketch.analyse(doc.state.gpa, arena.allocator())) |x| {
         app.propText("Constrained", "{s}", .{if (x.fully_constrained) "fully" else "not fully"}, 4);
     } else |_| {}
+    canvas_transform.objectProps(it.view, 9800);
     app.keyButton(@src(), "edit-sketch", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
     // An enclosed sketch may be made a panel (or part) here.
     app.keyButton(@src(), "make-panel", 0, .{ .expand = .horizontal });

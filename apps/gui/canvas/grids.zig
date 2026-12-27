@@ -186,8 +186,7 @@ fn drawArrayConstruction(area: dvui.Rect.Physical, pi: Parent, s: *const skl.Ske
     const colour = if (sel) canvas_colours.now.selected.opacity(0.85) else canvas_colours.now.panel_grid.opacity(0.55);
     const toPx = struct {
         fn f(ar: dvui.Rect.Physical, p0: Parent, o: geom.Point, p: geom.Point) dvui.Point.Physical {
-            const b = sheet_view.onSheet(p0, pointBox(.{ .x = o.x + p.x, .y = o.y + p.y }));
-            return doc.state.view.toPx(ar, .{ .x = b.x0, .y = b.y0 });
+            return doc.state.view.toPx(ar, canvas_select.inSpace(p0, .{ .x = o.x + p.x, .y = o.y + p.y }));
         }
     }.f;
     for (s.geometry.items) |g| {
@@ -216,11 +215,12 @@ fn drawArrayConstruction(area: dvui.Rect.Physical, pi: Parent, s: *const skl.Ske
 /// drawn in short pieces.
 fn gridLine(area: dvui.Rect.Physical, pi: Parent, gi: usize, c0: f64, r0: f64, c1: f64, r1: f64, colour: dvui.Color, px: f32) void {
     const n: usize = if (doc.state.model.gridShape(pi, gi).polar != null) 64 else 1;
-    var prev = sheet_view.onSheet(pi, pointBox(doc.state.model.gridPoint(pi, gi, c0, r0)));
+    const to = doc.state.model.frameIn(pi);
+    var prev = to.apply(doc.state.model.gridPoint(pi, gi, c0, r0));
     for (1..n + 1) |k| {
         const t = @as(f64, @floatFromInt(k)) / @as(f64, @floatFromInt(n));
-        const q = sheet_view.onSheet(pi, pointBox(doc.state.model.gridPoint(pi, gi, c0 + (c1 - c0) * t, r0 + (r1 - r0) * t)));
-        strokeLine(area, .{ .x = prev.x0, .y = prev.y0 }, .{ .x = q.x0, .y = q.y0 }, colour, px);
+        const q = to.apply(doc.state.model.gridPoint(pi, gi, c0 + (c1 - c0) * t, r0 + (r1 - r0) * t));
+        strokeLine(area, prev, q, colour, px);
         prev = q;
     }
 }
@@ -486,17 +486,18 @@ pub fn gridProperties(pi: Parent, gi: usize) !void {
                 st_changed = true;
             }
         }
-        if (canvas_transform.transformProps(st.xf, n + 12, @intCast(si), st.pivot.x != 0 or st.pivot.y != 0)) |xf| {
-            next.xf = xf;
+        if (canvas_transform.transformProps(st.own.xf(), n + 12, @intCast(si), st.own.pivot != null)) |xf| {
+            next.own = st.own.with(xf);
             st_changed = true;
         }
         // Its own transform's pivot, from each instance's centre.
-        if (numberProp("Pivot across, mm", st.pivot.x, -1000, 1000, n + 21)) |v| {
-            next.pivot.x = v;
+        const pivot = st.own.pivot orelse geom.Point{ .x = 0, .y = 0 };
+        if (numberProp("Pivot across, mm", pivot.x, -1000, 1000, n + 21)) |v| {
+            next.own.pivot = .{ .x = v, .y = pivot.y };
             st_changed = true;
         }
-        if (numberProp("Pivot up, mm", st.pivot.y, -1000, 1000, n + 22)) |v| {
-            next.pivot.y = v;
+        if (numberProp("Pivot up, mm", pivot.y, -1000, 1000, n + 22)) |v| {
+            next.own.pivot = .{ .x = pivot.x, .y = v };
             st_changed = true;
         }
         if (st_changed) app.actM(app.mergeKey(.{ "stamp", pi, gi, si }), .setStamp, .{ pi, gi, si, next }) catch {

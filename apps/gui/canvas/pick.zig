@@ -290,7 +290,7 @@ pub fn grabbedPanel() ?usize {
 
 /// Whether worksheet point `at` lies on panel `pi`.
 pub fn panelHolds(pi: usize, at: geom.Point) bool {
-    return contains(doc.state.model.panels.items[pi].box(doc.state.model.posOf(doc.state.model.panels.items[pi])), at);
+    return contains(doc.state.model.panels.items[pi].box(.{ .x = 0, .y = 0 }), doc.state.model.inFace(pi, at));
 }
 
 /// The panel a drag from worksheet point `at` would move: the selected
@@ -300,11 +300,11 @@ pub fn panelHolds(pi: usize, at: geom.Point) bool {
 pub fn panelToMove(at: geom.Point) ?usize {
     switch (doc.state.context) {
         // The canvas itself never moves.
-        .panel => |pi| return if (contains(doc.state.model.panels.items[pi].box(doc.state.model.posOf(doc.state.model.panels.items[pi])), at)) pi else null,
+        .panel => |pi| return if (panelHolds(pi, at)) pi else null,
         .worksheet => {
             var found: ?usize = null;
-            for (doc.state.model.panels.items, 0..) |p, pi| {
-                if (!contains(p.box(doc.state.model.posOf(p)), at)) continue;
+            for (0..doc.state.model.panels.items.len) |pi| {
+                if (!panelHolds(pi, at)) continue;
                 if (found != null) return null;
                 found = pi;
             }
@@ -355,8 +355,7 @@ pub fn pick(at: geom.Point) void {
             if (doc.state.model.spaces.items.len > 0 and !canvas_layers.layerOpen(doc.state.model.spaceOf(i), canvas_layers.panelLayer(i))) continue;
             // Inside its boundary path: a panel made from a sketch is its
             // edge's shape, not its bounding box.
-            const b = doc.state.model.panels.items[i].box(doc.state.model.posOf(doc.state.model.panels.items[i]));
-            if (at.x >= b.x0 and at.x <= b.x1 and at.y >= b.y0 and at.y <= b.y1 and canvas_tracks.insideBoundary(.{ .panel = i }, at)) doc.state.context = .{ .panel = i };
+            if (panelHolds(i, at) and canvas_tracks.insideBoundary(.{ .panel = i }, at)) doc.state.context = .{ .panel = i };
         } else if (!canvas_layers.layerOpen(doc.shown_space, doc.state.model.spaces.items[doc.shown_space].baseLayer())) continue;
         const pl = app.placedOf(pi) orelse continue;
         for (pl.tiles) |t| {

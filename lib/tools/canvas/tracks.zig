@@ -20,7 +20,7 @@ pub const tool: canvas.Tool = .{
 fn make(m: *canvas.Maker, c: canvas.Answers) canvas.Maker.Error!void {
     const t = m.options.tracks;
     const plan = planned(m, c[0].at, c[1].at) orelse return m.refuse("There is nothing to size the tracks to: choose a style or a tile. ");
-    const o = layout.constrain.frameOffset(m.doc, plan.parent);
+    const at = m.doc.inFrame(plan.parent, .{ .x = plan.box.x0, .y = plan.box.y1 });
     // Generated names are identifiers, numbered within the panel or space.
     var buf: [32]u8 = undefined;
     const name = m.doc.freshName(&buf, m.doc.containerOf(plan.parent), if (t.kind == .track) "Track" else if (plan.major == .row) "Column" else "Row");
@@ -33,7 +33,7 @@ fn make(m: *canvas.Maker, c: canvas.Answers) canvas.Maker.Error!void {
     // resized once their tiles show what is needed.
     const r = try m.doOr(.addTracks, .{ plan.parent, .{
         .name = name,
-        .origin = .{ .x = plan.box.x0 - o.x, .y = plan.box.y1 - o.y },
+        .origin = at,
         .major = plan.major,
         .kind = t.kind,
         .prototype = t.prototype,

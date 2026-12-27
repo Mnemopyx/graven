@@ -11,7 +11,7 @@ pub const tool: canvas.Tool = .{
     .check = check,
     .make = make,
     .after = .leave,
-    .example = &.{.{ .at = .{ .x = 5, .y = 5 }, .on = .{ .face = .{ .of = .{ .generated = @fromBackingInt(1) }, .plane = .{ .origin = .{ 5, 5, 2 } } } } }},
+    .example = &.{.{ .at = .{ .x = 5, .y = 5 }, .on = .{ .face = .{ .of = .{ .generated = @fromBackingInt(1) }, .plane = .{ .place = model.standing(.{ 5, 5, 2 }, .{ 1, 0, 0 }, .{ 0, 1, 0 }) } } } }},
 };
 
 /// Whether a sketch can go through what `f` is a face of.
@@ -28,9 +28,7 @@ fn make(m: *canvas.Maker, c: canvas.Answers) canvas.Maker.Error!void {
     if (m.doc.sketchIndex(m.options.sketch) == null) return m.refuse("Draw a sketch first: it is what goes onto the surface. ");
     const p: model.Projection = .{
         .sketch = m.doc.refFor(model.SketchItem, m.options.sketch),
-        .origin = f.plane.origin,
-        .x = f.plane.x,
-        .normal = f.plane.normal(),
+        .plane = f.plane.place,
         .mode = .through,
         .targets = try model.Geometry.slice(m.a, &.{f.of.generated}),
     };

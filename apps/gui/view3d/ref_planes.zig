@@ -75,7 +75,7 @@ pub fn spaceOf(id: ObjectId) ?usize {
 /// chosen, or let go.
 pub fn toggle(si: usize) void {
     if (doc.state.tool != .reference_plane) switch (doc.state.context) {
-        .face => |f| if (chosenFace(si, f)) |a| return canvas_run.choose(.reference_plane, .{ .at = .{ .x = a.plane.origin[0], .y = a.plane.origin[1] }, .on = .{ .face = a } }),
+        .face => |f| if (chosenFace(si, f)) |a| return canvas_run.choose(.reference_plane, .{ .at = .{ .x = a.plane.origin()[0], .y = a.plane.origin()[1] }, .on = .{ .face = a } }),
         else => {},
     };
     canvas_run.toggle(.reference_plane);
@@ -90,7 +90,7 @@ fn chosenFace(si: usize, f: faces.FaceRef) ?tools.canvas.Face {
 }
 
 pub fn planeOf(pl: faces.Plane) RefPlane {
-    return .{ .origin = pl.o, .x = pl.x, .y = v3.unit(v3.cross(pl.n, pl.x)) };
+    return .{ .place = layout.model.standing(pl.o, pl.x, v3.unit(v3.cross(pl.n, pl.x))) };
 }
 
 /// Face `f` of a 3D reference (on its tile): the plane's origin on the
@@ -124,11 +124,11 @@ pub fn rayHit(p: RefPlane, area: dvui.Rect.Physical, cam: camera3d.Cam3d, sp: dv
     const n = p.normal();
     const den = v3.dot(r.d, n);
     if (@abs(den) < 1e-9) return null;
-    const t = v3.dot(v3.sub(p.origin, r.o), n) / den;
+    const t = v3.dot(v3.sub(p.origin(), r.o), n) / den;
     if (t <= 0) return null;
     const q: [3]f64 = .{ r.o[0] + r.d[0] * t, r.o[1] + r.d[1] * t, r.o[2] + r.d[2] * t };
-    const rel = v3.sub(q, p.origin);
-    if (@abs(v3.dot(rel, p.x)) > p.size or @abs(v3.dot(rel, p.y)) > p.size) return null;
+    const rel = v3.sub(q, p.origin());
+    if (@abs(v3.dot(rel, p.x())) > p.size or @abs(v3.dot(rel, p.y())) > p.size) return null;
     return t;
 }
 
@@ -188,7 +188,7 @@ pub fn draw(v: u8, si: usize, area: dvui.Rect.Physical, cam: camera3d.Cam3d) voi
             const sy = [_]f64{ -1, -1, 1, 1 };
             for (&corners, 0..) |*q, k| {
                 var w: [3]f64 = undefined;
-                for (0..3) |j| w[j] = p.origin[j] + (p.x[j] * sx[k] + p.y[j] * sy[k]) * p.size;
+                for (0..3) |j| w[j] = p.origin()[j] + (p.x()[j] * sx[k] + p.y()[j] * sy[k]) * p.size;
                 q.* = P.f(a3, c, ox, oy, w);
             }
             var fill = dvui.Path.Builder.init(a);
@@ -197,15 +197,15 @@ pub fn draw(v: u8, si: usize, area: dvui.Rect.Physical, cam: camera3d.Cam3d) voi
             dvui.Path.stroke(.{ .points = &corners }, .{ .thickness = @as(f32, if (on) 2.5 else 1.5) * sc, .color = .{ .color = edge }, .closed = true });
             if (ghost) return;
             // Its axes, half its side long: x red, y green; its normal grey.
-            const o = P.f(a3, c, ox, oy, p.origin);
+            const o = P.f(a3, c, ox, oy, p.origin());
             const axes = [_]struct { d: [3]f64, col: dvui.Color }{
-                .{ .d = p.x, .col = .{ .r = 0xd6, .g = 0x2d, .b = 0x2d } },
-                .{ .d = p.y, .col = .{ .r = 0x2a, .g = 0xa0, .b = 0x3c } },
+                .{ .d = p.x(), .col = .{ .r = 0xd6, .g = 0x2d, .b = 0x2d } },
+                .{ .d = p.y(), .col = .{ .r = 0x2a, .g = 0xa0, .b = 0x3c } },
                 .{ .d = p.normal(), .col = .{ .r = 0x55, .g = 0x5b, .b = 0x66 } },
             };
             for (axes) |axis| {
                 var tip: [3]f64 = undefined;
-                for (0..3) |j| tip[j] = p.origin[j] + axis.d[j] * p.size * 0.6;
+                for (0..3) |j| tip[j] = p.origin()[j] + axis.d[j] * p.size * 0.6;
                 dvui.Path.stroke(.{ .points = &.{ o, P.f(a3, c, ox, oy, tip) } }, .{ .thickness = 2 * sc, .color = .{ .color = axis.col } });
             }
             var dot = dvui.Path.Builder.init(a);
@@ -230,11 +230,13 @@ pub fn draw(v: u8, si: usize, area: dvui.Rect.Physical, cam: camera3d.Cam3d) voi
 /// normal) = Rz(yaw) Ry(pitch) Rx(roll).
 pub fn anglesOf(p: RefPlane) [3]f64 {
     const n = p.normal();
-    const pitch = std.math.asin(std.math.clamp(-p.x[2], -1.0, 1.0));
+    const x = p.x();
+    const y = p.y();
+    const pitch = std.math.asin(std.math.clamp(-x[2], -1.0, 1.0));
     // Straight up or down: yaw and roll turn about the same axis; all of
     // it put in yaw.
-    if (@abs(p.x[2]) > 1 - 1e-9) return .{ std.math.atan2(-p.y[0], p.y[1]), pitch, 0 };
-    return .{ std.math.atan2(p.x[1], p.x[0]), pitch, std.math.atan2(p.y[2], n[2]) };
+    if (@abs(x[2]) > 1 - 1e-9) return .{ std.math.atan2(-y[0], y[1]), pitch, 0 };
+    return .{ std.math.atan2(x[1], x[0]), pitch, std.math.atan2(y[2], n[2]) };
 }
 
 /// The x and y axes for yaw, pitch and roll (radians).
@@ -270,6 +272,8 @@ pub fn properties(id: ObjectId) void {
     };
     const n = p.normal();
     var next = p;
+    var o = p.origin();
+    var ax: [2][3]f64 = .{ p.x(), p.y() };
     // Placed by numbers (the owner, 2026-12-09): its origin, and its turn
     // as yaw, pitch and roll (about z, then its own y, then its own x;
     // all 0: the space's xy plane).
@@ -281,7 +285,7 @@ pub fn properties(id: ObjectId) void {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = k });
             defer row.deinit();
             app.propName(label);
-            if (accepted.unitNumberField(@src(), p.origin[k], -1e6, 1e6, layout.units.mm, .{ .expand = .horizontal, .id_extra = k })) |v| next.origin[k] = v;
+            if (accepted.unitNumberField(@src(), o[k], -1e6, 1e6, layout.units.mm, .{ .expand = .horizontal, .id_extra = k })) |v| o[k] = v;
         }
         const ang = anglesOf(p);
         var turned = ang;
@@ -294,11 +298,7 @@ pub fn properties(id: ObjectId) void {
             app.propName(label);
             if (accepted.unitNumberField(@src(), clean(ang[k] * deg), -lims[k], lims[k], layout.units.deg, .{ .expand = .horizontal, .id_extra = 3 + k })) |v| turned[k] = v / deg;
         }
-        if (!std.meta.eql(turned, ang)) {
-            const ax = axesOf(turned);
-            next.x = ax[0];
-            next.y = ax[1];
-        }
+        if (!std.meta.eql(turned, ang)) ax = axesOf(turned);
     }
     app.propText("Normal", "{d:.4}, {d:.4}, {d:.4}", .{ clean(n[0]), clean(n[1]), clean(n[2]) }, 4);
     {
@@ -308,7 +308,7 @@ pub fn properties(id: ObjectId) void {
         // How far, not a value it keeps: taken, the field is 0 again.
         accepted.measure_id = "ref-plane.move";
         if (accepted.unitNumberField(@src(), 0, -10000, 10000, layout.units.mm, (dvui.Options{ .gravity_y = 0.5 }).min_sizeM(5, 1))) |by| {
-            for (0..3) |k| next.origin[k] += n[k] * by;
+            for (0..3) |k| o[k] += n[k] * by;
             dvui.focusWidget(null, null, null);
         }
     }
@@ -317,7 +317,7 @@ pub fn properties(id: ObjectId) void {
         defer row.deinit();
         if (words.button(@src(), "Flip", .{}, .{ .gravity_y = 0.5 })) {
             // y turned round: the normal the other way, x kept.
-            next.y = .{ -p.y[0], -p.y[1], -p.y[2] };
+            ax[1] = .{ -ax[1][0], -ax[1][1], -ax[1][2] };
         }
         if (words.button(@src(), "Larger", .{}, .{ .gravity_y = 0.5, .margin = .{ .x = 6 } })) next.size = p.size * 1.5;
         if (words.button(@src(), "Smaller", .{}, .{ .gravity_y = 0.5, .margin = .{ .x = 6 } })) next.size = p.size / 1.5;
@@ -327,7 +327,8 @@ pub fn properties(id: ObjectId) void {
             return;
         }
     }
-    if (!std.meta.eql(next.origin, p.origin) or !std.meta.eql(next.x, p.x) or !std.meta.eql(next.y, p.y) or next.size != p.size) {
+    if (!std.meta.eql(o, p.origin()) or !std.meta.eql(ax, .{ p.x(), p.y() }) or next.size != p.size) {
+        next.place = layout.model.standing(o, ax[0], ax[1]);
         _ = app.act(.setRefPlane, .{ id, next }) catch app.tell("It could not be changed. ");
         return;
     }
@@ -346,7 +347,7 @@ pub fn properties(id: ObjectId) void {
         var buf: [160]u8 = undefined;
         const label = std.fmt.bufPrint(&buf, "Project {s} from it", .{doc.state.model.nameOf(doc.state.model.sketches.items[k])}) catch "Project a sketch from it";
         if (dvui.button(@src(), label, .{}, .{ .margin = .{ .y = 4 } })) {
-            const pr: layout.model.Projection = .{ .sketch = layout.space_list.refTo(layout.model.SketchItem, doc.state.model.sketches.items[k]), .origin = p.origin, .x = p.x, .normal = n, .mode = .through };
+            const pr: layout.model.Projection = .{ .sketch = layout.space_list.refTo(layout.model.SketchItem, doc.state.model.sketches.items[k]), .plane = p.place, .mode = .through };
             _ = app.act(.addProjection, .{ si, pr }) catch app.tell("It could not be projected from there. ");
         }
     } else words.text(@src(), "Draw a sketch to project one from it.", .{}, .{ .color_text = .{ .color = muted } });
@@ -406,7 +407,7 @@ pub fn sectionCurves(a: std.mem.Allocator, id: ObjectId) []const []const geom.Po
     const n = p.normal();
     const one = struct {
         fn f(al: std.mem.Allocator, list: *std.ArrayList([]const geom.Point), s: *occt3d.Solid, off: [3]f64, pl: RefPlane, nn: [3]f64) void {
-            const plane: occt3d.Plane = .{ .o = .{ pl.origin[0] - off[0], pl.origin[1] - off[1], pl.origin[2] - off[2] }, .x = pl.x, .n = nn };
+            const plane: occt3d.Plane = .{ .o = v3.sub(pl.origin(), off), .x = pl.x(), .n = nn };
             for (occt3d.section(al, s, plane, 0.005) catch return) |pts| {
                 const closed = al.alloc(geom.Point, pts.len + 1) catch continue;
                 @memcpy(closed[0..pts.len], pts);
@@ -454,7 +455,7 @@ pub fn projectAsked(how: []const u8) void {
     // external geometry.
     // `plane-props`: the same plane chosen, its Properties shown.
     if (std.mem.eql(u8, how, "plane") or std.mem.eql(u8, how, "plane-props")) {
-        const rp: layout.model.RefPlane = .{ .origin = .{ g.at.x + (b.lo[0] + b.hi[0]) / 2, g.at.y + (b.hi[1] - b.lo[1]) / 2 + 4, (b.lo[2] + b.hi[2]) / 2 }, .x = .{ 0, 1, 0 }, .y = .{ 0, 0, 1 }, .size = 40 };
+        const rp: layout.model.RefPlane = .{ .place = layout.model.standing(.{ g.at.x + (b.lo[0] + b.hi[0]) / 2, g.at.y + (b.hi[1] - b.lo[1]) / 2 + 4, (b.lo[2] + b.hi[2]) / 2 }, .{ 0, 1, 0 }, .{ 0, 0, 1 }), .size = 40 };
         const id = app.act(.addRefPlane, .{ si, rp }) catch return;
         doc.state.context = .{ .ref_plane = id };
         if (std.mem.eql(u8, how, "plane")) pending_section = id;
@@ -533,7 +534,7 @@ fn slotsSamplePoll() void {
                     for (s.mesh.tris[ow.tris[0]..ow.tris[1]]) |t| for (t) |vi| {
                         hi = @max(hi, s.mesh.pos[vi][2]);
                     };
-                    top = hi - f.at[2];
+                    top = hi - f.place.at.in(layout.units.mm)[2];
                 };
                 if (first == null) plane_tile = r.tile;
                 break;
@@ -541,7 +542,7 @@ fn slotsSamplePoll() void {
             else => {},
         };
         const h = top orelse continue;
-        const id = app.act(.addReferencePlane, .{ rid, RefPlane{ .name = "Top", .origin = .{ 0, 0, h } } }) catch continue;
+        const id = app.act(.addReferencePlane, .{ rid, RefPlane{ .name = "Top", .place = layout.model.standing(.{ 0, 0, h }, .{ 1, 0, 0 }, .{ 0, 1, 0 }) } }) catch continue;
         if (first == null) first = id;
         for (m.prototypes.items) |pr| {
             var changed = false;
@@ -654,7 +655,7 @@ pub fn addFacing(index: usize, f: Facing) void {
     for (0..3) |k| o[k] = c[k] + ax.x[k] * um + ay[k] * vm + n[k] * reach;
     const pl = faces.planeAt(o, n);
     const names = [_][]const u8{ "Top", "Front", "Back", "Left", "Right", "Bottom" };
-    const id = app.act(.addReferencePlane, .{ ref.id, RefPlane{ .name = names[@backingInt(f)], .origin = pl.o, .x = pl.x, .y = v3.unit(v3.cross(pl.n, pl.x)), .size = 8 } }) catch {
+    const id = app.act(.addReferencePlane, .{ ref.id, RefPlane{ .name = names[@backingInt(f)], .place = layout.model.standing(pl.o, pl.x, v3.unit(v3.cross(pl.n, pl.x))), .size = 8 } }) catch {
         app.tell("The plane could not be made. ");
         return;
     };

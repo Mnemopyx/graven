@@ -72,6 +72,7 @@ const canvas_dims = @import("dims.zig");
 const canvas_grids = @import("grids.zig");
 const canvas_pointer = @import("pointer.zig");
 const canvas_select = @import("select.zig");
+const canvas_levels = @import("levels.zig");
 const canvas_tracks = @import("tracks.zig");
 const flow_view = @import("../flow/root.zig");
 const sketch_session = @import("../sketch/session.zig");
@@ -146,13 +147,33 @@ pub fn choosePivot() void {
     if (sketch_session.skEdit(.{ .object_pivot = .{ .object = obj, .point = t.pick.point } }) != null) app.tell("Turns about the point clicked (Pivot at center in Properties goes back). ");
 }
 
-/// What on the canvas the Transform tool works on: the object chosen.
-pub fn target() kit.Target {
-    return switch (doc.state.context) {
-        .art => |l| .{ .art = .{ .panel = l.panel, .index = l.index } },
-        .region => |r| .{ .track = .{ .parent = r.parent, .region = r.region } },
-        else => .nothing,
+/// What on the canvas the Transform tool works on: the object chosen
+/// (`.none`: nothing, or something with no transform of its own).
+pub fn target() ObjectId {
+    const id = switch (doc.state.context) {
+        .sketch => |s| if (doc.state.model.sketchView(s.space, s.index) catch null) |v| v.id else return .none,
+        .tile => |t| t,
+        else => |c| canvas_levels.objectOfContext(c) orelse return .none,
     };
+    return if (doc.state.model.turnable(id) != null) id else .none;
+}
+
+/// Object `id`'s transform in its Properties: its fields, its pivot. All
+/// kinds of object have the same.
+pub fn objectProps(id: ObjectId, n: usize) void {
+    const t = doc.state.model.turnable(id) orelse return;
+    const own = t.own.*;
+    const xf = transformProps(own.xf(), n, 0, pivotChosen(id, own)) orelse return;
+    app.actM(app.mergeKey(.{ "transform", id }), .setTransform, .{ id, own.with(xf) }) catch app.tell("That transform cannot be used. ");
+}
+
+/// Whether the point it turns about is one that was chosen. A group's is
+/// kept from when it was first turned: its middle then.
+fn pivotChosen(id: ObjectId, own: layout.model.Own) bool {
+    const p = own.pivot orelse return false;
+    if (doc.state.model.group(id) == null) return true;
+    const c = doc.state.model.groupMiddle(id) orelse return true;
+    return @abs(p.x - c.x) > 1e-6 or @abs(p.y - c.y) > 1e-6;
 }
 
 /// The chosen object's transform, and its pivot on the sheet, if it is one

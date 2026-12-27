@@ -67,9 +67,10 @@ pub const TrackGround = struct {
         };
         // What art on the panel closes.
         var keep: std.ArrayList(place.KeepOut) = .empty;
-        for (m.artIn(parent)) |pa| {
+        for (m.artIn(parent), 0..) |pa, ai| {
             if (pa.wrap == .none or !pa.wrap_tracks) continue;
-            try keep.append(a, try place.KeepOut.of(a, pa.*));
+            const mx = if (parent.panelIndex()) |pi| m.artMapWithin(pi, ai) else pa.matrix();
+            try keep.append(a, try place.KeepOut.of(a, pa.*, mx, pa.boxBy(mx)));
         }
         g.keepouts = keep.items;
         const regions_at = try a.alloc(@import("graven_geom").Point, regions.len);

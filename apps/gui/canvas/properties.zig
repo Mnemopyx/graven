@@ -212,9 +212,7 @@ pub fn artProperties(pi: usize, index: usize) !void {
     const b = pa.box();
     app.propText("Box", "({d:.1}, {d:.1}) to ({d:.1}, {d:.1}) mm", .{ b.x0, b.y0, b.x1, b.y1 }, 2);
     app.propText("Moves", "{s}", .{"arrow keys, 1 mm"}, 3);
-    if (canvas_transform.transformProps(pa.xf, 30, 0, pa.pivot != null)) |xf| app.actM(app.mergeKey(.{ "artTransform", pa.id }), .setArtTransform, .{ pi, index, xf }) catch {
-        app.tell("That transform would flatten it. ");
-    };
+    canvas_transform.objectProps(pa.id, 30);
     var wrap = pa.wrap;
     var clearance = pa.clearance;
     var changed = false;
