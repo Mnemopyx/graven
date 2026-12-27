@@ -32,8 +32,9 @@ fn make(m: *canvas.Maker, c: canvas.Answers) canvas.Maker.Error!void {
     if (!(b.width() > 0)) return m.refuse("Too small to place. ");
     switch (c[0].on) {
         .panel => |id| if (m.doc.panelIndex(id)) |pi| {
-            const o = m.doc.posOf(m.doc.panels.items[pi]);
-            const ai = try m.doOr(.placeFigureOnPanel, .{ pi, fi, .{ .x = b.x0 - o.x, .y = b.y0 - o.y }, b.width() }, "The figure was not placed. ");
+            // As wide as dragged out; on a turned panel, its corner there.
+            const at = m.doc.inFace(pi, .{ .x = b.x0, .y = b.y0 });
+            const ai = try m.doOr(.placeFigureOnPanel, .{ pi, fi, at, b.width() }, "The figure was not placed. ");
             m.choose = .{ .art = .{ .panel = pi, .index = ai } };
             return;
         },

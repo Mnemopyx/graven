@@ -164,9 +164,7 @@ pub fn projectionOn(sketch: ObjectId, f: ProjectionFace, g: layout.model.Generat
     const pl = f.plane(b.lo, b.hi);
     return .{
         .sketch = doc.state.model.refFor(layout.model.SketchItem, sketch),
-        .origin = .{ pl.o[0] + g.at.x, pl.o[1] + g.at.y, pl.o[2] },
-        .x = pl.x,
-        .normal = pl.n,
+        .plane = layout.model.standing(.{ pl.o[0] + g.at.x, pl.o[1] + g.at.y, pl.o[2] }, pl.x, geom.v3.cross(pl.n, pl.x)),
         .mode = mode,
         .depth = if (mode == .follow or mode == .first_hit) layout.model.measure.mm(1) else null,
         .targets = if (mode == .through) (dvui.currentWindow().arena().dupe(Geometry, &.{.by(g.id)}) catch &.{}) else &.{},
@@ -174,7 +172,7 @@ pub fn projectionOn(sketch: ObjectId, f: ProjectionFace, g: layout.model.Generat
 }
 
 fn projectionEql(a: layout.model.Projection, b: layout.model.Projection) bool {
-    return a.sketch.eql(b.sketch) and std.mem.eql(f64, &a.origin, &b.origin) and std.mem.eql(f64, &a.x, &b.x) and std.mem.eql(f64, &a.normal, &b.normal) and
+    return a.sketch.eql(b.sketch) and std.meta.eql(a.plane, b.plane) and
         a.mode == b.mode and std.meta.eql(a.depth, b.depth) and a.raise == b.raise and sameTargets(a.targets, b.targets) and (a.keep == null) == (b.keep == null);
 }
 
@@ -275,11 +273,9 @@ fn projectionRows(id: ObjectId, gc: *const GenCache) void {
             for (ProjectionFace.names, 0..) |fname, k| {
                 const f: ProjectionFace = @fromBackingInt(@intCast(k));
                 const want = projectionOn(refId(p.sketch), f, g, gc, p.mode);
-                const on = std.mem.eql(f64, &want.origin, &p.origin) and std.mem.eql(f64, &want.normal, &p.normal);
+                const on = std.meta.eql(want.plane.at, p.plane.at) and std.meta.eql(want.plane.z, p.plane.z);
                 if (dvui.button(@src(), fname, .{}, small.override(.{ .id_extra = k, .style = if (on) .highlight else .control })) and !on) {
-                    next.origin = want.origin;
-                    next.x = want.x;
-                    next.normal = want.normal;
+                    next.plane = want.plane;
                 }
             }
         }
@@ -527,7 +523,7 @@ fn spaceKey(si: usize) u64 {
     var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
     defer arena.deinit();
     for (sp.projections.items) |p| {
-        for ([_][3]f64{ p.origin, p.x, p.normal }) |v| h.update(std.mem.asBytes(&v));
+        for ([_][3]f64{ p.origin(), p.plane.x.array(), p.normal() }) |v| h.update(std.mem.asBytes(&v));
         const d: f64 = if (p.depth) |x| layout.model.measure.mmOf(x) else std.math.inf(f64);
         h.update(std.mem.asBytes(&d));
         h.update(&.{ @backingInt(p.mode), @intFromBool(p.raise), @intFromBool(p.keep != null) });
@@ -581,7 +577,7 @@ fn projectSpace(si: usize, key: u64) void {
             .single_wall => .single_wall,
             .follow => .follow,
         };
-        const r = occt3d.project(a, @ptrCast(solids.items), chosen, .{ .o = p.origin, .x = p.x, .n = p.normal }, fs, mode, if (p.depth) |x| layout.model.measure.mmOf(x) else std.math.inf(f64), p.raise) catch {
+        const r = occt3d.project(a, @ptrCast(solids.items), chosen, .{ .o = p.origin(), .x = p.plane.x.array(), .n = p.normal() }, fs, mode, if (p.depth) |x| layout.model.measure.mmOf(x) else std.math.inf(f64), p.raise) catch {
             std.log.warn("projection {s} failed", .{doc.state.model.nameOf(p)});
             continue;
         };

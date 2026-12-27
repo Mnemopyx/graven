@@ -73,6 +73,7 @@ const canvas_dims = @import("dims.zig");
 const canvas_grids = @import("grids.zig");
 const canvas_pointer = @import("pointer.zig");
 const canvas_select = @import("select.zig");
+const canvas_transform = @import("transform.zig");
 const canvas_tracks = @import("tracks.zig");
 const flow_view = @import("../flow/root.zig");
 const sketch_session = @import("../sketch/session.zig");
@@ -123,6 +124,7 @@ pub fn groupProperties(id: layout.model.ObjectId) !void {
     app.propText("Members", "{d}", .{g.members.items.len}, 2);
     if (doc.state.model.parentGroup(id)) |p| if (doc.state.model.group(p)) |pg| app.propText("In group", "{s}", .{doc.state.model.nameOf(pg)}, 3);
     app.propText("Moves", "{s}", .{"arrow keys, 1 mm, all together"}, 4);
+    canvas_transform.objectProps(id, 9800);
     app.keyButton(@src(), "ungroup", 0, .{ .margin = .{ .y = 8 } });
     // On a panel: Make tile promotes it (its contents the prototype, its
     // place the first tile).
@@ -285,8 +287,8 @@ pub fn idBox(id: layout.model.ObjectId) geom.Box {
 /// a track's segments.
 fn memberBox(mb: layout.model.Member) geom.Box {
     switch (mb) {
-        .panel => |pi| return doc.state.model.panels.items[pi].box(doc.state.model.posOf(doc.state.model.panels.items[pi])),
-        .art => |l| return sheet_view.onSheet(.{ .panel = l.panel }, doc.state.model.panels.items[l.panel].content.art.items[l.index].box()),
+        .panel => |pi| return doc.state.model.faceBox(pi),
+        .art => |l| return doc.state.model.shownBox(doc.state.model.panels.items[l.panel].content.art.items[l.index].id) orelse .empty,
         .region => |l| {
             var b: geom.Box = .empty;
             if (app.placedOf(l.parent)) |pl| for (pl.tracks) |t| {
@@ -339,7 +341,7 @@ pub fn selectArea(b: geom.Box) void {
     defer inside.deinit(doc.state.gpa);
     for (doc.state.model.panels.items, 0..) |p, pi| {
         if (!app.shownPanel(pi)) continue;
-        if (layout.model.within(p.box(doc.state.model.posOf(p)), b)) inside.append(doc.state.gpa, p.id) catch {};
+        if (layout.model.within(doc.state.model.faceBox(pi), b)) inside.append(doc.state.gpa, p.id) catch {};
     }
     // The content layouts set straight on the shown workspace.
     if (app.shownParent()) |sp| for (0..doc.state.model.regionsIn(sp).len) |i| {
@@ -355,10 +357,11 @@ pub fn selectArea(b: geom.Box) void {
     }
     // Inside one panel: its tracks wholly inside, and the area kept for
     // Make tile.
-    if (doc.selection.items.len == 0) for (doc.state.model.panels.items, 0..) |p, pi| {
-        if (!app.shownPanel(pi) or !layout.model.within(b, p.box(doc.state.model.posOf(p)))) continue;
-        const o = app.panelOrigin(pi);
-        select_area = .{ .panel = pi, .box = .{ .x0 = b.x0 - o.x, .x1 = b.x1 - o.x, .y0 = b.y0 - o.y, .y1 = b.y1 - o.y }, .generation = doc.doc_generation };
+    if (doc.selection.items.len == 0) for (doc.state.model.panels.items, 0..) |_, pi| {
+        if (!app.shownPanel(pi) or !layout.model.within(b, doc.state.model.faceBox(pi))) continue;
+        // In the panel's own frame: on a turned one, the box round it there.
+        const back = doc.state.model.frameIn(.{ .panel = pi }).inverse() orelse continue;
+        select_area = .{ .panel = pi, .box = layout.model.mappedBox(b, back), .generation = doc.doc_generation };
         const par: Parent = .{ .panel = pi };
         for (0..doc.state.model.regionsIn(par).len) |i| {
             const loc: layout.model.Member = .{ .region = .{ .parent = par, .index = i } };

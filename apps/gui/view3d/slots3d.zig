@@ -80,7 +80,7 @@ pub fn tileDecals(a: std.mem.Allocator, m: *const model.Model, placed: *const la
         var box = geom.Box.empty;
         for (regions.items) |r| box = box.join(r.bounds());
         const centre: geom.Point = if (sl.centred) .{ .x = (box.x0 + box.x1) / 2, .y = (box.y0 + box.y1) / 2 } else .{ .x = (pt.face.x0 + pt.face.x1) / 2, .y = (pt.face.y0 + pt.face.y1) / 2 };
-        const t = -std.math.degreesToRadians(so.turn);
+        const t = -std.math.degreesToRadians(so.turn + pt.turned());
         const ct = @cos(t);
         const st = @sin(t);
         var tris: std.ArrayList([3][2]f32) = .empty;
@@ -247,8 +247,8 @@ const Grid = struct {
 };
 
 fn onPlane(p: RefPlane, q: [3]f64) [2]f64 {
-    const d: [3]f64 = .{ q[0] - p.origin[0], q[1] - p.origin[1], q[2] - p.origin[2] };
-    return .{ v3.dot(d, p.x), v3.dot(d, p.y) };
+    const d = v3.sub(q, p.origin());
+    return .{ v3.dot(d, p.x()), v3.dot(d, p.y()) };
 }
 
 /// Decals `ds` projected onto a reference's surface (`pos`, `tris`, in
@@ -290,8 +290,8 @@ fn hit(g: Grid, pos: []const [3]f64, tris: []const [3]u32, n: [3]f64, uv: [2]f32
     const u: f64 = uv[0];
     const v: f64 = uv[1];
     // From a little above the plane (a surface may touch it).
-    var o: [3]f64 = undefined;
-    for (0..3) |k| o[k] = p.origin[k] + u * p.x[k] + v * p.y[k] + n[k] * 0.5;
+    var o = p.origin();
+    for (&o, p.x(), p.y(), n) |*c, x, y, z| c.* += u * x + v * y + z * 0.5;
     const d: [3]f64 = .{ -n[0], -n[1], -n[2] };
     const cell = g.cells[g.at(v, 1) * g.nx + g.at(u, 0)];
     var best: ?f64 = null;

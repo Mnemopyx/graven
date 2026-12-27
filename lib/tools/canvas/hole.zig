@@ -22,8 +22,7 @@ pub const tool: canvas.Tool = .{
 fn make(m: *canvas.Maker, c: canvas.Answers) canvas.Maker.Error!void {
     const pi = panelAt(m, c[0].at) orelse return m.refuse("Holes: click on a panel (a shape is made one with P). ");
     const pn = m.doc.panels.items[pi];
-    const o = m.doc.posOf(pn);
-    const at: canvas.Point = .{ .x = c[0].at.x - o.x, .y = c[0].at.y - o.y };
+    const at = m.doc.inFace(pi, c[0].at);
 
     // More of the holes being made.
     if (m.doc.holeLayer(m.options.holes)) |have| if (have.panel == pi) {
@@ -65,8 +64,9 @@ fn panelAt(m: *canvas.Maker, p: canvas.Point) ?usize {
     var found: ?usize = null;
     for (d.panels.items, 0..) |pn, k| {
         if (!pn.part.on or model.refId(pn.space) != space) continue;
-        const b = pn.box(d.posOf(pn));
-        if (p.x < b.x0 or p.x > b.x1 or p.y < b.y0 or p.y > b.y1) continue;
+        const b = pn.box(.{ .x = 0, .y = 0 });
+        const q = d.inFace(k, p);
+        if (q.x < b.x0 or q.x > b.x1 or q.y < b.y0 or q.y > b.y1) continue;
         if (pn.id == m.options.on) return k;
         found = k;
     }

@@ -63,8 +63,9 @@ fn make(m: *canvas.Maker, c: canvas.Answers) canvas.Maker.Error!void {
         .panel => |id| {
             const pi = m.doc.panelIndex(id) orelse return m.refuse(gone);
             const o = m.doc.posOf(m.doc.panels.items[pi]);
+            const d = m.doc.moveFor(id, by);
             // It may go past the sheet's edge, but keeps a grip on it.
-            _ = try m.do(.movePanel, .{ pi, m.doc.clampOnSheet(pi, .{ .x = o.x + by.x, .y = o.y + by.y }) });
+            _ = try m.do(.movePanel, .{ pi, m.doc.clampOnSheet(pi, .{ .x = o.x + d.x, .y = o.y + d.y }) });
         },
         .generated => |id| {
             const g = m.doc.generatedPtr(id) orelse return m.refuse(gone);
@@ -99,13 +100,16 @@ fn move(m: *canvas.Maker, ids: []const ObjectId, by: Point) canvas.Maker.Error!v
     var at: std.ArrayList(ObjectId) = .empty;
     var boxes: std.ArrayList(Box) = .empty;
     for (ids) |id| {
+        // Seen moved `by`: on a turned face or in a turned group, by that
+        // much back along its turn.
+        const d = m.doc.moveFor(id, by);
         if (m.doc.group(id) != null) {
-            _ = try m.do(.moveGroup, .{ id, by.x, by.y });
+            _ = try m.do(.moveGroup, .{ id, d.x, d.y });
             continue;
         }
         const b = constrain.boxOf(m.doc, id) orelse continue;
         try at.append(m.a, id);
-        try boxes.append(m.a, .{ .x0 = b.x0 + by.x, .x1 = b.x1 + by.x, .y0 = b.y0 + by.y, .y1 = b.y1 + by.y });
+        try boxes.append(m.a, .{ .x0 = b.x0 + d.x, .x1 = b.x1 + d.x, .y0 = b.y0 + d.y, .y1 = b.y1 + d.y });
     }
     if (at.items.len > 0) _ = try m.do(.placeObjects, .{ at.items, boxes.items });
     if (!m.done.canUndo()) return m.refuse("What was dragged is no longer there. ");

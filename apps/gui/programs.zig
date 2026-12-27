@@ -332,7 +332,7 @@ fn centreOnParts(i: usize, pb: [2][3]f32) void {
     };
     const b = best orelse return;
     if (platform.env("GRAVEN_PROGRAM_LOG") != null) std.debug.print("program: bounds {any}, part {any}\n", .{ pb, b });
-    mp.at = .{ (b[0][0] + b[1][0]) / 2 - (pb[0][0] + pb[1][0]) / 2, (b[0][1] + b[1][1]) / 2 - (pb[0][1] + pb[1][1]) / 2, b[0][2] };
+    mp.at = .of(.{ (b[0][0] + b[1][0]) / 2 - (pb[0][0] + pb[1][0]) / 2, (b[0][1] + b[1][1]) / 2 - (pb[0][1] + pb[1][1]) / 2, b[0][2] }, layout.units.mm);
     centre_pending = null;
     app.act(.setMachineProgram, .{ mp.id, mp }) catch {};
     // Views fitted to where it was look again.
@@ -405,9 +405,10 @@ pub fn bounds(plan_id: ObjectId) ?[2][3]f64 {
         const r = derived(k) orelse continue;
         const p = r.program orelse continue;
         const b = p.bounds();
+        const at = mp.at.in(layout.units.mm);
         for (0..3) |c| {
-            lo[c] = @min(lo[c], b[0][c] + mp.at[c]);
-            hi[c] = @max(hi[c], b[1][c] + mp.at[c]);
+            lo[c] = @min(lo[c], b[0][c] + at[c]);
+            hi[c] = @max(hi[c], b[1][c] + at[c]);
         }
         any = true;
     }
@@ -470,6 +471,7 @@ pub fn draw3d(v: u8, area: dvui.Rect.Physical, c: camera3d.Cam3d, plan_id: Objec
     const b = p.bounds();
     const zspan: f32 = @max(1e-3, b[1][2] - b[0][2]);
     const laser = !p.dialect.additive();
+    const at = mp.at.in(layout.units.mm);
     const batch = 8000;
     var bld = dvui.Triangles.Builder.init(ar, 4 * batch, 6 * batch) catch return;
     var quads: usize = 0;
@@ -494,8 +496,8 @@ pub fn draw3d(v: u8, area: dvui.Rect.Physical, c: camera3d.Cam3d, plan_id: Objec
             const f: f32 = @floatCast(where.along);
             for (0..3) |a| to[a] = p.pos[k][a] + (p.pos[k + 1][a] - p.pos[k][a]) * f;
         }
-        const s0 = start orelse S.screen(p.pos[k], mp.at, c, ax, cx, cy);
-        const s1 = S.screen(to, mp.at, c, ax, cx, cy);
+        const s0 = start orelse S.screen(p.pos[k], at, c, ax, cx, cy);
+        const s1 = S.screen(to, at, c, ax, cx, cy);
         const dx = s1.x - s0.x;
         const dy = s1.y - s0.y;
         const len = @sqrt(dx * dx + dy * dy);
@@ -540,11 +542,11 @@ pub fn draw3d(v: u8, area: dvui.Rect.Physical, c: camera3d.Cam3d, plan_id: Objec
         var hp = p.pos[mk + 1];
         const f: f32 = @floatCast(where.along);
         for (0..3) |a| hp[a] = p.pos[mk][a] + (p.pos[mk + 1][a] - p.pos[mk][a]) * f;
-        const h = S.screen(hp, mp.at, c, ax, cx, cy);
+        const h = S.screen(hp, at, c, ax, cx, cy);
         // A travel under way: the line it is going along.
         if (p.kind[mk] == .travel) {
-            const s0 = S.screen(p.pos[mk], mp.at, c, ax, cx, cy);
-            const s1 = S.screen(p.pos[mk + 1], mp.at, c, ax, cx, cy);
+            const s0 = S.screen(p.pos[mk], at, c, ax, cx, cy);
+            const s1 = S.screen(p.pos[mk + 1], at, c, ax, cx, cy);
             dvui.Path.stroke(.{ .points = &.{ s0, s1 } }, .{ .thickness = 1.5 * px, .color = .{ .color = .{ .r = 0x3c, .g = 0x8c, .b = 0xff, .a = 200 } } });
         }
         if (laser) {
@@ -552,7 +554,7 @@ pub fn draw3d(v: u8, area: dvui.Rect.Physical, c: camera3d.Cam3d, plan_id: Objec
             dvui.Path.stroke(.{ .points = &.{ .{ .x = h.x, .y = h.y - 9 * px }, .{ .x = h.x, .y = h.y + 9 * px } } }, .{ .thickness = 1.5 * px, .color = .{ .color = .{ .r = 0xff, .g = 0x30, .b = 0x30 } } });
         } else {
             // A nozzle: a cone above the point it lays at.
-            const up = S.screen(.{ hp[0], hp[1], hp[2] + 6 }, mp.at, c, ax, cx, cy);
+            const up = S.screen(.{ hp[0], hp[1], hp[2] + 6 }, at, c, ax, cx, cy);
             const ux = up.x - h.x;
             const uy = up.y - h.y;
             const ul = @max(1, @sqrt(ux * ux + uy * uy));
@@ -715,8 +717,10 @@ pub fn properties(i: usize) void {
     } else app.propText("Read as", "reading…", .{}, 4);
     app.heading("Where it sits", .{}, 9);
     const labels = [_][]const u8{ "Origin x, mm", "Origin y, mm", "Origin z, mm" };
-    for (labels, 0..) |lab, k| if (canvas_grids.numberProp(lab, mp.at[k], -10000, 10000, 10 + k)) |val| {
-        next.at[k] = val;
+    var at = mp.at.in(layout.units.mm);
+    for (labels, 0..) |lab, k| if (canvas_grids.numberProp(lab, at[k], -10000, 10000, 10 + k)) |val| {
+        at[k] = val;
+        next.at = .of(at, layout.units.mm);
         changed = true;
     };
     app.endSection();

@@ -4723,6 +4723,72 @@ test "an outline drawn by hand: a track's, opened, flagged and made again; what 
     try std.testing.expect(m.regionsIn(here)[ri].outline == null);
 }
 
+test "turned: a panel and a group by Properties and by the Transform tool, picked and dragged where they are shown" {
+    var r = try Run.start(@src());
+    defer r.stop();
+    try r.key(.m, .none);
+    try r.key(.c, .none);
+    try r.frames(3);
+    const m = api.model();
+    const at = struct {
+        fn f(x: f64, y: f64) dvui.Point.Physical {
+            return api.toScreen(.{ .x = x, .y = y }).?;
+        }
+    }.f;
+    const near = struct {
+        fn f(want: f64, got: f64) !void {
+            try std.testing.expectApproxEqAbs(want, got, 0.05);
+        }
+    }.f;
+    // A bar 60 × 10 about (30, 5), a quarter turn: upright there.
+    const pi = try api.act(.addShape, .{ 0, .none, .rect, .{ .x0 = 0, .y0 = 0, .x1 = 60, .y1 = 10 }, 0 });
+    const id = m.panels.items[pi].id;
+    try r.frames(3);
+    try r.select(m.nameOf(m.panels.items[pi]));
+    try r.field("transform.rotate", "90");
+    try r.frames(3);
+    var b = m.shownBox(id).?;
+    try near(25, b.x0);
+    try near(35, b.y1);
+    try std.testing.expectEqual(90, layout.model.measure.degOf(m.panels.items[pi].own.rotate));
+    // Picked where it is shown, not where it was made.
+    try r.clickAt(at(5, 5));
+    try std.testing.expect(api.context() != .panel);
+    try r.clickAt(at(30, 30));
+    try std.testing.expect(api.context() == .panel);
+    // The Transform tool: a quarter turn back about its middle, in steps
+    // of the pointer's own.
+    try r.run("tool.transform");
+    try r.drag(at(30, 25), at(50, 5));
+    try r.frames(4);
+    try near(0, layout.model.measure.degOf(m.panels.items[pi].own.rotate));
+    try r.run("tool.transform");
+    // Two in a group, turned as one: neither is changed.
+    const q = try api.act(.addShape, .{ 0, .none, .rect, .{ .x0 = 0, .y0 = 20, .x1 = 60, .y1 = 30 }, 0 });
+    const g = try api.act(.makeGroup, .{ @as([]const layout.model.ObjectId, &.{ id, m.panels.items[q].id }), @as([]const u8, "Pair") });
+    try r.frames(3);
+    try r.clickAt(at(30, 25));
+    try std.testing.expectEqual(g, api.context().group);
+    try r.field("transform.rotate", "90");
+    try r.frames(3);
+    b = m.shownBox(id).?;
+    try near(35, b.x0);
+    try near(45, b.x1);
+    try near(45, b.y1);
+    // Moved as it is seen.
+    try r.drag(at(40, 20), at(50, 20));
+    try r.frames(4);
+    b = m.shownBox(id).?;
+    try near(45, b.x0);
+    try near(45, b.y1);
+    // Dissolved: nothing moves.
+    try r.press("group.ungroup");
+    try r.frames(3);
+    const c = m.shownBox(id).?;
+    try near(b.x0, c.x0);
+    try near(b.y1, c.y1);
+}
+
 test "files: a part exported self-contained, and its chosen panel as 3MF with its edges rounded" {
     var r = try Run.start(@src());
     defer r.stop();

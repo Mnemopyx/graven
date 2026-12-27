@@ -586,14 +586,14 @@ pub fn edgesPick(f: Feature) void {
     doc.constrain_batch = cb;
     const id = cb.ids[0];
     const parent = constrain.parentOf(&doc.state.model, id) orelse return;
-    const b = canvas_select.offsetBox(constrain.boxOf(&doc.state.model, id) orelse return, constrain.frameOffset(&doc.state.model, parent));
+    const b = constrain.boxOf(&doc.state.model, id) orelse return;
     const p0: geom.Point, const p1: geom.Point = switch (f) {
         .top => .{ .{ .x = b.x0, .y = b.y1 }, .{ .x = b.x1, .y = b.y1 } },
         .bottom => .{ .{ .x = b.x0, .y = b.y0 }, .{ .x = b.x1, .y = b.y0 } },
         .left => .{ .{ .x = b.x0, .y = b.y0 }, .{ .x = b.x0, .y = b.y1 } },
         else => .{ .{ .x = b.x1, .y = b.y0 }, .{ .x = b.x1, .y = b.y1 } },
     };
-    canvas_run.constrainFrom(.{ .end = .{ .object = .by(id), .feature = f }, .parent = parent, .p0 = p0, .p1 = p1 });
+    canvas_run.constrainFrom(.{ .end = .{ .object = .by(id), .feature = f }, .parent = parent, .p0 = canvas_select.inSpace(parent, p0), .p1 = canvas_select.inSpace(parent, p1) });
     app.tell(if (f.vertical()) "Click what their edges keep to: a horizontal line, an edge, a top or bottom. " else "Click what their edges keep to: a vertical line, an edge, a left or right. ");
 }
 

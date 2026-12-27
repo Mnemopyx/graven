@@ -68,7 +68,7 @@ pub fn projectionSample(how: []const u8) void {
     // external geometry.
     // `plane-props`: the same plane chosen, its Properties shown.
     if (std.mem.eql(u8, how, "plane") or std.mem.eql(u8, how, "plane-props")) {
-        const rp: layout.model.RefPlane = .{ .origin = .{ g.at.x + (b.lo[0] + b.hi[0]) / 2, g.at.y + (b.hi[1] - b.lo[1]) / 2 + 4, (b.lo[2] + b.hi[2]) / 2 }, .x = .{ 0, 1, 0 }, .y = .{ 0, 0, 1 }, .size = 40 };
+        const rp: layout.model.RefPlane = .{ .place = layout.model.standing(.{ g.at.x + (b.lo[0] + b.hi[0]) / 2, g.at.y + (b.hi[1] - b.lo[1]) / 2 + 4, (b.lo[2] + b.hi[2]) / 2 }, .{ 0, 1, 0 }, .{ 0, 0, 1 }), .size = 40 };
         const id = app.act(.addRefPlane, .{ si, rp }) catch return;
         doc.state.context = .{ .ref_plane = id };
         if (std.mem.eql(u8, how, "plane")) ref_planes.pending_section = id;
@@ -2040,11 +2040,57 @@ pub fn loadTransformsSample() void {
     for (xfs, 0..) |xf, k| {
         const ai = app.act(.placeFigureOnPanel, .{ pi, fi, geom.Point{ .x = 8 + 30 * @as(f64, @floatFromInt(k)), .y = 20 }, @as(f64, 22) }) catch return;
         m.panels.items[pi].content.art.items[ai].holds = .{ .x = .mid, .y = .mid };
-        _ = app.act(.setArtTransform, .{ pi, ai, xf }) catch {};
+        _ = app.act(.setTransform, .{ m.panels.items[pi].content.art.items[ai].id, .of(xf) }) catch {};
         if (k == 1) chosen = ai;
     }
     doc.state.context = .{ .art = .{ .panel = pi, .index = chosen } };
     doc.state.view.fit = .{ .x0 = -5, .y0 = -5, .x1 = 135, .y1 = 55 };
+}
+
+/// GRAVEN_SAMPLE=turned: transforms that carry what they hold: a panel
+/// turned with its text, figure, grid and hole; a group of two shapes and a
+/// track, turned and skewed whole; a placed figure skewed; a sketch's view
+/// turned. The group is chosen.
+pub fn loadTurnedSample() void {
+    const m = &doc.state.model;
+    const deg = layout.model.measure.deg;
+    const space = doc.shown_space;
+    const layer = m.spaces.items[space].baseLayer();
+    const here: Parent = .{ .space = space };
+    const index = app.act(.addSketchSpace, .{@as([]const u8, "Badge")}) catch return;
+    const ring = app.act(.editSketch, .{ index, layout.model.SketchEdit{ .circle = .{ .c = .{ .x = 0, .y = 0 }, .r = 10 } } }) catch return;
+    const a = app.act(.editSketch, .{ index, layout.model.SketchEdit{ .segment = .{ .a = .{ .x = -6, .y = -6 }, .b = .{ .x = 6, .y = 6 } } } }) catch return;
+    for ([_]u32{ ring, a }) |g| _ = app.act(.setInk, .{ index, g, true }) catch {};
+    const fi = m.sketchFigure(m.sketches.items[index].id) orelse return;
+    const style = app.labelStyle() catch return;
+
+    const pi = app.act(.addShape, .{ space, .none, .rect, geom.Box{ .x0 = 0, .y0 = 0, .x1 = 80, .y1 = 50 }, 6 }) catch return;
+    app.act(.setPanelPromoted, .{ pi, true }) catch return;
+    const on: Parent = .{ .panel = pi };
+    const t = app.act(.addTracks, .{ on, .{ .name = "Text", .origin = .{ .x = 6, .y = 44 }, .style = style, .count = 4, .length = 44.0 / 6.0, .pitch = 6 } }) catch return;
+    app.act(.insertRun, .{ on, t, @as(usize, 0), .{ .style = m.refFor(layout.model.TextStyle, style), .content = "Set as made, then turned whole with its panel." } }) catch {};
+    _ = app.act(.placeFigureOnPanel, .{ pi, fi, geom.Point{ .x = 54, .y = 24 }, @as(f64, 20) }) catch {};
+    _ = app.act(.addGrid, .{ on, geom.Point{ .x = 10, .y = 14 }, .{ .cols = 5, .rows = 2, .pitch_x = layout.model.measure.mm(8), .pitch_y = layout.model.measure.mm(8) } }) catch {};
+    app.act(.setTransform, .{ m.panels.items[pi].id, .{ .rotate = deg(20) } }) catch {};
+
+    var ids: [3]ObjectId = undefined;
+    for (0..2) |k| {
+        const x = 110 + 30 * @as(f64, @floatFromInt(k));
+        const s = app.act(.addShape, .{ space, .none, .round_rect, geom.Box{ .x0 = x, .y0 = 30, .x1 = x + 24, .y1 = 50 }, 6 }) catch return;
+        ids[k] = m.panels.items[s].id;
+    }
+    const words = app.act(.addTracks, .{ here, .{ .name = "Words", .origin = .{ .x = 110, .y = 24 }, .style = style, .count = 1, .length = 9, .pitch = 6 } }) catch return;
+    app.act(.insertRun, .{ here, words, @as(usize, 0), .{ .style = m.refFor(layout.model.TextStyle, style), .content = "Turned as one" } }) catch {};
+    ids[2] = m.regionsIn(here)[words].id;
+    const g = app.act(.makeGroup, .{ @as([]const ObjectId, &ids), @as([]const u8, "Pair") }) catch return;
+    app.act(.setTransform, .{ g, .{ .rotate = deg(-12), .skew_x = deg(15) } }) catch {};
+
+    const f = app.act(.placeFigure, .{ space, fi, geom.Point{ .x = 10, .y = -45 }, @as(f64, 30), layer }) catch return;
+    app.act(.setTransform, .{ m.spaces.items[space].figure_places.items[f].id, .{ .skew_x = deg(25), .scale_y = 0.6 } }) catch {};
+    const v = app.act(.addSketchView, .{ space, index, geom.Point{ .x = 80, .y = -30 } }) catch return;
+    app.act(.setTransform, .{ m.spaces.items[space].sketch_views.items[v].id, .{ .rotate = deg(30), .scale_x = 1.5 } }) catch {};
+    doc.state.context = .{ .group = g };
+    doc.state.view.fit = .{ .x0 = -30, .y0 = -55, .x1 = 185, .y1 = 85 };
 }
 
 /// GRAVEN_SAMPLE=faults: a plate with two arrays of rounded-rectangle
@@ -2197,7 +2243,7 @@ pub fn loadFlowTurned() !void {
     for (0..8) |k| @memcpy(buf[k * words.len ..][0..words.len], words);
     try m.insertRun(p, 0, 0, .{ .style = m.refFor(layout.model.TextStyle, try app.labelStyle()), .content = &buf });
     try doc.hist.snapshot(m);
-    try app.act(.setRegionTransform, .{ p, 0, geom.Transform{ .rotate = std.math.degreesToRadians(15.0) } });
+    try app.act(.setTransform, .{ m.regionsIn(p)[0].id, .{ .rotate = layout.model.measure.deg(15) } });
 }
 
 /// `periods` periods of a sine wave `len` mm long, `amp` mm high either

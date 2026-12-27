@@ -544,7 +544,7 @@ fn eachBoundary(k: anytype) void {
             const pts = a.alloc(geom.Point, 4) catch continue;
             for (corners, pts) |c, *q| {
                 const g = doc.state.model.gridPoint(pi, gi, c[0], c[1]);
-                q.* = .{ .x = g.x + o.x, .y = g.y + o.y };
+                q.* = canvas_select.inSpace(pi, g);
             }
             const bd = Boundary.polygon(a, pts) catch continue;
             k.consider(.{ .grid = .{ .parent = pi, .index = gi } }, bd, false);
@@ -578,7 +578,7 @@ fn eachBoundary(k: anytype) void {
             {
                 const ma = doc.state.model.panels.items[ai].content.art.items[pa.index];
                 if (ma.figure.obj() != null and ma.border.fractions() != null) {
-                    if (ma.borderOutline(a)) |ol| {
+                    if (ma.borderOutline(a, doc.state.model.artMap(ai, pa.index))) |ol| {
                         bd = Boundary.outline(a, ol, tol, o) catch bd;
                     } else |_| {}
                 }
@@ -592,17 +592,19 @@ fn eachBoundary(k: anytype) void {
         // Its edge path when it has one (a sketch made a panel), else its
         // rectangle.
         const edge: ?geom.Region = if (app.placedOf(.{ .panel = pi })) |pl| pl.edge else null;
-        const bd = (if (edge) |e| Boundary.outline(a, e, tol, app.panelOrigin(pi)) else Boundary.box(a, b)) catch continue;
+        const bd = (if (edge) |e| Boundary.outline(a, e, tol, app.panelOrigin(pi)) else mappedBoundary(a, doc.state.model.panels.items[pi].box(.{ .x = 0, .y = 0 }), doc.state.model.frameIn(.{ .panel = pi }))) catch continue;
         k.consider(.{ .panel = .{ .panel = pi, .box = b } }, bd, false);
     }
     // Placed figures: their boundaries.
     if (doc.shown_space < doc.state.model.spaces.items.len) for (doc.state.model.spaces.items[doc.shown_space].figure_places.items, 0..) |fp, fk| {
         if (!canvas_layers.layerOpen(doc.shown_space, doc.state.model.layerOf(doc.shown_space, fp.id))) continue;
-        const b = fp.box(doc.state.model.posOf(fp));
+        const b = doc.state.model.shownBox(fp.id) orelse continue;
+        const map = doc.state.model.shownMap(fp.id) orelse continue;
+        const zero: geom.Point = .{ .x = 0, .y = 0 };
         const bd = (if (fp.border.fractions() != null)
-            Boundary.outline(a, fp.border.outline(a, fp.inkBox(doc.state.model.posOf(fp)), layout.model.measure.mmOf(fp.margin)) catch continue, tol, .{ .x = 0, .y = 0 })
+            Boundary.outline(a, (fp.border.outline(a, fp.inkBox(zero), layout.model.measure.mmOf(fp.margin)) catch continue).transformed(a, map) catch continue, tol, zero)
         else
-            Boundary.box(a, b)) catch continue;
+            mappedBoundary(a, fp.box(zero), map)) catch continue;
         k.consider(.{ .figure_place = .{ .space = doc.shown_space, .index = fk, .box = b } }, bd, false);
     };
     // Construction lines in the shown space (while their layer shows): a
@@ -633,7 +635,7 @@ fn eachBoundary(k: anytype) void {
         // Raster images, by their boxes (an image is its rectangle).
         for (sp.images.items, 0..) |im, ii| {
             if (!canvas_layers.layerOpen(doc.shown_space, doc.state.model.layerOf(doc.shown_space, im.id))) continue;
-            const bd = Boundary.box(a, im.box(doc.state.model.posOf(im))) catch continue;
+            const bd = mappedBoundary(a, im.box(.{ .x = 0, .y = 0 }), doc.state.model.shownMap(im.id) orelse continue) catch continue;
             k.consider(.{ .image = .{ .space = doc.shown_space, .index = ii } }, bd, false);
         }
         // Generated objects, by their boxes seen from above.
@@ -655,6 +657,14 @@ fn eachBoundary(k: anytype) void {
             k.consider(.{ .sketch = .{ .space = doc.shown_space, .index = i } }, bd, false);
         }
     }
+}
+
+/// Box `b` as `map` shows it.
+fn mappedBoundary(a: std.mem.Allocator, b: geom.Box, map: geom.Affine) std.mem.Allocator.Error!Boundary {
+    if (canvas_select.moves(map)) return Boundary.box(a, layout.model.mappedBox(b, map));
+    const pts = try a.alloc(geom.Point, 4);
+    for ([_]geom.Point{ .{ .x = b.x0, .y = b.y0 }, .{ .x = b.x1, .y = b.y0 }, .{ .x = b.x1, .y = b.y1 }, .{ .x = b.x0, .y = b.y1 } }, pts) |c, *q| q.* = map.apply(c);
+    return Boundary.polygon(a, pts);
 }
 
 /// The context a pointed-at object is (what a press on its boundary
@@ -1327,6 +1337,13 @@ pub fn marchingMapped(area: dvui.Rect.Physical, b: geom.Box, m: geom.Affine, col
     marchingQuad(pts, colour, width);
 }
 
+/// Box `b` as `m` shows it, outlined and glowing (what is chosen).
+pub fn guideMapped(area: dvui.Rect.Physical, b: geom.Box, m: geom.Affine, colour: dvui.Color, width: f32) void {
+    const q = mappedBoxPx(area, m, b);
+    app.glowUnder(q[0..4], true, width, colour);
+    dvui.Path.stroke(.{ .points = q[0..4] }, .{ .thickness = width, .color = .{ .color = colour }, .closed = true });
+}
+
 fn marchingQuad(pts: [4]dvui.Point.Physical, colour: dvui.Color, width: f32) void {
     const ns = dvui.windowNaturalScale();
     const dash: f32 = 6 * ns;
@@ -1491,11 +1508,12 @@ pub fn drawTileTracks(area: dvui.Rect.Physical, pi: Parent, t: layout.place.Plac
     }
 }
 
-/// Track `ri`'s transform in `pi` (its turn and its transform), if any.
+/// Track `ri`'s transform in `pi`, with what turns the panel it is on, if
+/// any: its content as made to where it is shown, from the panel's place.
 fn regionMatrix(pi: Parent, ri: usize) ?geom.Affine {
     const regs = doc.state.model.regionsIn(pi);
     if (ri >= regs.len) return null;
-    return regs[ri].matrix(doc.state.model.posOf(regs[ri]));
+    return doc.state.model.regionMap(pi, ri);
 }
 
 /// A closed outline through `pts` (sheet mm), thin, as construction

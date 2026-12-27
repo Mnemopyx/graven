@@ -1869,7 +1869,10 @@ Mnemopyx approved building the model agreed on 20 December ([data-model.md](data
 - **Step 3, built: what reaches past its outline is flagged** (`outside_outline`): ink and text of a panel or shape past its edge, holes and parts wholly off it. At most 4 ms a layout on the samples (release build).
 - **Step 4, built: tracks and placed figures have outlines that can be drawn by hand** ("Draw outline by hand…", "Edit outline…", "Remake outline" in Properties): a sketch opens with the outline as it is, and text is set inside whatever is drawn. Opened, it is flagged and the last one kept; a figure's ink past it is flagged. Model version 13. `GRAVEN_SAMPLE=outlines` (`GRAVEN_FACE_OPEN=1`: the track's outline opened).
 - Mended with it: text too long for a shaped panel was set thousands of rows below it, where the search gave up; it goes on just below.
-- **For the transforms step:** curves stay exact in the model and the file (Mnemopyx, 2026-12-27: "Yes, we make an effort to store exact geometry."): a skewed circle or arc is an ellipse or elliptical arc, a skewed Bézier a Bézier. Segments are made only where a result or an output needs them (machine arcs, offsets of an ellipse), within a tolerance; that step lists which operations and outputs those are.
+- **Step 5, built: panels, shapes, tracks, line art, placed copies, figures, images, sketch views and groups each keep a transform of their own** ([data-model.md](data-model.md), "A transform of their own"): turned, skewed or scaled in Properties or by the Transform tool, with a pivot, and reset. What stands on a turned panel goes with it on the canvas, in 3D, and in exported files and plans. A group carries its members. Model version 14; the examples are saved in it, their SVGs unchanged. `GRAVEN_SAMPLE=turned`; `GRAVEN_PANEL_TURN=deg` turns the panels of any sample.
+- Curves stay exact (Mnemopyx, 2026-12-27: "Yes, we make an effort to store exact geometry."); data-model.md lists the operations and outputs that make segments or fit a curve.
+- gom4z has 2D and 3D transform, vector and point types (Mnemopyx, 2026-12-27); Graven's reference planes and 3D placements are held as them.
+- **Not yet:** a transform on insets, generated objects and canvas tables; a sketch's offset of an ellipse or Bézier.
 
 ## The file format finished (2026-12-27)
 
