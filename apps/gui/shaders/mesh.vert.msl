@@ -29,7 +29,7 @@ struct main0_in
 vertex main0_out main0(main0_in in [[stage_in]], constant View& _19 [[buffer(0)]])
 {
     main0_out out = {};
-    out.gl_Position = _19.clip * float4(in.a_pos, 1.0);
+    out.gl_Position = _19.clip * float4(in.a_pos.xy, in.a_pos.z + (in.a_look.z * _19.shade.y), 1.0);
     if (_19.shade.x > 0.5)
     {
         float3 n = fast::normalize(in.a_normal);

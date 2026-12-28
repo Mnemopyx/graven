@@ -24,6 +24,7 @@ struct main0_in
     float4 a_colour [[attribute(3)]];
     float3 a_n0 [[attribute(4)]];
     float3 a_n1 [[attribute(5)]];
+    float a_lift [[attribute(6)]];
 };
 
 vertex main0_out main0(main0_in in [[stage_in]], constant View& _23 [[buffer(0)]])
@@ -45,27 +46,28 @@ vertex main0_out main0(main0_in in [[stage_in]], constant View& _23 [[buffer(0)]
         out.v_colour = in.a_colour;
         return out;
     }
-    float4 c0 = _23.clip * float4(in.a_p0, 1.0);
-    float4 c1 = _23.clip * float4(in.a_p1, 1.0);
+    float3 up = float3(0.0, 0.0, in.a_lift * _23.forward.w);
+    float4 c0 = _23.clip * float4(in.a_p0 + up, 1.0);
+    float4 c1 = _23.clip * float4(in.a_p1 + up, 1.0);
     float2 px = _23.view.xy * 0.5;
     float2 d = (c1.xy - c0.xy) * px;
     float len = length(d);
-    float2 _106;
+    float2 _121;
     if (len > 9.9999999747524270787835121154785e-07)
     {
-        _106 = d / float2(len);
+        _121 = d / float2(len);
     }
     else
     {
-        _106 = float2(1.0, 0.0);
+        _121 = float2(1.0, 0.0);
     }
-    float2 dir = _106;
+    float2 dir = _121;
     float2 n = float2(-dir.y, dir.x);
     float4 p = mix(c0, c1, float4(in.a_corner.x));
-    float4 _152 = p;
-    float2 _154 = _152.xy + ((((n * in.a_corner.y) + (dir * ((in.a_corner.x * 2.0) - 1.0))) * _23.view.z) / px);
-    p.x = _154.x;
-    p.y = _154.y;
+    float4 _165 = p;
+    float2 _167 = _165.xy + ((((n * in.a_corner.y) + (dir * ((in.a_corner.x * 2.0) - 1.0))) * _23.view.z) / px);
+    p.x = _167.x;
+    p.y = _167.y;
     p.z -= _23.view.w;
     out.gl_Position = p;
     out.v_colour = in.a_colour;

@@ -172,6 +172,10 @@ pub const testing_api = struct {
     pub fn view3dOn() bool {
         return app.vl.views[app.vl.active].solid;
     }
+    /// How many of its plan's operations view `v` shows done (null: all).
+    pub fn planStep(v: u8) ?usize {
+        return @import("sequence.zig").doneIn(v);
+    }
     /// How many windows (splits) the view area has.
     pub fn windowCount() usize {
         var n: usize = 0;

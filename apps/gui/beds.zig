@@ -12,6 +12,7 @@ const app = @import("main.zig");
 const doc = @import("doc.zig");
 const gen_objects = @import("gen_objects.zig");
 const programs = @import("programs.zig");
+const sequence = @import("sequence.zig");
 const props3d = @import("view3d/props.zig");
 const words = @import("words.zig");
 const occt3d = @import("graven_occt3d");
@@ -173,18 +174,23 @@ fn add(props: *props3d.Props, b: geom.Box, z: f64, fits: bool, under: bool) !voi
     try props.line(.{ b.x0, b.y1, top }, .{ b.x0, b.y0, top }, edge);
 }
 
-/// What a view of `ms` first looks at: its parts with the beds they stand
-/// on, where those are not so much bigger that the parts would be lost.
-pub fn framed(all: Beds, ms: occt3d.Mesh) occt3d.Mesh {
+/// What a view of `plan`, built as `ms`, first looks at: its parts and what
+/// sheets they come away from, with the beds they stand on, where those are not so much bigger that the parts would be lost.
+pub fn framed(all: Beds, plan: manufacture.Plan, ms: occt3d.Mesh) occt3d.Mesh {
     var lo: [3]f32 = @splat(std.math.inf(f32));
     var hi: [3]f32 = @splat(-std.math.inf(f32));
     for (ms.pos) |p| for (0..3) |k| {
         lo[k] = @min(lo[k], p[k]);
         hi[k] = @max(hi[k], p[k]);
     };
+    if (sequence.reach(plan)) |r| for (0..3) |k| {
+        lo[k] = @min(lo[k], @as(f32, @floatCast(r[0][k])));
+        hi[k] = @max(hi[k], @as(f32, @floatCast(r[1][k])));
+    };
+    if (!(hi[0] >= lo[0])) return ms;
     const e = all.extent();
-    if (!(hi[0] >= lo[0]) or e.isEmpty()) return ms;
-    if (@max(e.width(), e.height()) > 2.5 * @max(hi[0] - lo[0], hi[1] - lo[1])) return ms;
+    if (e.isEmpty()) return .{ .pos = dvui.currentWindow().arena().dupe([3]f32, &.{ lo, hi }) catch return ms };
+    if (@max(e.width(), e.height()) > 2.5 * @max(hi[0] - lo[0], hi[1] - lo[1])) return .{ .pos = dvui.currentWindow().arena().dupe([3]f32, &.{ lo, hi }) catch return ms };
     const box = dvui.currentWindow().arena().dupe([3]f32, &.{ lo, hi, .{ @floatCast(e.x0), @floatCast(e.y0), 0 }, .{ @floatCast(e.x1), @floatCast(e.y1), 0 } }) catch return ms;
     return .{ .pos = box };
 }

@@ -1965,6 +1965,17 @@ Done as a user would before Mnemopyx's own: a plate with holes and a pocket, fro
 
 **The type table a constant; one way to put types together (2026-12-28, Mnemopyx).** gom4z 68fa328, castle e06aafb, zparades 261bb50. The table is made at compile time and read in place, where it was built by code at each start. gom4z's `Builder` (over plain `TypeDef`s) puts types together step by step and enters all or none, at compile time or at run time; classes from scripts, libraries and files go through the same reader. Checked: the 68 example files dump the same, the tests on examples and saving pass. Next: interfaces as types in the table.
 
+## The manufacturing display: beads, beds, a key, print against design, steps (2026-12-28)
+
+Five improvements offered after the trial run; Mnemopyx: "Proceed through this list."
+
+- **Solid beads** (`view3d/beads.zig`, `shaders/bead.vert`): each move that lays something is a flattened tube as wide and high as it is laid, lit and hidden by depth, on the GPU with the parts; without a GPU, flat strips in the order laid.
+- **The machine's bed** (`beds.zig`, `lib/layout/bed.zig`'s `stand`; drawn by `view3d/props.zig`): each part on the bed of the first machine that works on it, in both of a plan's views; parts one bed does not hold together go on beds side by side; one too large is ringed and said. A program's own bed is used where its file gives one. Pieces laid out on beds stand in 3D too.
+- **Reading a print** (`program_look.zig`, `lib/format/gcode/measures.zig`): the key at the view's left colours by feature, speed, width, or layer time (a laser's by power or speed), says how long each feature takes, and hides or shows each; This layer only; a layer slider at the right. The view's own, not saved.
+- **Print against design** (Design: Differences; `lib/layout/print_compare.zig`, `program_compare.zig`): layer by layer on a 0.1 mm grid, what is laid outside the design (blue) and what of it is left out (red), over 0.25 mm; volumes, the furthest, and the height. Sparse infill is not missing: only a skin's depth in from the outline, and what is open to the air, is looked at. The rehearsed print has none; the same with its upper layers moved 1.2 mm shows them.
+- **Operations as a sequence** (`sequence.zig`, `lib/layout/sheet_cut.zig`): a plan's steps at the foot of its views (Stock, each operation, Finished; PgUp and PgDn, and on the ribbon). What is cut lies in its sheet until it is cut, then comes up out of it, the slugs of its holes left behind. The sheet is drawn 10 mm round its parts: a plan does not say how large it is. A sheet whose pieces are what is wanted (hex tiles) shows them finished, where its 3D view was empty.
+- **Not yet:** a laser's program does not drop its pieces as it closes each cut; tabs are not drawn in 3D; differences are worked out for filament prints only.
+
 ## Overhangs, and which way up a part is printed (2026-12-28)
 
 Mnemopyx: "For FDM, let's recognize unsupported overhangs in 3D geometry and red flag them", and up in the manufacturing view is up on the printer: a panel may be printed with its top on the bed.

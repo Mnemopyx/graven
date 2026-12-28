@@ -11,6 +11,7 @@ layout(location = 2) in vec2 a_corner;
 layout(location = 3) in vec4 a_colour;
 layout(location = 4) in vec3 a_n0;
 layout(location = 5) in vec3 a_n1;
+layout(location = 6) in float a_lift;
 layout(location = 0) out vec4 v_colour;
 layout(set = 1, binding = 0) uniform View {
     mat4 clip;
@@ -24,8 +25,10 @@ void main() {
         v_colour = a_colour;
         return;
     }
-    vec4 c0 = clip * vec4(a_p0, 1.0);
-    vec4 c1 = clip * vec4(a_p1, 1.0);
+    // (What comes away goes up by `forward.w`.)
+    vec3 up = vec3(0.0, 0.0, a_lift * forward.w);
+    vec4 c0 = clip * vec4(a_p0 + up, 1.0);
+    vec4 c1 = clip * vec4(a_p1 + up, 1.0);
     vec2 px = view.xy * 0.5;
     vec2 d = (c1.xy - c0.xy) * px;
     float len = length(d);

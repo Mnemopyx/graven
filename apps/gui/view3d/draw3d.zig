@@ -108,21 +108,24 @@ pub const With = struct {
     box: ?[2][3]f64 = null,
     /// Faces of the mesh seen through, or not at all.
     ghosts: shade3d.Ghosts = .{},
+    /// Triangles that come away, and how far up they are, mm.
+    lifted: []const [2]usize = &.{},
+    lift: f64 = 0,
 };
 
-pub fn drawMesh(view: usize, area: dvui.Rect.Physical, c: camera3d.Cam3d, ms: occt3d.Mesh, owners: []const faces.Owned, with: With) void {
+pub fn drawMesh(view: usize, area: dvui.Rect.Physical, c: camera3d.Cam3d, built: occt3d.Mesh, owners: []const faces.Owned, with: With) void {
     defer camera3d.view_cube.draw(area, c.unsquashed());
-    defer cut_view.drawCut(view, area, c, ms);
+    defer cut_view.drawCut(view, area, c, built);
     defer drawHangs(area, c, with.hangs, with.piece_hangs);
     const ar = dvui.currentWindow().arena();
     const ax = camera3d.camAxes(c);
     // Lit as the camera turned, whatever the heights shown.
     const lights = shade3d.lightsFor(camera3d.camAxes(c.unsquashed()));
     // On SDL GPU: drawn there, with a depth buffer (apps/gui/gpu.zig).
-    if (shade3d.gpuMesh(ms, with.ghosts)) |mesh_box| {
-        var reach = shade3d.boxReach(mesh_box, c.target);
+    if (shade3d.gpuMesh(built, with.ghosts, with.lifted)) |mesh_box| {
+        var reach = shade3d.boxReach(mesh_box, c.target) + with.lift;
         if (with.box) |b| reach = @max(reach, shade3d.boxReach(b, c.target));
-        var scene: gpu.Scene = .{ .mesh = ms.tris.len > 0 };
+        var scene: gpu.Scene = .{ .mesh = built.tris.len > 0, .lift = @floatCast(with.lift) };
         if (with.props) |p| if (!p.isEmpty()) {
             reach = @max(reach, shade3d.boxReach(p.box().?, c.target));
             scene.props = p.upload();
@@ -134,8 +137,16 @@ pub fn drawMesh(view: usize, area: dvui.Rect.Physical, c: camera3d.Cam3d, ms: oc
     }
     if (with.props) |p| p.draw(area, c);
     defer for (with.beads) |b| beads3d.draw(b, area, c);
-    const nrm = shade3d.vertexNormals(view, ms);
-    const occl: ?[]const f32 = if (nrm) |nv| shade3d.meshAo(ms, nv) else null;
+    const nrm = shade3d.vertexNormals(view, built);
+    const occl: ?[]const f32 = if (nrm) |nv| shade3d.meshAo(built, nv) else null;
+    var ms = built;
+    if (with.lift > 0) {
+        const pos = ar.dupe([3]f32, built.pos) catch return;
+        for (with.lifted) |r| for (built.tris[r[0]..@min(r[1], built.tris.len)]) |t| for (t) |vi| {
+            pos[vi][2] = built.pos[vi][2] + @as(f32, @floatCast(with.lift));
+        };
+        ms.pos = pos;
+    }
     const cx = area.x + area.w / 2;
     const cy = area.y + area.h / 2;
     // The parts are prisms (flat tops, upright walls) seen from above, so

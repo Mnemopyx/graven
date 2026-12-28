@@ -4,7 +4,8 @@
 // to the camera (key, fill, headlight) with a small highlight from the
 // key, as the CPU path shades it (`shade` in main.zig): its strength and
 // tightness from the part's gloss, a metal's diffuse dimmed and its
-// highlight in its own colour. `shade.x` 0 leaves the colour as it is.
+// highlight in its own colour. `shade.x` 0 leaves the colour as it is; what
+// comes away (`a_look.z`) goes up by `shade.y`.
 layout(location = 0) in vec3 a_pos;
 layout(location = 1) in vec3 a_normal;
 layout(location = 2) in vec4 a_colour;
@@ -18,7 +19,7 @@ layout(set = 1, binding = 0) uniform View {
     vec4 shade;
 };
 void main() {
-    gl_Position = clip * vec4(a_pos, 1.0);
+    gl_Position = clip * vec4(a_pos.xy, a_pos.z + a_look.z * shade.y, 1.0);
     if (shade.x > 0.5) {
         vec3 n = normalize(a_normal);
         float gloss = a_look.x;

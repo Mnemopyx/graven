@@ -19,12 +19,15 @@ const slots3d = @import("slots3d.zig");
 const jobs = @import("graven_jobs");
 const off_thread = @import("../off_thread.zig");
 const laying = @import("../laying.zig");
+const sequence = @import("../sequence.zig");
 
 /// What a 3D mesh shows: a manufacturing plan's parts as it makes them,
 /// or a canvas's panels in depth (their own design: `fab.depth`), the
 /// space's ID (`.none`: a worksheet's panels).
 pub const MeshSource = union(enum) {
     plan: ObjectId,
+    /// A plan's parts after so many of its operations (`sequence.zig`).
+    stage: struct { plan: ObjectId, done: u32 },
     space: ObjectId,
 
     pub fn eql(x: MeshSource, y: MeshSource) bool {
@@ -53,6 +56,8 @@ const MeshSlot = struct {
     /// is of each piece on them.
     plates: []const geom.Box = &.{},
     piece_hangs: []const PieceHang = &.{},
+    /// The triangles of parts just cut, which come away from their sheet.
+    lifted: []const [2]usize = &.{},
     /// When it was last asked for (`mesh_tick`): the oldest goes first.
     used: u64 = 0,
 
@@ -204,16 +209,17 @@ pub const Made = struct {
     printed: ?struct { body: ?layout.fab.Body, limits: overhang.Limits },
 };
 
-/// Panel `pi` as plan `plan` makes it (`fab.madeBy`).
-pub fn planPart(a: std.mem.Allocator, m: *const layout.model.Model, placed: *const layout.place.Placed, face_table: []const *layout.Face, plan: manufacture.Plan, pi: usize) !Made {
+/// Panel `pi` as plan `plan` makes it (`fab.madeBy`), or as its operations
+/// `done` have by then (null: all; what is printed of it is then not said).
+pub fn planPart(a: std.mem.Allocator, m: *const layout.model.Model, placed: *const layout.place.Placed, face_table: []const *layout.Face, plan: manufacture.Plan, done: ?[]const bool, pi: usize) !Made {
     const fab = layout.fab;
     const id = m.panels.items[pi].id;
     const on = try layout.produce.printing(a, m, plan, id);
     const stands: fab.Standing = if (on) |ops| try fab.standing(a, m, plan, ops, pi, placed, face_table) else .as_designed;
-    const steps = try layout.produce.pcbLook(a, m, plan, pi, placed, try fab.madeBy(a, m, plan, null, pi, placed, face_table));
-    const rounds = fab.madeRounds(a, m, plan, null, pi) catch &.{};
+    const steps = try layout.produce.pcbLook(a, m, plan, pi, placed, try layout.sheet_cut.madeBy(a, m, plan, done, pi, placed, face_table));
+    const rounds = fab.madeRounds(a, m, plan, done, pi) catch &.{};
     const body = try fab.body(a, try stands.steps(a, steps), try stands.rounds(a, rounds));
-    const ops = on orelse return .{ .body = body, .stands = stands, .printed = null };
+    const ops = (if (done == null) on else null) orelse return .{ .body = body, .stands = stands, .printed = null };
     // Another machine's work on it (an engraving, say) comes after.
     var others = false;
     var limits: ?overhang.Limits = null;
@@ -268,6 +274,8 @@ const Build = struct {
     /// each of its operations' plates start (`manufacture_view.platesAt`).
     beds: beds_.Beds = .{},
     plates_at: []const ?Plates = &.{},
+    /// The sheets a stage's parts are cut from.
+    sheets: []const sequence.Sheet = &.{},
 
     const Plates = struct { at: geom.Point, step: f64 };
 
@@ -293,6 +301,7 @@ const Build = struct {
         hangs: std.ArrayList(Hangs) = .empty,
         plates: std.ArrayList(geom.Box) = .empty,
         piece_hangs: std.ArrayList(PieceHang) = .empty,
+        lifted: std.ArrayList([2]usize) = .empty,
         failed: ?[]const u8 = null,
         ms: f64 = 0,
 
@@ -334,9 +343,10 @@ const Build = struct {
                 for (plan.parts) |pt| {
                     try t.at("working out what a plan makes of a part");
                     const pi = m.panelIndex(layout.model.refId(pt.panel)) orelse continue;
-                    try g.panel(pi, planPart(g.s, m, g.placed(pi), face_table, plan, pi) catch continue);
+                    try g.panel(pi, planPart(g.s, m, g.placed(pi), face_table, plan, null, pi) catch continue);
                 }
             },
+            .stage => |st| if (m.planIndex(st.plan)) |pk| try w.stage(t, &g, m.plans.items[pk].*, st.done),
             .space => |sid| {
                 // Every panel in the space (a shape not promoted is a
                 // container only: it has no depth), and the plane under them.
@@ -369,10 +379,14 @@ const Build = struct {
                 return err;
             };
             try r.owned(pt.owner, from, false);
+            if (pt.lifted) try r.lifted.append(a, .{ from, r.mesh.tris.len });
             if (pt.hangs) |h| try w.partHangs(t, r, pt.owner.panel, h, pt.offset, from);
         }
         try t.at("placing the 3D references");
+        const refs_from = r.mesh.tris.len;
         try placeInstances(a, g.instances.items, w.tolerance, t, r);
+        // (What stands on a part goes with it.)
+        if (r.lifted.items.len > 0 and r.mesh.tris.len > refs_from) try r.lifted.append(a, .{ refs_from, r.mesh.tris.len });
         try t.at("placing the generated objects");
         for (w.extras) |ex| {
             const from = r.mesh.tris.len;
@@ -396,13 +410,62 @@ const Build = struct {
             try r.owned(ex.owner, from, false);
             try findHangs(t, r, .{ .object = ex.owner.generated }, .{ .pos = r.mesh.pos, .tris = r.mesh.tris[from..] }, p.limits, stands, .{ ex.at[0], ex.at[1] });
         }
-        if (w.src == .plan) if (m.planIndex(w.src.plan)) |pk| {
-            for (0..m.plans.items[pk].operations.len) |k| try w.bedHangs(t, r, &g, m.plans.items[pk].*, k);
+        const whose: ?ObjectId = switch (w.src) {
+            .plan => |id| id,
+            .stage => |st| st.plan,
+            .space => null,
+        };
+        if (whose) |id| if (m.planIndex(id)) |pk| {
+            const n = m.plans.items[pk].operations.len;
+            for (0..if (w.src == .stage) @min(w.src.stage.done, n) else n) |k| try w.bedHangs(t, r, &g, m.plans.items[pk].*, k);
         };
         if (plane) |pl| {
             const from = r.mesh.tris.len;
             try addPlane(a, pl, &r.mesh);
             try r.owned(.plane, from, false);
+        }
+    }
+
+    /// Plan `plan`'s parts once `done` of its operations are: those cut from
+    /// sheets in them until they are, and coming away as they are.
+    fn stage(w: *Build, t: *jobs.Task, g: *Gather, plan: manufacture.Plan, done: usize) !void {
+        const m = g.m;
+        const mask = try g.s.alloc(bool, plan.operations.len);
+        for (mask, 0..) |*x, k| x.* = k < done;
+        for (plan.parts) |pt| {
+            try t.at("working out what a plan makes of a part");
+            const id = layout.model.refId(pt.panel);
+            const pi = m.panelIndex(id) orelse continue;
+            const cut = layout.sheet_cut.cutBy(m, plan, id);
+            if (cut) |c| if (done <= c.op) continue;
+            const made = planPart(g.s, m, g.placed(pi), g.face_table, plan, mask, pi) catch continue;
+            if (made.body.slabs.len == 0) continue;
+            const from = g.parts.items.len;
+            try g.panel(pi, made);
+            if (cut) |c| if (c.op + 1 == done) for (g.parts.items[from..]) |*x| {
+                x.lifted = true;
+            };
+        }
+        for (w.sheets) |sh| {
+            if (done > sh.op + 1) continue;
+            try t.at("working out the sheet parts are cut from");
+            const before = try g.s.dupe(bool, mask);
+            before[sh.op] = false;
+            var parts: std.ArrayList(layout.sheet_cut.Part) = .empty;
+            for (sh.parts) |id| {
+                const pi = m.panelIndex(id) orelse continue;
+                const at = m.posOf(m.panels.items[pi].*);
+                const by = g.beds.by(id);
+                try parts.append(g.s, .{
+                    .at = .{ .x = at.x + by.x, .y = at.y + by.y },
+                    .cut = layout.sheet_cut.cutSteps(g.s, m, plan, layout.sheet_cut.cutBy(m, plan, id) orelse continue, pi, g.placed(pi), g.face_table) catch continue,
+                    .before = layout.fab.madeBy(g.s, m, plan, before, pi, g.placed(pi), g.face_table) catch continue,
+                });
+            }
+            const steps = layout.sheet_cut.sheet(g.s, sh.box, parts.items, done == sh.op + 1) catch continue;
+            if (steps.len == 0) continue;
+            const body = layout.fab.body(g.s, steps, &.{}) catch continue;
+            try g.parts.append(g.s, .{ .body = try g.simple(body), .offset = .{ 0, 0 }, .owner = .{ .sheet = sh.op } });
         }
     }
 
@@ -567,7 +630,7 @@ const Gather = struct {
     refs: []const plan_files.Ref,
     tolerance: f64,
     beds: beds_.Beds,
-    parts: std.ArrayList(struct { body: layout.fab.Body, offset: [2]f64, owner: faces.Owner, hangs: ?Printed = null }) = .empty,
+    parts: std.ArrayList(struct { body: layout.fab.Body, offset: [2]f64, owner: faces.Owner, hangs: ?Printed = null, lifted: bool = false }) = .empty,
     instances: std.ArrayList(RefInstance) = .empty,
 
     /// What to look over for overhangs of a part.
@@ -583,19 +646,15 @@ const Gather = struct {
         return own;
     }
 
-    /// Panel `pi`, as `made`, simplified for viewing, with the 3D
-    /// references its tiles carry.
-    fn panel(g: *Gather, pi: usize, made: Made) !void {
-        const exact = made.body;
-        // For viewing: each region simplified to the tolerance, shared edges
-        // alike (geom.simplify); OCCT then sweeps and meshes far fewer edges.
-        // Not the body where edges are rounded or a hole's cones are cut (the
-        // colour they are of, `layout.fab.bodyColour`): a fillet runs along
-        // exact curves, and along a chain of short chords it is slow and
-        // fragile; a cone ends where its hole's wall is.
+    /// `exact` for viewing: each region simplified to the tolerance, shared
+    /// edges alike (geom.simplify); OCCT then sweeps and meshes far fewer
+    /// edges. Not the body where edges are rounded or a hole's cones are cut
+    /// (the colour they are of, `layout.fab.bodyColour`): a fillet runs along
+    /// exact curves, and along a chain of short chords it is slow and
+    /// fragile; a cone ends where its hole's wall is.
+    fn simple(g: *Gather, exact: layout.fab.Body) !layout.fab.Body {
         const body: ?[]const u8 = if (exact.rounds.len + exact.cones.len > 0) layout.fab.bodyColour(exact.slabs) else null;
         const slabs = try g.s.alloc(layout.fab.Slab, exact.slabs.len);
-        var top: f64 = 0;
         for (exact.slabs, slabs) |sl, *d| {
             const regs = try g.s.alloc(layout.fab.Region, sl.regions.len);
             for (sl.regions, regs) |r, *dr| {
@@ -603,12 +662,19 @@ const Gather = struct {
                 dr.* = .{ .colour = try g.colour(r.colour), .outline = if (keep) r.outline else geom.simplify.outline(g.s, r.outline, g.tolerance) catch r.outline };
             }
             d.* = .{ .z0 = sl.z0, .z1 = sl.z1, .regions = regs };
-            top = @max(top, sl.z1);
         }
+        return .{ .slabs = slabs, .cones = exact.cones, .rounds = exact.rounds };
+    }
+
+    /// Panel `pi`, as `made`, simplified for viewing, with the 3D
+    /// references its tiles carry.
+    fn panel(g: *Gather, pi: usize, made: Made) !void {
+        var top: f64 = 0;
+        for (made.body.slabs) |sl| top = @max(top, sl.z1);
         const pn = g.m.panels.items[pi].*;
         const by = g.beds.by(pn.id);
         const o: geom.Point = .{ .x = g.m.posOf(pn).x + by.x, .y = g.m.posOf(pn).y + by.y };
-        try g.parts.append(g.s, .{ .body = .{ .slabs = slabs, .cones = exact.cones, .rounds = exact.rounds }, .offset = .{ o.x, o.y }, .owner = .{ .panel = pn.id }, .hangs = if (made.printed) |p| .{ .body = p.body, .limits = p.limits, .stands = made.stands } else null });
+        try g.parts.append(g.s, .{ .body = try g.simple(made.body), .offset = .{ o.x, o.y }, .owner = .{ .panel = pn.id }, .hangs = if (made.printed) |p| .{ .body = p.body, .limits = p.limits, .stands = made.stands } else null });
         // Lying on its top, it carries nothing there.
         if (made.stands.over) return;
         // Its tiles' (their prototypes' solids for their sizes), each
@@ -935,7 +1001,7 @@ fn collect() void {
     };
     const used = if (sl.src != null and sl.src.?.eql(r.src)) sl.used else mesh_tick;
     sl.clear();
-    sl.* = .{ .arena = r.arena, .src = r.src, .mesh = r.mesh, .rev = r.rev, .gen = r.gen, .ms = r.ms, .failed = r.failed, .used = used, .owners = r.owners.items, .frames = r.frames.items, .hangs = r.hangs.items, .plates = r.plates.items, .piece_hangs = r.piece_hangs.items };
+    sl.* = .{ .arena = r.arena, .src = r.src, .mesh = r.mesh, .rev = r.rev, .gen = r.gen, .ms = r.ms, .failed = r.failed, .used = used, .owners = r.owners.items, .frames = r.frames.items, .hangs = r.hangs.items, .plates = r.plates.items, .piece_hangs = r.piece_hangs.items, .lifted = r.lifted.items };
     if (r.src == .plan) app.refreshProblems();
 }
 
@@ -969,14 +1035,22 @@ fn start(src: MeshSource, tolerance: f64) !void {
     var around: geom.Box = .empty;
     var beds: beds_.Beds = .{};
     var plates_at: std.ArrayList(?Build.Plates) = .empty;
-    if (src == .plan) if (m.planIndex(src.plan)) |k| {
+    var sheets: []const sequence.Sheet = &.{};
+    const whose: ?ObjectId = switch (src) {
+        .plan => |id| id,
+        .stage => |st| st.plan,
+        .space => null,
+    };
+    if (whose) |id| if (m.planIndex(id)) |k| {
+        if (src == .stage) sheets = try sequence.sheets(a, m.plans.items[k].*);
         const plan = m.plans.items[k].*;
         beds = beds_.of(plan);
         beds = .{ .moved = try a.dupe(@TypeOf(beds.moved[0]), beds.moved) };
         for (0..plan.operations.len) |i| try plates_at.append(a, if (manufacture_view.platesAt(plan, i)) |p| .{ .at = p.at, .step = p.step } else null);
     };
     switch (src) {
-        .plan => |id| if (m.planIndex(id)) |k| for (m.plans.items[k].operations) |op| {
+        .plan, .stage => if (m.planIndex(whose.?)) |k| for (m.plans.items[k].operations, 0..) |op, i| {
+            if (src == .stage and i >= src.stage.done) break;
             const limits = limitsOf(m, op) orelse continue;
             for (op.objects) |o| {
                 const g = m.generatedPtr(layout.model.refId(o.object)) orelse continue;
@@ -1006,7 +1080,7 @@ fn start(src: MeshSource, tolerance: f64) !void {
     const refs = try manufacture_view.bedRefs(a);
     if (lane == null) lane = .init(off_thread.host());
     // (All of it the lane's from here on, whether or not it can be posted.)
-    const work: Build = .{ .arena = arena, .src = src, .rev = m.revision, .gen = doc.doc_generation, .tolerance = tolerance, .laid = doc.state.laid.?.hold(), .refs = refs, .extras = extras.items, .around = around, .beds = beds, .plates_at = plates_at.items };
+    const work: Build = .{ .arena = arena, .src = src, .rev = m.revision, .gen = doc.doc_generation, .tolerance = tolerance, .laid = doc.state.laid.?.hold(), .refs = refs, .extras = extras.items, .around = around, .beds = beds, .plates_at = plates_at.items, .sheets = sheets };
     arena = .init(std.heap.c_allocator);
     _ = try lane.?.post(work);
     building = .{ .src = src, .gen = doc.doc_generation };

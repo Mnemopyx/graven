@@ -227,8 +227,8 @@ pub const Ghosts = struct {
 
 /// The mesh uploaded to the GPU (again when it or the display correction
 /// changed): three vertices a triangle, each with its face's normal and
-/// its corrected colour. Its bounds; null where the GPU does not draw 3D.
-pub fn gpuMesh(ms: occt3d.Mesh, ghosts: Ghosts) ?[2][3]f64 {
+/// its corrected colour, those of `lifted` marked to go up. Its bounds; null where the GPU does not draw 3D.
+pub fn gpuMesh(ms: occt3d.Mesh, ghosts: Ghosts, lifted: []const [2]usize) ?[2][3]f64 {
     if (!gpu.meshesOnGpu()) return null;
     var h = std.hash.Wyhash.init(doc.doc_generation);
     h.update(std.mem.asBytes(&display.get()));
@@ -271,7 +271,7 @@ pub fn gpuMesh(ms: occt3d.Mesh, ghosts: Ghosts) ?[2][3]f64 {
                     const vn: [3]f32 = if (smooth) |sn| sn[vi] else .{ @floatCast(n[0]), @floatCast(n[1]), @floatCast(n[2]) };
                     const dim = if (occl) |oc| scaled(fixed, aoFactor(oc[vi])) else fixed;
                     const lk = ms.colour[k].look;
-                    verts[3 * at + j] = .{ .pos = p, .normal = vn, .colour = .{ dim.r, dim.g, dim.b, alpha }, .look = .{ @intFromFloat(@round(255 * std.math.clamp(lk.gloss, 0, 1))), @intFromFloat(@round(255 * std.math.clamp(lk.metallic, 0, 1))), 0, 0 } };
+                    verts[3 * at + j] = .{ .pos = p, .normal = vn, .colour = .{ dim.r, dim.g, dim.b, alpha }, .look = .{ @intFromFloat(@round(255 * std.math.clamp(lk.gloss, 0, 1))), @intFromFloat(@round(255 * std.math.clamp(lk.metallic, 0, 1))), if (goes(lifted, k)) 255 else 0, 0 } };
                 }
                 at += 1;
             }
@@ -282,6 +282,11 @@ pub fn gpuMesh(ms: occt3d.Mesh, ghosts: Ghosts) ?[2][3]f64 {
         // top it sits in), the colours already show the edge: no line.
         const vcol = ar.alloc([4]u8, ms.pos.len) catch return null;
         @memset(vcol, .{ 0, 0, 0, 255 });
+        const vlift = ar.alloc(f32, ms.pos.len) catch return null;
+        @memset(vlift, 0);
+        for (lifted) |r| for (ms.tris[r[0]..@min(r[1], ms.tris.len)]) |t| for (t) |vi| {
+            vlift[vi] = 1;
+        };
         const Spot = struct { colour: [4]u8, mixed: bool };
         var spots: std.AutoHashMapUnmanaged([3]i32, Spot) = .empty;
         for (ms.tris, 0..) |t, k| for (t) |vi| {
@@ -347,7 +352,7 @@ pub fn gpuMesh(ms: occt3d.Mesh, ghosts: Ghosts) ?[2][3]f64 {
             const k = kept;
             kept += 1;
             const ec = Line.colour(vcol[cd.a]);
-            for (corners, 0..) |cn, j| everts[6 * k + j] = .{ .p0 = ms.pos[cd.a], .p1 = ms.pos[cd.b], .corner = cn, .colour = ec, .n0 = cd.n0, .n1 = cd.n1 };
+            for (corners, 0..) |cn, j| everts[6 * k + j] = .{ .p0 = ms.pos[cd.a], .p1 = ms.pos[cd.b], .corner = cn, .colour = ec, .n0 = cd.n0, .n1 = cd.n1, .lift = vlift[cd.a] };
         }
         for (ms.edges) |e| {
             if (vcol[e[0]][3] == 0) continue;
@@ -357,12 +362,18 @@ pub fn gpuMesh(ms: occt3d.Mesh, ghosts: Ghosts) ?[2][3]f64 {
             const k = kept;
             kept += 1;
             const ec = Line.colour(vcol[e[0]]);
-            for (corners, 0..) |cn, j| everts[6 * k + j] = .{ .p0 = ms.pos[e[0]], .p1 = ms.pos[e[1]], .corner = cn, .colour = ec };
+            for (corners, 0..) |cn, j| everts[6 * k + j] = .{ .p0 = ms.pos[e[0]], .p1 = ms.pos[e[1]], .corner = cn, .colour = ec, .lift = vlift[e[0]] };
         }
         if (!gpu.uploadMesh(key, verts[0 .. 3 * at], everts[0 .. 6 * kept], clear_from)) return null;
         gpu_mesh_box = if (at > 0) .{ lo, hi } else .{ .{ 0, 0, 0 }, .{ 0, 0, 0 } };
     }
     return gpu_mesh_box;
+}
+
+/// Whether triangle `k` is of `runs`.
+fn goes(runs: []const [2]usize, k: usize) bool {
+    for (runs) |r| if (k >= r[0] and k < r[1]) return true;
+    return false;
 }
 
 /// A position to a ten-thousandth of a millimetre, to find where parts meet.

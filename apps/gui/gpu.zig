@@ -97,7 +97,8 @@ pub const MeshVertex = extern struct {
     /// nodes kept apart at creases).
     normal: [3]f32,
     colour: [4]u8,
-    /// Its part's finish (`FabColour.look`), 0..255: gloss, metallic.
+    /// Its part's finish (`FabColour.look`), 0..255: gloss, metallic; then
+    /// 255 where it goes up with what comes away (`Scene.lift`).
     look: [4]u8 = .{ 89, 0, 0, 0 },
 };
 
@@ -113,6 +114,8 @@ pub const EdgeVertex = extern struct {
     colour: [4]u8,
     n0: [3]f32 = .{ 0, 0, 0 },
     n1: [3]f32 = .{ 0, 0, 0 },
+    /// 1: it goes up with what comes away (`Scene.lift`).
+    lift: f32 = 0,
 };
 
 /// A move a machine program makes, drawn solid (`shaders/bead.vert`): its
@@ -143,6 +146,8 @@ pub const Scene = struct {
     /// Whether the mesh uploaded is drawn.
     mesh: bool = true,
     beads: []const BeadDraw = &.{},
+    /// How far up what comes away is, mm.
+    lift: f32 = 0,
     /// Whether what `uploadProps` holds is drawn.
     props: bool = false,
 };
@@ -355,6 +360,7 @@ fn setup(dev: *c3.SDL_GPUDevice) ?State {
         .{ .location = 3, .buffer_slot = 0, .format = c3.SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, .offset = @offsetOf(EdgeVertex, "colour") },
         .{ .location = 4, .buffer_slot = 0, .format = c3.SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, .offset = @offsetOf(EdgeVertex, "n0") },
         .{ .location = 5, .buffer_slot = 0, .format = c3.SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, .offset = @offsetOf(EdgeVertex, "n1") },
+        .{ .location = 6, .buffer_slot = 0, .format = c3.SDL_GPU_VERTEXELEMENTFORMAT_FLOAT, .offset = @offsetOf(EdgeVertex, "lift") },
     };
     var pe = pi;
     pe.vertex_shader = es;
@@ -640,7 +646,7 @@ pub fn drawMesh(slot: usize, area: dvui.Rect.Physical, cam: Camera, scene: Scene
             return .{ @floatCast(v[0]), @floatCast(v[1]), @floatCast(v[2]), 0 };
         }
     }.f;
-    var u: Uniforms = .{ .clip = undefined, .key = l4(cam.lights[0]), .fill = l4(cam.lights[1]), .head = l4(cam.lights[2]), .shade = .{ 1, 0, 0, 0 } };
+    var u: Uniforms = .{ .clip = undefined, .key = l4(cam.lights[0]), .fill = l4(cam.lights[1]), .head = l4(cam.lights[2]), .shade = .{ 1, scene.lift, 0, 0 } };
     // Column-major, as GLSL reads it.
     for (0..4) |col| {
         for (0..3) |row| u.clip[col * 4 + row] = @floatCast(rows[row][col]);
@@ -705,7 +711,8 @@ pub fn drawMesh(slot: usize, area: dvui.Rect.Physical, cam: Camera, scene: Scene
         // Pulled forward by about a pixel's worth of depth, at least a
         // hundredth of a millimetre.
         const pull: f32 = @floatCast(sz * @max(0.01, 1.5 / cam.ppm));
-        const eu: EdgeUniforms = .{ .clip = u.clip, .view = .{ @floatFromInt(w), @floatFromInt(h), cam.edge_half_px, pull }, .forward = l4(cam.forward orelse ax[2]) };
+        var eu: EdgeUniforms = .{ .clip = u.clip, .view = .{ @floatFromInt(w), @floatFromInt(h), cam.edge_half_px, pull }, .forward = l4(cam.forward orelse ax[2]) };
+        eu.forward[3] = scene.lift;
         if (mesh) d.draw(s.edge_pipeline, s.ebuf, 0, s.ecount, std.mem.asBytes(&eu));
         if (props) d.draw(s.edge_pipeline, s.prop_lines.buf, 0, s.prop_lines.count, std.mem.asBytes(&eu));
     }

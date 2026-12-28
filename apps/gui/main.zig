@@ -125,6 +125,7 @@ const sketch_tools = @import("sketch/tools.zig");
 const part_design = @import("view3d/part_design.zig");
 const refs3d = @import("refs3d.zig");
 pub const programs = @import("programs.zig");
+const sequence = @import("sequence.zig");
 const figure_props = @import("figure_props.zig");
 const tile_sketch = @import("tile_sketch.zig");
 const sketch_pick = @import("sketch/pick.zig");
@@ -3626,6 +3627,7 @@ pub fn meshExportName() []const u8 {
     const m = &doc.state.model;
     const stem: []const u8 = switch (meshExportSource()) {
         .plan => |id| if (m.planIndex(id)) |k| m.plans.items[k].name else "3d-view",
+        .stage => "3d-view",
         .space => if (doc.file_path) |fp| std.fs.path.stem(fp) else "3d-view",
     };
     const dir = exportDir();
@@ -3683,7 +3685,7 @@ const MeshFile = struct {
                     if (refId(pt.panel) == pn.id) break true;
                 } else false;
                 if (!makes) continue;
-                break :blk (mesh_jobs.planPart(a, m, placed, faces, p, pi) catch continue).body;
+                break :blk (mesh_jobs.planPart(a, m, placed, faces, p, null, pi) catch continue).body;
             } else blk: {
                 if (refId(pn.space) != w.src.space or !pn.part.on) continue;
                 const steps = layout.fab.depth(a, m, pi, placed, faces) catch continue;
@@ -4961,7 +4963,7 @@ fn contextValid(c: Context) bool {
             .model => |id| m.placedModelPtr(id) != null,
             .reference => |r| m.reference3dIndex(r.reference) != null and m.tileIndex(r.tile) != null,
             .piece => |id| m.tileIndex(id) != null,
-            .plane => true,
+            .plane, .sheet => true,
         },
         .ref_plane => |id| m.refPlanePtr(id) != null,
         .grid => |g| m.hasParent(g.parent) and g.index < m.gridsIn(g.parent).len,
@@ -11738,7 +11740,7 @@ const handlers_sketch = [_]ButtonHandler{
 };
 
 /// The buttons' effects (an unknown action fails the build), by area.
-const button_handlers = handlers_shell ++ flow_view.edit.handlers ++ handlers_sketch ++ canvas_handlers.handlers_canvas ++ sheet_view.handlers_sheet ++ manufacture_view.handlers_manufacture ++ programs.handlers ++ settings_view.handlers;
+const button_handlers = handlers_shell ++ flow_view.edit.handlers ++ handlers_sketch ++ canvas_handlers.handlers_canvas ++ sheet_view.handlers_sheet ++ manufacture_view.handlers_manufacture ++ programs.handlers ++ sequence.handlers ++ settings_view.handlers;
 
 /// The context panel (a grid's or an instance's too), if any.
 pub fn contextPanel() ?usize {

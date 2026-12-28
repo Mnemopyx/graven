@@ -37,6 +37,8 @@ pub const Owner = union(enum) {
     reference: struct { reference: ObjectId, tile: ObjectId },
     /// A 3D piece laid out on a bed, by its tile.
     piece: ObjectId,
+    /// The sheet a plan cuts parts from (`sheet_cut`), by its operation.
+    sheet: usize,
     /// The canvas's plane under everything.
     plane,
 };
@@ -66,7 +68,7 @@ pub const Filter = struct {
             .panel => f.panels,
             .generated => f.generated,
             .reference, .model, .piece => f.references,
-            .plane => f.plane,
+            .plane, .sheet => f.plane,
         };
     }
 };
@@ -542,6 +544,7 @@ pub fn ownerName(buf: []u8, o: Owner) []const u8 {
         .model => |id| if (m.placedModelPtr(id)) |pm| std.fmt.bufPrint(buf, "Placed 3D model {s}", .{doc.state.model.nameOf(pm)}) catch "Placed 3D model" else "A placed 3D model no longer there",
         .piece => "A piece on a bed",
         .plane => "The canvas's plane",
+        .sheet => "The sheet parts are cut from",
     };
 }
 

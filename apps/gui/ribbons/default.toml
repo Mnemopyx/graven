@@ -56,6 +56,7 @@ plan = [
     "plan.add-an-operation", "|",
     "plan.checks.check-this-plan", "plan.checks.clear-results", "|",
     "plan.write-files-for-this-plan", "|",
+    "plan.step-back", "plan.step-on", "|",
     "+playback",
 ]
 
@@ -518,6 +519,12 @@ icon = "delete_prototype"
 
 [tile."plan.write-files-for-this-plan"]
 entypo = "save"
+
+[tile."plan.step-back"]
+entypo = "chevron_thin_left"
+
+[tile."plan.step-on"]
+entypo = "chevron_thin_right"
 
 [tile."program.to-start"]
 entypo = "controller_jump_to_start"

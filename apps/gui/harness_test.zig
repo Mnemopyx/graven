@@ -815,6 +815,18 @@ test "a manufacturing plan made in the GUI: parts of materials, operations in or
     try r.run("view.depth");
     try r.frames(2);
     try std.testing.expect(api.view3dOn());
+    // Back through its operations to the stock, and on again, by its keys
+    // and by a step itself (Mnemopyx, 2026-12-28).
+    const v = api.activeIndex();
+    try std.testing.expectEqual(null, api.planStep(v));
+    for ([_]usize{ 2, 1, 0, 0 }) |want| {
+        try r.press("plan.step-back");
+        try std.testing.expectEqual(want, api.planStep(v));
+    }
+    try r.press("plan.step-on");
+    try std.testing.expectEqual(1, api.planStep(v));
+    try r.press("plan.step.finished");
+    try std.testing.expectEqual(null, api.planStep(v));
     // Plan 1 stays the one exported.
     try std.testing.expectEqual(m.plans.items[0].id, layout.model.refId(m.active_plan));
     try saveAs(&r, scratch ++ "/hp15c-plans.gnf");
