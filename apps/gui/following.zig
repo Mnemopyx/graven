@@ -54,7 +54,7 @@ fn filter(k: usize) !links.Use {
         for (kinds, &filters) |*x, *o| o.* = try x.make(&filter_types, std.heap.page_allocator);
         filters_made = true;
     }
-    return .{ .obj = filters[k], .kind = &kinds[k] };
+    return links.Use.of(&filter_types, filters[k]) orelse error.NotAFilter;
 }
 
 pub fn choice() usize {
@@ -75,11 +75,11 @@ pub fn settings(buf: *[4]Setting) []Setting {
     if (chosen >= kinds.len) return buf[0..0];
     const use = filter(chosen) catch return buf[0..0];
     var n: usize = 0;
-    const c = filter_types.get(use.obj.type).?.type.class;
+    const c = filter_types.get(use.filter.obj.type).?.type.class;
     for (filter_types.get(c.part).?.type.@"struct".fields) |f| {
         const t = filter_types.get(f.type).?;
         if (t.type != .int or t.size != 8 or n == buf.len) continue;
-        buf[n] = .{ .name = f.name, .value = @ptrCast(@alignCast(use.obj.bytes() + c.part_offset + f.offset)) };
+        buf[n] = .{ .name = f.name, .value = @ptrCast(@alignCast(use.filter.obj.bytes() + c.part_offset + f.offset)) };
         n += 1;
     }
     return buf[0..n];

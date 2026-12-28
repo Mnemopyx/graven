@@ -268,7 +268,7 @@ fn scalarOf(t: TypeId) bool {
     if (t == t_id or isString(t)) return true;
     if (listItem(t) != null or sliceItem(t) != null or derefKind(t) != .none) return false;
     return switch (info(t).type) {
-        .void, .bool, .int, .float, .@"enum", .pointer, .@"opaque", .ref, .namespace, .signature, .function => true,
+        .void, .bool, .int, .float, .@"enum", .pointer, .@"opaque", .ref, .namespace, .interface, .signature, .function => true,
         .optional => |o| isScalar(o.child),
         .array => |a| a.len <= 4 and isScalar(a.child) or isByte(a.child),
         .@"struct" => |s| blk: {
@@ -425,7 +425,7 @@ fn mayHold(t: TypeId) bool {
     if (isString(t) or skipped(t)) return false;
     if (listItem(t) != null or sliceItem(t) != null or derefKind(t) == .data) return true;
     return switch (info(t).type) {
-        .void, .bool, .int, .float, .@"enum", .pointer, .@"opaque", .ref, .namespace => false,
+        .void, .bool, .int, .float, .@"enum", .pointer, .@"opaque", .ref, .namespace, .interface => false,
         else => true,
     };
 }
@@ -485,7 +485,7 @@ fn mayHoldHeap(t: TypeId) bool {
     if (skipped(t)) return false;
     if (isString(t) or listItem(t) != null or sliceItem(t) != null or derefKind(t) == .data) return true;
     return switch (info(t).type) {
-        .void, .bool, .int, .float, .@"enum", .pointer, .@"opaque", .ref, .namespace => false,
+        .void, .bool, .int, .float, .@"enum", .pointer, .@"opaque", .ref, .namespace, .interface => false,
         else => true,
     };
 }
