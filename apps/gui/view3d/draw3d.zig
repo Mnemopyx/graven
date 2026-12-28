@@ -372,7 +372,10 @@ pub fn canvasDepth(v: u8) void {
         } else if (doc.state.tool == .project_plane) {
             const name = if (project_tool.projSketch()) |k| doc.state.model.nameOf(doc.state.model.sketches.items[k]) else "";
             cap.addText(words.fmt("Project plane onto surface: click a face; {s} goes on the plane touching it there. Drag turns; 5 or Esc stops.", .{name}), .{ .color_text = .{ .color = canvas_colours.now.name } });
-        } else cap.addText(words.fmt("In depth: {d} triangles, {d:.0} ms{s}. Drag turns, Shift-drag moves, wheel zooms; 3: the 2D view.", .{ ms.tris.len, slot.?.ms, if (mesh_jobs.meshBuilding(src)) " (updating)" else "" }), .{ .color_text = .{ .color = canvas_colours.now.name } });
+        } else {
+            if (describeUnrounded(ms)) |t| cap.addText(words.fmt("{s} ", .{t}), .{ .color_text = .{ .color = canvas_colours.now.problem } });
+            cap.addText(words.fmt("In depth: {d} triangles, {d:.0} ms{s}. Drag turns, Shift-drag moves, wheel zooms; 3: the 2D view.", .{ ms.tris.len, slot.?.ms, if (mesh_jobs.meshBuilding(src)) " (updating)" else "" }), .{ .color_text = .{ .color = canvas_colours.now.name } });
+        }
     } else if (mesh_jobs.anyBuilding()) {
         cap.addText(i18n.text("Giving the canvas depth…"), .{ .color_text = .{ .color = canvas_colours.now.name } });
     } else cap.addText(words.fmt("No depth: {s}.", .{(if (slot) |sl| sl.failed else null) orelse "the panels are still being laid out"}), .{ .color_text = .{ .color = canvas_colours.now.problem } });
@@ -382,4 +385,11 @@ pub fn canvasDepth(v: u8) void {
 fn cancels(e: *dvui.Event) bool {
     const inv = keymap.match1(e, kmode("canvas")) orelse return false;
     return inv.action == kact("canvas.tool.cancel");
+}
+
+/// What a view of `ms` says when a fillet or chamfer of it could not be
+/// made: the part is shown, and exported, with those edges square.
+pub fn describeUnrounded(ms: anytype) ?[]const u8 {
+    if (ms.unrounded == 0) return null;
+    return i18n.text("A fillet or chamfer could not be made: its edges are left square. Try a smaller size, or look for a pad that hangs over a hole or pocket.");
 }

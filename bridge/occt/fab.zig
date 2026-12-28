@@ -30,6 +30,8 @@ pub const Result = struct {
     /// Faces OCCT would not sweep, rounds it would not make: skipped, each
     /// told as the block tells it.
     skipped: []const []const u8,
+    /// How many of those are rounds: edges left square.
+    unrounded: usize = 0,
 
     pub fn deinit(r: Result, gpa: Allocator) void {
         for (r.parts) |*p| p.solid.deinit();
@@ -102,7 +104,11 @@ pub fn buildUntil(gpa: Allocator, a: Allocator, body: layout.fab.Body, opts: Opt
     };
     const t_build = clock.lap();
     var skipped: std.ArrayList([]const u8) = .empty;
-    for (b.skips()) |f| try skipped.append(a, try std.fmt.allocPrint(a, "{f}", .{f}));
+    var unrounded: usize = 0;
+    for (b.skips()) |f| {
+        try skipped.append(a, try std.fmt.allocPrint(a, "{f}", .{f}));
+        if (f.kind == .round_at) unrounded += 1;
+    }
     var parts: std.ArrayList(Part) = .empty;
     errdefer {
         for (parts.items) |*p| p.solid.deinit();
@@ -123,7 +129,7 @@ pub fn buildUntil(gpa: Allocator, a: Allocator, body: layout.fab.Body, opts: Opt
         try parts.append(gpa, .{ .colour = p.colour, .solid = sh.clone(), .volume = v, .expected = p.expected, .valid = ok, .hash = b.hashOf(p.solid) });
     }
     if (opts.trace) std.debug.print("    {d} slabs, {d} operations built in {d:.0} ms, checked in {d:.0} ms\n", .{ body.slabs.len, b.program().len, t_build, clock.lap() });
-    return .{ .parts = try parts.toOwnedSlice(gpa), .skipped = skipped.items };
+    return .{ .parts = try parts.toOwnedSlice(gpa), .skipped = skipped.items, .unrounded = unrounded };
 }
 
 /// How finely rounded edges are meshed for 3MF beside the tolerance:

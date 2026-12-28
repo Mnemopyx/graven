@@ -28,6 +28,8 @@ pub const Mesh = struct {
     /// Faces OCCT would not sweep (simplified too far: a stroke's sides
     /// crossing), left out.
     skipped: usize = 0,
+    /// Fillets and chamfers OCCT would not make: their edges are square.
+    unrounded: usize = 0,
     /// The solids it was meshed from, each where it stands (moved by
     /// `at`, mm, in x and y), kept for exact work on what is shown
     /// (sections). The holder frees them (`freeSolids`).
@@ -80,7 +82,7 @@ pub fn meshBody(gpa: Allocator, a: Allocator, body: layout.fab.Body, offset: [2]
         }
         for (0..m.edges.len / 2) |i| try edges.append(a, .{ base + m.edges[2 * i], base + m.edges[2 * i + 1] });
     }
-    into.* = .{ .pos = pos.items, .tris = tris.items, .colour = colour.items, .edges = edges.items, .skipped = into.skipped + built.skipped.len, .solids = kept.items };
+    into.* = .{ .pos = pos.items, .tris = tris.items, .colour = colour.items, .edges = edges.items, .skipped = into.skipped + built.skipped.len - built.unrounded, .unrounded = into.unrounded + built.unrounded, .solids = kept.items };
 }
 
 /// A part's mesh, where it was made (OCCT's arrays, copied).

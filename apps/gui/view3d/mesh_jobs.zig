@@ -954,7 +954,7 @@ fn placeInstances(a: std.mem.Allocator, instances: []const RefInstance, toleranc
         for (rm.edges) |e| try edges.append(a, .{ base + e[0], base + e[1] });
     }
     ref_missing.store(missing, .release);
-    into.* = .{ .pos = pos.items, .tris = tris.items, .colour = colour.items, .edges = edges.items, .skipped = into.skipped, .solids = into.solids };
+    into.* = .{ .pos = pos.items, .tris = tris.items, .colour = colour.items, .edges = edges.items, .skipped = into.skipped, .unrounded = into.unrounded, .solids = into.solids };
 }
 
 /// Reference file `path` as Graven finds it: relative to the document's
@@ -1138,7 +1138,7 @@ pub fn appendMesh(a: std.mem.Allocator, ms: occt3d.Mesh, at: [2]f32, into: *occt
     const edges = try a.alloc([2]u32, into.edges.len + ms.edges.len);
     @memcpy(edges[0..into.edges.len], into.edges);
     for (edges[into.edges.len..], ms.edges) |*d, e| d.* = .{ e[0] + base, e[1] + base };
-    into.* = .{ .pos = pos, .tris = tris, .colour = colour, .edges = edges, .skipped = into.skipped, .solids = into.solids };
+    into.* = .{ .pos = pos, .tris = tris, .colour = colour, .edges = edges, .skipped = into.skipped, .unrounded = into.unrounded, .solids = into.solids };
 }
 
 /// The canvas's plane, the corners `pl`, just under the parts' feet,
@@ -1153,7 +1153,7 @@ fn addPlane(a: std.mem.Allocator, pl: [2][2]f64, into: *occt3d.Mesh) !void {
     const pos = try std.mem.concat(a, [3]f32, &.{ into.pos, &.{ .{ x0, y0, z }, .{ x1, y0, z }, .{ x1, y1, z }, .{ x0, y1, z } } });
     const tris = try std.mem.concat(a, [3]u32, &.{ into.tris, &.{ .{ base, base + 1, base + 2 }, .{ base, base + 2, base + 3 } } });
     const colour = try std.mem.concat(a, layout.model.FabColour, &.{ into.colour, &.{ canvas_plane, canvas_plane } });
-    into.* = .{ .pos = pos, .tris = tris, .colour = colour, .edges = into.edges, .skipped = into.skipped, .solids = into.solids };
+    into.* = .{ .pos = pos, .tris = tris, .colour = colour, .edges = into.edges, .skipped = into.skipped, .unrounded = into.unrounded, .solids = into.solids };
 }
 
 const canvas_plane: layout.model.FabColour = .{ .name = "Canvas", .color = .{ .r = 0xc9, .g = 0xcc, .b = 0xcf } };

@@ -1455,6 +1455,7 @@ pub fn manufactureView(v: u8) void {
             else {
                 if (hangsText(slot.?.hangs)) |t| cap3.addText(words.fmt("{s} ", .{t}), .{ .color_text = .{ .color = canvas_colours.now.problem } });
                 if (beds.describeTrouble(plan)) |t| cap3.addText(words.fmt("{s} ", .{t}), .{ .color_text = .{ .color = canvas_colours.now.problem } });
+                if (draw3d.describeUnrounded(ms)) |t| cap3.addText(words.fmt("{s} ", .{t}), .{ .color_text = .{ .color = canvas_colours.now.problem } });
                 cap3.addText(words.fmt("{s} as made{s}. Drag turns, Shift-drag moves, wheel zooms; 3: from above.", .{ plan.name, if (ms.skipped > 0) " (faces too thin to show left out)" else "" }), .{ .color_text = .{ .color = canvas_colours.now.name } });
             }
         } else if (mesh_jobs.anyBuilding()) {

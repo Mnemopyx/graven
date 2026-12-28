@@ -3,7 +3,7 @@
 //! developer mode is on, so testers meet only what is expected to work.
 //!
 //! One table, `unfinished`, names what is hidden: action names and
-//! interface element ids, as prefixes (`tool.pocket` covers the action
+//! interface element ids, as prefixes (`sketch.connect` covers the action
 //! and its button; `canvas.flow.case-picker` a whole mode's actions). An
 //! entry is hidden everywhere it would show: its menu items, ribbon keys
 //! and buttons are not drawn, its key bindings match nothing, its action
@@ -27,11 +27,6 @@ pub const Entry = struct {
 /// What is unfinished. Confirmed with the owner before a feature moves in
 /// or out.
 pub const unfinished = [_]Entry{
-    // Part Design on the canvas: pad (E), pocket (D, Shift+D).
-    .{ .prefix = "tool.pad", .what = "Part Design: pad" },
-    .{ .prefix = "tool.pocket", .what = "Part Design: pocket" },
-    .{ .prefix = "tool.hole", .what = "Part Design: holes" },
-    .{ .prefix = "tool.round-edges", .what = "Part Design: fillet and chamfer" },
     // Choosing cases in a flow (Ctrl+Space).
     .{ .prefix = "canvas.flow.choose-case", .what = "Case picker" },
     .{ .prefix = "canvas.flow.case-picker", .what = "Case picker" },
@@ -78,14 +73,15 @@ pub fn hidden(name: []const u8) bool {
 }
 
 test "unfinished names" {
-    try std.testing.expect(unfinishedName("tool.pad"));
+    // Part Design too (Mnemopyx, 2026-12-28).
+    for ([_][]const u8{ "tool.pad", "tool.pocket", "tool.hole", "tool.round-edges" }) |n| try std.testing.expect(!unfinishedName(n));
     // The canvas in depth (3) is finished enough (the owner, 2026-12-07).
     try std.testing.expect(!unfinishedName("menu.view.depth"));
     try std.testing.expect(unfinishedName("canvas.flow.case-picker.pick"));
     try std.testing.expect(unfinishedName("caption.connect#2"));
-    try std.testing.expect(!unfinishedName("tool.padding"));
+    try std.testing.expect(!unfinishedName("sketch.divided"));
     try std.testing.expect(!unfinishedName("view.zoom-fit"));
     on = true;
     defer on = false;
-    try std.testing.expect(!hidden("tool.pad"));
+    try std.testing.expect(!hidden("sketch.divide"));
 }
