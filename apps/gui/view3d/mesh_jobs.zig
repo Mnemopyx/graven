@@ -58,19 +58,56 @@ const MeshSlot = struct {
     }
 };
 
-/// What a filament printer would lay on air making a part of a plan
-/// (`layout.overhang`), the part as it stands on the bed.
+/// What a filament printer would lay on air making something of a plan's
+/// (`layout.overhang`), as it stands on the bed.
 pub const Hangs = struct {
-    panel: ObjectId,
-    /// Largest first; where they are in the view's mesh.
+    of: Of,
+    /// Largest first; where they are in the view's mesh (a bed's piece's:
+    /// in its own frame, as `produce.BedPiece` has it).
     places: []const overhang.Place,
     stands: layout.fab.Standing,
-    /// Where the part is on the canvas (the mesh's offset).
+    /// Where it is on the canvas (the mesh's offset).
     at: [2]f64,
     /// Those of it the other way up, seen from above, mm²; null: not
     /// worked out, as there are none this way.
     other_area: ?f64 = null,
 
+    /// What is printed.
+    pub const Of = union(enum) {
+        /// A part, by its panel.
+        part: ObjectId,
+        /// A generated object.
+        object: ObjectId,
+        /// A 3D piece laid out on a bed, all its copies alike.
+        piece: Piece,
+    };
+
+    pub const Piece = struct {
+        /// The operation whose bed it is on.
+        op: usize,
+        /// Its first copy's name.
+        name: []const u8,
+        /// Its copies on the plates.
+        tiles: []const layout.model.TileId,
+    };
+
+    /// The part or generated object it is of.
+    pub fn id(h: Hangs) ?ObjectId {
+        return switch (h.of) {
+            .part, .object => |x| x,
+            .piece => null,
+        };
+    }
+
+    /// How many places are printed on air, each copy's.
+    pub fn count(h: Hangs) usize {
+        return h.places.len * switch (h.of) {
+            .part, .object => 1,
+            .piece => |p| p.tiles.len,
+        };
+    }
+
+    /// Those of one of them, mm².
     pub fn area(h: Hangs) f64 {
         var sum: f64 = 0;
         for (h.places) |p| sum += p.area;
@@ -82,7 +119,7 @@ pub const Hangs = struct {
         return if (h.other_area) |o| o < 0.5 * h.area() else false;
     }
 
-    /// Place `p`'s box on the panel, as designed.
+    /// Place `p`'s box on the panel or object, as designed.
     pub fn designBox(h: Hangs, p: overhang.Place) geom.Box {
         const m = h.stands.map();
         return geom.Box.empty
@@ -219,7 +256,13 @@ const Build = struct {
     /// What they and the placed 3D models cover.
     around: geom.Box = .empty,
 
-    const Extra = struct { mesh: occt3d.Mesh, at: [2]f32, owner: faces.Owner };
+    const Extra = struct {
+        mesh: occt3d.Mesh,
+        at: [2]f32,
+        owner: faces.Owner,
+        /// Where a plan prints it: by which settings, on which side.
+        printed: ?struct { limits: overhang.Limits, bed: manufacture.BedSide } = null,
+    };
 
     pub const name = "3D view";
 
@@ -309,16 +352,36 @@ const Build = struct {
                 return err;
             };
             try r.owned(pt.owner, from, false);
-            if (pt.hangs) |h| try w.findHangs(t, r, pt.owner.panel, h, pt.offset, from);
+            if (pt.hangs) |h| try w.partHangs(t, r, pt.owner.panel, h, pt.offset, from);
         }
         try t.at("placing the 3D references");
         try placeInstances(a, g.instances.items, w.tolerance, t, r);
         try t.at("placing the generated objects");
         for (w.extras) |ex| {
             const from = r.mesh.tris.len;
-            try appendMesh(a, ex.mesh, ex.at, &r.mesh);
+            const p = ex.printed orelse {
+                try appendMesh(a, ex.mesh, ex.at, &r.mesh);
+                try r.owned(ex.owner, from, false);
+                continue;
+            };
+            const stands: layout.fab.Standing = .ofMesh(ex.mesh.pos, p.bed);
+            var stood = ex.mesh;
+            stood.pos = try stands.points(g.s, ex.mesh.pos);
+            // (Colours of its own by name: a cut plane slices it as a part,
+            // not as the canvas's object, `app.isGenerated`.)
+            const colour = try g.s.alloc(layout.model.FabColour, ex.mesh.colour.len);
+            for (colour, ex.mesh.colour, 0..) |*d, c, i| {
+                d.* = c;
+                d.name = if (i > 0 and ex.mesh.colour[i - 1].name.ptr == c.name.ptr) colour[i - 1].name else try a.dupe(u8, c.name);
+            }
+            stood.colour = colour;
+            try appendMesh(a, stood, ex.at, &r.mesh);
             try r.owned(ex.owner, from, false);
+            try findHangs(t, r, .{ .object = ex.owner.generated }, .{ .pos = r.mesh.pos, .tris = r.mesh.tris[from..] }, p.limits, stands, .{ ex.at[0], ex.at[1] });
         }
+        if (w.src == .plan) if (m.planIndex(w.src.plan)) |pk| {
+            for (0..m.plans.items[pk].operations.len) |k| try w.bedHangs(t, r, &g, m.plans.items[pk].*, k);
+        };
         if (plane) |pl| {
             const from = r.mesh.tris.len;
             try addPlane(a, pl, &r.mesh);
@@ -328,9 +391,7 @@ const Build = struct {
 
     /// Finds what would be printed on air of part `panel`: the triangles of
     /// `r`'s mesh from `from` on, or `h.body` meshed by itself.
-    fn findHangs(w: *Build, t: *jobs.Task, r: *Result, panel: ObjectId, h: Gather.Printed, at: [2]f64, from: usize) !void {
-        try t.at("looking for overhangs");
-        const a = r.arena.allocator();
+    fn partHangs(w: *Build, t: *jobs.Task, r: *Result, panel: ObjectId, h: Gather.Printed, at: [2]f64, from: usize) !void {
         var scratch: std.heap.ArenaAllocator = .init(std.heap.c_allocator);
         defer scratch.deinit();
         const s = scratch.allocator();
@@ -345,18 +406,72 @@ const Build = struct {
             };
             mesh = .{ .pos = own.pos, .tris = own.tris };
         }
+        try findHangs(t, r, .{ .part = panel }, mesh, h.limits, h.stands, at);
+    }
+
+    /// The same of the 3D pieces operation `k` of `plan` lays out on its
+    /// bed: once for each shape, however many copies there are.
+    fn bedHangs(w: *Build, t: *jobs.Task, r: *Result, g: *Gather, plan: manufacture.Plan, k: usize) !void {
+        const limits = limitsOf(g.m, plan.operations[k]) orelse return;
+        if (plan.operations[k].bed == null) return;
+        const a = r.arena.allocator();
+        const refs = try g.s.alloc(?layout.threemf.Mesh, w.refs.len);
+        for (w.refs, refs) |ref, *o| {
+            try t.at("reading a 3D reference");
+            o.* = meshOf3mf(ref, w.tolerance);
+        }
+        try t.at("laying pieces out on a bed");
+        const bed = (layout.produce.bedOfOp(g.s, g.m, plan, k, g.laid.placed.items, refs) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory else return) orelse return;
+        // By their shape, in the order first laid.
+        var shapes: std.AutoArrayHashMapUnmanaged(u64, struct { piece: usize, tiles: std.ArrayList(layout.model.TileId) = .empty }) = .empty;
+        for (bed.plates) |pl| for (pl.spots) |sp| {
+            const pc = bed.pieces[sp.item];
+            var h: std.hash.Wyhash = .init(0);
+            for (pc.parts) |p| {
+                // (To a micrometre: copies cut from tiles in different places
+                // differ in their last digits.)
+                for (p.mesh.vertices) |v| for (v) |c| h.update(std.mem.asBytes(&@as(i64, @round(c * 1000))));
+                h.update(std.mem.sliceAsBytes(p.mesh.triangles));
+            }
+            const got = try shapes.getOrPut(g.s, h.final());
+            if (!got.found_existing) got.value_ptr.* = .{ .piece = sp.item };
+            try got.value_ptr.tiles.append(a, pc.tile);
+        };
+        for (shapes.values()) |s| {
+            const pc = bed.pieces[s.piece];
+            var pos: std.ArrayList([3]f32) = .empty;
+            var tris: std.ArrayList([3]u32) = .empty;
+            for (pc.parts) |p| {
+                const base: u32 = @intCast(pos.items.len);
+                for (p.mesh.vertices) |v| try pos.append(g.s, .{ @floatCast(v[0]), @floatCast(v[1]), @floatCast(v[2]) });
+                // (Some files wind their faces the other way round.)
+                const inside_out = layout.threemf.volume(p.mesh) < 0;
+                for (p.mesh.triangles) |q| try tris.append(g.s, if (inside_out) .{ base + q[0], base + q[2], base + q[1] } else .{ base + q[0], base + q[1], base + q[2] });
+            }
+            try findHangs(t, r, .{ .piece = .{ .op = k, .name = try a.dupe(u8, pc.name), .tiles = s.tiles.items } }, .{ .pos = pos.items, .tris = tris.items }, limits, .as_designed, .{ 0, 0 });
+        }
+    }
+
+    /// What would be printed on air of `mesh`, standing as it is printed.
+    fn findHangs(t: *jobs.Task, r: *Result, of: Hangs.Of, mesh: geom.TriMesh, limits: overhang.Limits, stands: layout.fab.Standing, at: [2]f64) !void {
+        try t.at("looking for overhangs");
+        const a = r.arena.allocator();
+        var scratch: std.heap.ArenaAllocator = .init(std.heap.c_allocator);
+        defer scratch.deinit();
+        const s = scratch.allocator();
         const stop: layout.place.Stop = .{ .ctx = t, .asked = jobs.Task.hook };
-        const places = try overhang.find(std.heap.c_allocator, a, mesh, h.limits, stop);
+        const places = try overhang.find(std.heap.c_allocator, a, mesh, limits, stop);
         var other: ?f64 = null;
-        if (places.len > 0) {
+        // (A piece is laid out as its file has it: there is no turning it.)
+        if (places.len > 0 and of != .piece) {
             // The other way up: turned about an axis across it.
             const pos = try s.dupe([3]f32, mesh.pos);
             for (pos) |*p| p.* = .{ -p[0], p[1], -p[2] };
             var sum: f64 = 0;
-            for (try overhang.find(std.heap.c_allocator, s, .{ .pos = pos, .tris = mesh.tris }, h.limits, stop)) |p| sum += p.area;
+            for (try overhang.find(std.heap.c_allocator, s, .{ .pos = pos, .tris = mesh.tris }, limits, stop)) |p| sum += p.area;
             other = sum;
         }
-        try r.hangs.append(a, .{ .panel = panel, .places = places, .stands = h.stands, .at = at, .other_area = other });
+        try r.hangs.append(a, .{ .of = of, .places = places, .stands = stands, .at = at, .other_area = other });
     }
 
     pub fn deinit(w: *Build) void {
@@ -779,21 +894,33 @@ fn start(src: MeshSource, tolerance: f64) !void {
     const a = arena.allocator();
     var extras: std.ArrayList(Build.Extra) = .empty;
     var around: geom.Box = .empty;
-    if (src == .space) if (m.spaceIndex(src.space)) |si| {
-        const sp = m.spaces.items[si];
-        for (sp.generated.items) |g| {
-            const gc = gen_objects.genCache(g.*) orelse continue;
-            // (Its own copy: the object may be made again meanwhile.)
-            var own: occt3d.Mesh = .{};
-            try appendMesh(a, gc.mesh, .{ 0, 0 }, &own);
-            try extras.append(a, .{ .mesh = own, .at = .{ @floatCast(g.at.x), @floatCast(g.at.y) }, .owner = .{ .generated = g.id } });
-            around = around.join(.{ .x0 = g.at.x + gc.box.x0, .y0 = g.at.y + gc.box.y0, .x1 = g.at.x + gc.box.x1, .y1 = g.at.y + gc.box.y1 });
-        }
-        for (sp.models.items) |pm| {
-            const cur = placed_models.current(pm.*);
-            if (cur.foot[0] > 0) around = around.join(cur.bounds(m.posOf(cur)));
-        }
-    };
+    switch (src) {
+        .plan => |id| if (m.planIndex(id)) |k| for (m.plans.items[k].operations) |op| {
+            const limits = limitsOf(m, op) orelse continue;
+            for (op.objects) |o| {
+                const g = m.generatedPtr(layout.model.refId(o.object)) orelse continue;
+                const gc = gen_objects.genCache(g.*) orelse continue;
+                var own: occt3d.Mesh = .{};
+                try appendMesh(a, gc.mesh, .{ 0, 0 }, &own);
+                try extras.append(a, .{ .mesh = own, .at = .{ @floatCast(g.at.x), @floatCast(g.at.y) }, .owner = .{ .generated = g.id }, .printed = .{ .limits = limits, .bed = o.bed } });
+            }
+        },
+        .space => |sid| if (m.spaceIndex(sid)) |si| {
+            const sp = m.spaces.items[si];
+            for (sp.generated.items) |g| {
+                const gc = gen_objects.genCache(g.*) orelse continue;
+                // (Its own copy: the object may be made again meanwhile.)
+                var own: occt3d.Mesh = .{};
+                try appendMesh(a, gc.mesh, .{ 0, 0 }, &own);
+                try extras.append(a, .{ .mesh = own, .at = .{ @floatCast(g.at.x), @floatCast(g.at.y) }, .owner = .{ .generated = g.id } });
+                around = around.join(.{ .x0 = g.at.x + gc.box.x0, .y0 = g.at.y + gc.box.y0, .x1 = g.at.x + gc.box.x1, .y1 = g.at.y + gc.box.y1 });
+            }
+            for (sp.models.items) |pm| {
+                const cur = placed_models.current(pm.*);
+                if (cur.foot[0] > 0) around = around.join(cur.bounds(m.posOf(cur)));
+            }
+        },
+    }
     const refs = try manufacture_view.bedRefs(a);
     if (lane == null) lane = .init(off_thread.host());
     // (All of it the lane's from here on, whether or not it can be posted.)

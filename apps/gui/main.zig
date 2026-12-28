@@ -14441,6 +14441,8 @@ const ProblemKind = enum {
     /// bed leaves less than half of that.
     overhangs,
     overhangs_turn,
+    /// Of a 3D piece laid out on a bed, which is seen from above.
+    overhangs_bed,
     /// A panel's manufacturing features (its outline, holes, parts, ink,
     /// text) reach past the boundary of the work area it is placed in.
     outside_work_area,
@@ -14549,6 +14551,10 @@ fn fixes(kind: ProblemKind) []const Fix {
         },
         .overhangs => &.{
             .{ .label = "Show it in 3D", .run = manufacture_view.fixShowPlan3d },
+            .{ .label = "Choose the plan…", .run = manufacture_view.fixChoosePlan },
+        },
+        .overhangs_bed => &.{
+            .{ .label = "Show it on its bed", .run = manufacture_view.fixShowPlanTop },
             .{ .label = "Choose the plan…", .run = manufacture_view.fixChoosePlan },
         },
         .overhangs_turn => &.{
@@ -14940,14 +14946,25 @@ fn overhangProblems(a: std.mem.Allocator, list: *std.ArrayList(Problem)) void {
     const m = &doc.state.model;
     for (m.plans.items) |plan| {
         for (mesh_jobs.planHangs(plan.id) orelse continue) |h| {
-            if (h.places.len == 0 or plan.part(h.panel) == null) continue;
-            const pi = m.panelIndex(h.panel) orelse continue;
+            if (h.places.len == 0) continue;
+            // (What a plan no longer holds goes when it is worked out again.)
+            const parent: ?Parent = switch (h.of) {
+                .part => |id| if (plan.part(id) == null) continue else .{ .panel = m.panelIndex(id) orelse continue },
+                .object => |id| .{ .space = gen_objects.spaceOfGenerated(id) orelse continue },
+                .piece => null,
+            };
             var areas: std.ArrayList(ProblemArea) = .empty;
-            for (h.places) |p| areas.append(a, .{ .parent = .{ .panel = pi }, .box = sheet_view.onSheet(.{ .panel = pi }, h.designBox(p)) }) catch {};
+            if (parent) |on| for (h.places) |p| {
+                const b = h.designBox(p);
+                // (An object's is in its own frame.)
+                const box: geom.Box = if (on == .space) .{ .x0 = b.x0 + h.at[0], .y0 = b.y0 + h.at[1], .x1 = b.x1 + h.at[0], .y1 = b.y1 + h.at[1] } else b;
+                areas.append(a, .{ .parent = on, .box = sheet_view.onSheet(on, box) }) catch {};
+            };
             const what = manufacture_view.hangText(a, h) catch continue;
-            const kind: ProblemKind = if (h.betterOver()) .overhangs_turn else .overhangs;
-            const text = std.fmt.allocPrint(a, "Plan “{s}” prints {s} on air: {s}. {s}", .{ plan.name, panelNameOf(h.panel), what, if (kind == .overhangs) "It needs supports there." else if (h.other_area.? == 0) "Turned over on the bed, none of it would be." else "Turned over on the bed, less than half of it would be." }) catch continue;
-            list.append(a, .{ .kind = kind, .key = problemKey(.overhangs, &.{ @backingInt(plan.id), @backingInt(h.panel) }, ""), .level = .warning, .text = text, .plan = plan.id, .container = h.panel, .areas = areas.items }) catch {};
+            const kind: ProblemKind = if (h.of == .piece) .overhangs_bed else if (h.betterOver()) .overhangs_turn else .overhangs;
+            const id: u128 = if (h.id()) |x| @backingInt(x) else @backingInt(h.of.piece.tiles[0]);
+            const text = std.fmt.allocPrint(a, "Plan “{s}” prints {s} on air: {s}. {s}", .{ plan.name, manufacture_view.hangsName(h), what, if (kind != .overhangs_turn) "It needs supports there." else if (h.other_area.? == 0) "Turned over on the bed, none of it would be." else "Turned over on the bed, less than half of it would be." }) catch continue;
+            list.append(a, .{ .kind = kind, .key = problemKey(.overhangs, &.{ @backingInt(plan.id), id }, ""), .level = .warning, .text = text, .plan = plan.id, .container = h.id(), .areas = areas.items }) catch {};
         }
     }
 }

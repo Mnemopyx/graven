@@ -302,6 +302,22 @@ pub const Operation = struct {
     /// make, their copies laid out on the printer's bed; null: it prints
     /// its targets as they are.
     bed: ?BedLayout = null,
+    /// The generated objects an FDM operation prints beside its targets,
+    /// each where it stands on its canvas.
+    objects: []const PrintedObject = &.{},
+
+    /// Object `id` among those it prints.
+    pub fn object(op: Operation, id: model.ObjectId) ?PrintedObject {
+        for (op.objects) |o| if (model.refId(o.object) == id) return o;
+        return null;
+    }
+};
+
+/// A generated object (an extension's: a Gridfinity bin) an FDM operation
+/// prints, and which side of it is on the bed (Mnemopyx, 2026-12-28).
+pub const PrintedObject = struct {
+    object: @import("space_list.zig").RefOf(model.Generated) = .{},
+    bed: BedSide = .bottom,
 };
 
 /// An FDM operation's bed layout (plan 9, the owner 2026-12-06): the

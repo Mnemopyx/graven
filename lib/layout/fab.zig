@@ -496,6 +496,25 @@ pub const Standing = struct {
 
     pub const as_designed: Standing = .{};
 
+    /// How a mesh stands on side `side` of it, turned over about its own
+    /// middle.
+    pub fn ofMesh(pos: []const [3]f32, side: @import("manufacture.zig").BedSide) Standing {
+        if (pos.len == 0) return .as_designed;
+        const b = (geom.TriMesh{ .pos = pos }).bounds();
+        return if (side == .top) .{ .over = true, .across = @as(f64, b.lo[0]) + b.hi[0], .foot = b.hi[2] } else .{ .foot = b.lo[2] };
+    }
+
+    /// A mesh's vertices as it stands.
+    pub fn points(s: Standing, a: Allocator, pos: []const [3]f32) Allocator.Error![]const [3]f32 {
+        if (s.isDesign()) return pos;
+        const out = try a.alloc([3]f32, pos.len);
+        for (out, pos) |*d, p| {
+            const q = s.map().apply(.{ .x = p[0], .y = p[1] });
+            d.* = .{ @floatCast(q.x), @floatCast(q.y), @floatCast(s.height(p[2])) };
+        }
+        return out;
+    }
+
     pub fn height(s: Standing, z: f64) f64 {
         return if (s.over) s.foot - z else z - s.foot;
     }

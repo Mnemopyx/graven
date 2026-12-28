@@ -26,6 +26,8 @@ const tabs = @import("tabs.zig");
 const canvas_colours = @import("canvas/colours.zig");
 const ribbon_pane = @import("ribbon_pane.zig");
 const doc = @import("doc.zig");
+const title_bar = @import("title_bar.zig");
+const gen_objects = @import("gen_objects.zig");
 const canvas_tracks = @import("canvas/tracks.zig");
 const canvas_grids = @import("canvas/grids.zig");
 const canvas_run = @import("canvas/run.zig");
@@ -103,6 +105,7 @@ pub fn planCopy(p: manufacture.Plan) manufacture.Plan {
     for (p.operations, ops) |op, *d| {
         d.* = op;
         d.targets = ar.dupe(manufacture.Target, op.targets) catch op.targets;
+        d.objects = ar.dupe(manufacture.PrintedObject, op.objects) catch op.objects;
     }
     c.operations = ops;
     return c;
@@ -228,13 +231,10 @@ pub fn planEditor(id: ObjectId) void {
         // Printed: which side of it is on the bed.
         const printed = if (layout.produce.printing(ar, m, p, layout.model.refId(pt.panel))) |on| on != null else |_| false;
         if (printed) {
-            const sides = comptime std.enums.values(manufacture.BedSide);
-            var labels: [sides.len][]const u8 = undefined;
-            for (sides, &labels) |s, *l| l.* = i18n.text(s.label());
             app.listItem("plan.part-bed", app.panelNameOf(layout.model.refId(pt.panel)));
-            if (app.choiceRow("On the print bed", &labels, @backingInt(pt.bed), 2311 + k)) |side| {
+            if (bedSideRow(pt.bed, 2311 + k)) |side| {
                 const n = planCopy(p);
-                @constCast(n.parts)[k].bed = sides[side];
+                @constCast(n.parts)[k].bed = side;
                 app.act(.setPlan, .{ id, n }) catch {};
             }
         }
@@ -527,7 +527,10 @@ fn operationEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) !void
         app.actM(app.mergeKey(.{ "operation passes", id, k }), .setPlan, .{ id, n }) catch {};
     }
     if (m.profileById(layout.model.refId(op.process))) |pr| if (pr.kind() == .print) imposeEditor(id, p, k, n0 + 200);
-    if (m.profileById(layout.model.refId(op.process))) |pr| if (pr.kind() == .fdm) app.bedEditor(id, p, k, n0 + 200);
+    if (m.profileById(layout.model.refId(op.process))) |pr| if (pr.kind() == .fdm) {
+        app.bedEditor(id, p, k, n0 + 200);
+        objectsEditor(id, p, k, n0 + 200);
+    };
     if (opCheckCounts(id, k)) |cc| {
         app.propText("Checked", "{d} failing, {d} marginal · {d} paths", .{ cc.fails, cc.marginal, cc.paths }, n0 + 7);
         // Check by check, those with findings: what they found.
@@ -904,7 +907,8 @@ pub fn newPlan(only: ?usize) void {
     showManufactureView(id);
     setSolid(app.vl.active, true);
     const by = if (m.profileById(layout.model.refId(p.operations[0].process))) |x| x.name else "";
-    app.sayFmt(.info, "{s} makes {d} panel{s} with {s}. Its material, process and layers are in Properties; Write files gives what the machine's software reads. ", .{ p.name, p.parts.len, if (p.parts.len == 1) "" else "s", by });
+    const n = p.parts.len + p.operations[0].objects.len;
+    app.sayFmt(.info, "{s} makes {d} part{s} with {s}. Its material, process and layers are in Properties; Write files gives what the machine's software reads. ", .{ p.name, n, if (n == 1) "" else "s", by });
 }
 
 /// The plan `newPlan` shows, not shown: made by the first panel's own
@@ -927,7 +931,12 @@ pub fn makePlan(only: ?usize, kind: enum { fdm, laser_cut }) !?ObjectId {
         }
         try parts.append(ar, .{ .panel = m.refFor(layout.model.Face, m.panels.items[pi].id) });
     }
-    if (parts.items.len == 0) return null;
+    // (An extension's objects are printed.)
+    var objects: std.ArrayList(manufacture.PrintedObject) = .empty;
+    if (only == null) for (m.spaces.items) |sp| for (sp.generated.items) |g| {
+        try objects.append(ar, .{ .object = layout.space_list.refTo(layout.model.Generated, g) });
+    };
+    if (parts.items.len == 0 and (objects.items.len == 0 or kind != .fdm)) return null;
     const made_with = profile orelse for (m.processes.items) |x| {
         if (std.mem.eql(u8, @tagName(x.profile.kind()), @tagName(kind))) break x.id;
     } else try app.act(.addProcess, .{process.builtin(if (kind == .laser_cut) "Generic CO2 laser cutter" else "Generic FDM, 0.4 mm nozzle").?});
@@ -944,6 +953,7 @@ pub fn makePlan(only: ?usize, kind: enum { fdm, laser_cut }) !?ObjectId {
         .name = prof.kind().label(),
         .process = m.refFor(layout.model.Process, made_with),
         .targets = try manufacture.defaultTargets(ar, m, p, prof),
+        .objects = if (prof.kind() == .fdm) objects.items else &.{},
     }});
     const id = try app.act(.addPlan, .{p});
     app.act(.setActivePlan, .{id}) catch {};
@@ -1021,12 +1031,28 @@ fn postPlanFiles(id: ObjectId) !void {
         if (op.bed != null) break true;
     } else false;
     const refs = if (beds) try bedRefs(a) else &.{};
+    // (Their extensions run on this thread: the job has copies.)
+    var objects: std.ArrayList(layout.produce.PrintedMesh) = .empty;
+    for (plan.operations, 0..) |op, k| {
+        if (if (m.profileById(layout.model.refId(op.process))) |pr| pr.kind() != .fdm else true) continue;
+        for (op.objects) |o| {
+            const g = m.generatedPtr(layout.model.refId(o.object)) orelse continue;
+            const name = try a.dupe(u8, m.nameOf(g));
+            const gc = gen_objects.genCache(g.*) orelse {
+                app.sayFmt(.warning, "{s} could not be made: its extension is missing or failed. ", .{name});
+                continue;
+            };
+            const colour = try a.dupe(layout.model.FabColour, gc.mesh.colour);
+            for (colour, gc.mesh.colour, 0..) |*d, c, i| d.name = if (i > 0 and gc.mesh.colour[i - 1].name.ptr == c.name.ptr) colour[i - 1].name else try a.dupe(u8, c.name);
+            try objects.append(a, .{ .name = name, .op = k, .bed = o.bed, .colour = colour, .mesh = .{ .pos = try a.dupe([3]f32, gc.mesh.pos), .tris = try a.dupe([3]u32, gc.mesh.tris) } });
+        }
+    }
     try writing.ensureUnusedCapacity(gpa, 1);
     // Asked again while it writes that plan alone: the last asked is meant.
     if (writing.items.len == 1 and writing.items[0] == id) stopWriting();
     if (files_lane == null) files_lane = .init(off_thread.host());
     // (All of it the lane's from here on, whether or not it can be posted.)
-    const work: plan_files.Work = .{ .arena = arena, .plan = id, .laid = doc.state.laid.?.hold(), .dir = dir, .refs = refs, .mesh = mesh_jobs.meshOf3mf };
+    const work: plan_files.Work = .{ .arena = arena, .plan = id, .laid = doc.state.laid.?.hold(), .dir = dir, .refs = refs, .objects = objects.items, .mesh = mesh_jobs.meshOf3mf };
     arena = .init(gpa);
     _ = try files_lane.?.post(work);
     writing.appendAssumeCapacity(id);
@@ -1225,6 +1251,11 @@ pub fn manufactureView(v: u8) void {
     if (!(look.ppm > 0)) {
         var b = geom.Box.empty;
         for (parts) |pt| b = b.join(app.panelBox(pt.panel));
+        for (plan.operations) |op| for (op.objects) |o| {
+            const g = m.generatedPtr(layout.model.refId(o.object)) orelse continue;
+            const gb = (gen_objects.genCache(g.*) orelse continue).box;
+            b = b.join(.{ .x0 = g.at.x + gb.x0, .y0 = g.at.y + gb.y0, .x1 = g.at.x + gb.x1, .y1 = g.at.y + gb.y1 });
+        };
         // Its contact sheets (plan 5) beside them.
         {
             var at = contactOrigin(parts);
@@ -1406,40 +1437,47 @@ pub fn manufactureView(v: u8) void {
         };
         if (!outlined) doc.state.view.rect(area, app.panelBox(pt.panel)).stroke(.square, .{ .thickness = px, .color = .{ .color = line } });
     }
+    drawObjects(area, plan);
     drawContactSheets(area, plan, parts);
     drawPlates(area, plan, parts);
     const prints = printsFilament(plan);
     if (prints) _ = mesh_jobs.sourceMesh(.{ .plan = id }, plan.tolerance);
     if (plan_findings_shown) if (mesh_jobs.planHangs(id)) |hangs| draw3d.paintHangs(hangs, FromAbove{ .area = area });
     drawPlanChecks(area, id);
-    // What it is: the plan, and that a 3D view is to come.
+    // What it is: what is red in it, the plan, and that a 3D view is to come.
     var cap = dvui.textLayout(@src(), .{}, .{ .background = true, .color_fill = .{ .color = backdrop.opacity(0.85) }, .gravity_x = 0, .gravity_y = 0, .margin = .all(8), .padding = .all(4), .id_extra = v });
+    if (plan_findings_shown) if (hangsText(mesh_jobs.planHangs(id) orelse &.{})) |t| cap.addText(words.fmt("{s} ", .{t}), .{ .color_text = .{ .color = canvas_colours.now.problem } });
     cap.addText(words.fmt("{s}: {s}", .{ plan.name, stillEmpty(plan) orelse (if (prints) i18n.text("from above, as it stands on the print bed. 3: in 3D.") else i18n.text("from above, as its operations make it. 3: in 3D.")) }), .{ .color_text = .{ .color = canvas_colours.now.name } });
     cap.deinit();
 }
 
-/// Where a point of a plan's solids is in its view from above.
+/// Where a point of a plan's solids is in its view from above; of a piece
+/// on a bed, turned `turn` (radians) and moved to `o`.
 const FromAbove = struct {
     area: dvui.Rect.Physical,
+    o: geom.Point = .{ .x = 0, .y = 0 },
+    turn: f64 = 0,
 
     pub fn px(s: FromAbove, p: [3]f32) dvui.Point.Physical {
-        return doc.state.view.toPx(s.area, .{ .x = p[0], .y = p[1] });
+        const c = @cos(s.turn);
+        const n = @sin(s.turn);
+        return doc.state.view.toPx(s.area, .{ .x = s.o.x + c * p[0] - n * p[1], .y = s.o.y + n * p[0] + c * p[1] });
     }
 };
 
 /// How many places would be printed on air, in words; null: none.
 fn hangsText(hangs: []const mesh_jobs.Hangs) ?[]const u8 {
     var n: usize = 0;
-    for (hangs) |h| n += h.places.len;
+    for (hangs) |h| n += h.count();
     if (n == 0) return null;
     return words.fmt("{d} place{s} would be printed on air, in red.", .{ n, if (n == 1) "" else "s" });
 }
 
-/// Whether plan `p` prints any of its parts from filament.
+/// Whether plan `p` prints anything from filament.
 fn printsFilament(p: manufacture.Plan) bool {
     const m = &doc.state.model;
     for (p.operations) |op| if (m.profileById(layout.model.refId(op.process))) |pr| {
-        if (pr.kind() == .fdm and op.targets.len > 0) return true;
+        if (pr.kind() == .fdm and (op.targets.len > 0 or op.bed != null or op.objects.len > 0)) return true;
     };
     return false;
 }
@@ -1452,13 +1490,24 @@ fn overhangsSection(id: ObjectId, p: manufacture.Plan) void {
     app.headingAs("plan.overhangs", "{s}", .{"Overhangs"}, 146);
     const hangs = mesh_jobs.planHangs(id) orelse return app.propText("Printed on air", "{s}", .{i18n.text("working it out…")}, 147);
     for (hangs, 0..) |h, k| {
-        const name = app.panelNameOf(h.panel);
+        const name = if (h.of == .piece) words.fmt("{s} ×{d}", .{ h.of.piece.name, h.of.piece.tiles.len }) else hangsName(h);
         app.listItem("plan.overhangs", name);
         if (h.places.len == 0)
-            app.propText(name, "{s}", .{i18n.text("none")}, 148 + k)
+            app.propText(name, "{s}", .{i18n.text("none")}, 4000 + k)
         else
-            app.propText(name, "{d} place{s}, {d:.0} mm²", .{ h.places.len, if (h.places.len == 1) "" else "s", h.area() }, 148 + k);
+            app.propText(name, "{d} place{s}, {d:.0} mm²", .{ h.places.len, if (h.places.len == 1) "" else "s", h.area() }, 4000 + k);
     }
+}
+
+/// What `h` is of, by name: a part, a generated object, or a piece on a
+/// bed and how many more like it.
+pub fn hangsName(h: mesh_jobs.Hangs) []const u8 {
+    const m = &doc.state.model;
+    return switch (h.of) {
+        .part => |id| app.panelNameOf(id),
+        .object => |id| if (m.generatedPtr(id)) |g| m.nameOf(g) else i18n.text("(an object no longer there)"),
+        .piece => |p| if (p.tiles.len > 1) words.fmt("{s} and {d} more like it", .{ p.name, p.tiles.len - 1 }) else p.name,
+    };
 }
 
 /// What would be printed on air of a part, kind by kind.
@@ -1483,15 +1532,18 @@ pub fn hangText(a: std.mem.Allocator, h: mesh_jobs.Hangs) ![]const u8 {
     return out.written();
 }
 
-/// The part a problem is about turned over on the bed.
+/// The part or generated object a problem is about turned over on the bed.
 pub fn fixTurnOver(p: *const app.Problem) void {
     const id = p.plan orelse return;
-    const panel = p.container orelse return;
+    const what = p.container orelse return;
     const m = &doc.state.model;
     const k = m.planIndex(id) orelse return;
     const n = planCopy(m.plans.items[k].*);
-    for (@constCast(n.parts)) |*pt| if (layout.model.refId(pt.panel) == panel) {
+    for (@constCast(n.parts)) |*pt| if (layout.model.refId(pt.panel) == what) {
         pt.bed = pt.bed.other();
+    };
+    for (n.operations) |op| for (@constCast(op.objects)) |*o| if (layout.model.refId(o.object) == what) {
+        o.bed = o.bed.other();
     };
     app.act(.setPlan, .{ id, n }) catch {};
 }
@@ -1504,14 +1556,92 @@ pub fn fixShowPlan3d(p: *const app.Problem) void {
     camera3d.cams[app.vl.active].set = false;
 }
 
+/// Shows a problem's plan from above, where its beds are.
+pub fn fixShowPlanTop(p: *const app.Problem) void {
+    showManufactureView(p.plan orelse return);
+    if (app.vl.views[app.vl.active].solid) setSolid(app.vl.active, false);
+}
+
 /// What plan `p` lacks before there is anything to show, or null.
 fn stillEmpty(p: manufacture.Plan) ?[]const u8 {
+    for (p.operations) |op| if (op.objects.len > 0 or op.bed != null) return null;
     if (p.parts.len == 0) return i18n.text("no parts yet. Add a panel under Parts in Properties.");
     if (p.operations.len == 0) return i18n.text("no operations yet. Add one in Properties: what machine makes it, and which layers.");
     for (p.operations) |op| {
-        if (op.targets.len > 0 or op.impose != null or op.bed != null) return null;
+        if (op.targets.len > 0 or op.impose != null) return null;
     }
     return i18n.text("its operations make nothing yet. Tick the layers each one makes in Properties.");
+}
+
+/// The generated objects (Gridfinity bins) an FDM operation prints: ticked,
+/// and which side of each is on the bed. One another operation prints is
+/// not offered.
+fn objectsEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) void {
+    const m = &doc.state.model;
+    const ar = dvui.currentWindow().arena();
+    const op = p.operations[k];
+    var j: usize = 0;
+    for (m.spaces.items) |sp| for (sp.generated.items) |g| {
+        defer j += 1;
+        const elsewhere = for (p.operations, 0..) |other, i| {
+            if (i != k and other.object(g.id) != null) break true;
+        } else false;
+        if (elsewhere) continue;
+        const now = op.object(g.id);
+        var on = now != null;
+        const name = m.nameOf(g);
+        if (app.tcheckbox(@src(), &on, name, .{ .id_extra = title_bar.nameId(name, @intCast(n0)) })) {
+            const n = planCopy(p);
+            var kept: std.ArrayList(manufacture.PrintedObject) = .empty;
+            for (op.objects) |o| if (layout.model.refId(o.object) != g.id) kept.append(ar, o) catch return;
+            if (on) kept.append(ar, .{ .object = layout.space_list.refTo(layout.model.Generated, g) }) catch return;
+            @constCast(n.operations)[k].objects = kept.items;
+            app.act(.setPlan, .{ id, n }) catch {};
+            return;
+        }
+        const printed = now orelse continue;
+        app.listItem("plan.object-bed", name);
+        if (bedSideRow(printed.bed, n0 + 70 + j)) |side| {
+            const n = planCopy(p);
+            for (@constCast(n.operations[k].objects)) |*o| if (layout.model.refId(o.object) == g.id) {
+                o.bed = side;
+            };
+            app.act(.setPlan, .{ id, n }) catch {};
+        }
+    };
+}
+
+/// Which side of something printed is on the bed; null: not changed.
+fn bedSideRow(now: manufacture.BedSide, n: usize) ?manufacture.BedSide {
+    const sides = comptime std.enums.values(manufacture.BedSide);
+    var labels: [sides.len][]const u8 = undefined;
+    for (sides, &labels) |s, *l| l.* = i18n.text(s.label());
+    return sides[app.choiceRow("On the print bed", &labels, @backingInt(now), n) orelse return null];
+}
+
+/// The generated objects of plan `plan`, from above, each as it stands on
+/// the bed.
+fn drawObjects(area: dvui.Rect.Physical, plan: manufacture.Plan) void {
+    const m = &doc.state.model;
+    const ar = dvui.currentWindow().arena();
+    for (plan.operations, 0..) |op, k| {
+        if (!app.opShown(plan.id, k)) continue;
+        for (op.objects) |o| {
+            const g = m.generatedPtr(layout.model.refId(o.object)) orelse continue;
+            const gc = gen_objects.genCache(g.*) orelse continue;
+            var mesh = gc.top;
+            if (o.bed == .top) {
+                const stands: layout.fab.Standing = .ofMesh(gc.mesh.pos, o.bed);
+                const vs = ar.alloc([3]f64, mesh.vertices.len) catch continue;
+                for (vs, mesh.vertices) |*d, v| {
+                    const q = stands.map().apply(.{ .x = v[0], .y = v[1] });
+                    d.* = .{ q.x, q.y, stands.height(v[2]) };
+                }
+                mesh.vertices = vs;
+            }
+            drawMeshTop(area, mesh, g.at, 0, gc.colour.color);
+        }
+    }
 }
 
 /// Where a plan's contact sheets start: to the right of its parts.
@@ -1578,6 +1708,7 @@ fn platesOrigin(plan: manufacture.Plan, parts: anytype) geom.Point {
 /// from above in its colour.
 fn drawPlates(area: dvui.Rect.Physical, plan: manufacture.Plan, parts: anytype) void {
     const px = dvui.windowNaturalScale();
+    const hangs: []const mesh_jobs.Hangs = if (plan_findings_shown) mesh_jobs.planHangs(plan.id) orelse &.{} else &.{};
     var at = platesOrigin(plan, parts);
     for (plan.operations, 0..) |op, k| {
         if (op.bed == null or !app.opShown(plan.id, k)) continue;
@@ -1597,7 +1728,11 @@ fn drawPlates(area: dvui.Rect.Physical, plan: manufacture.Plan, parts: anytype) 
             for (pl.spots) |sp| {
                 const pc = b.pieces[sp.item];
                 const dx = x + sp.box.x0 + (if (sp.turn != 0) pc.h else 0);
-                for (pc.parts) |part| drawMeshTop(area, part.mesh, .{ .x = dx, .y = at.y + sp.box.y0 }, sp.turn, part.color);
+                const o: geom.Point = .{ .x = dx, .y = at.y + sp.box.y0 };
+                for (pc.parts) |part| drawMeshTop(area, part.mesh, o, sp.turn, part.color);
+                for (hangs) |h| if (h.of == .piece and h.of.piece.op == k and std.mem.indexOfScalar(layout.model.TileId, h.of.piece.tiles, pc.tile) != null) {
+                    draw3d.paintHang(h, FromAbove{ .area = area, .o = o, .turn = std.math.degreesToRadians(sp.turn) });
+                };
             }
         }
         at.y -= gap;
@@ -1691,11 +1826,13 @@ fn drawSheetSide(area: dvui.Rect.Physical, placed: *const layout.place.Placed, o
 // projection through that object (`model.Projection`), the object chosen
 // so Properties shows its modes.
 
-/// The context plan's id and a copy of it to change.
+/// The plan Properties shows (the one chosen, else the active manufacturing
+/// view's), by its id and as a copy to change.
 pub fn contextPlan() ?struct { id: ObjectId, plan: manufacture.Plan } {
-    const id = switch (doc.state.context) {
+    const id: ObjectId = switch (doc.state.context) {
         .plan => |id| id,
-        else => return null,
+        .plans, .materials, .material => return null,
+        else => if (app.activeKind() == .manufacture) @fromBackingInt(@intCast(app.vl.views[app.vl.active].target)) else return null,
     };
     const i = doc.state.model.planIndex(id) orelse return null;
     return .{ .id = id, .plan = planCopy(doc.state.model.plans.items[i].*) };

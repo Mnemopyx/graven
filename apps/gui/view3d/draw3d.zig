@@ -48,11 +48,16 @@ fn drawHangs(area: dvui.Rect.Physical, c: camera3d.Cam3d, hangs: []const mesh_jo
 }
 
 /// `hangs`' places in the colour of what fails a check, where `at.px` puts
-/// them.
+/// them: the parts' and generated objects' (a bed's pieces are painted a
+/// copy at a time, `paintHang`).
 pub fn paintHangs(hangs: []const mesh_jobs.Hangs, at: anytype) void {
+    for (hangs) |h| if (h.of != .piece) paintHang(h, at);
+}
+
+pub fn paintHang(h: mesh_jobs.Hangs, at: anytype) void {
     const ar = dvui.currentWindow().arena();
     const colour = canvas_colours.now.problem;
-    for (hangs) |h| for (h.places) |p| {
+    for (h.places) |p| {
         const batch = 6000;
         var from: usize = 0;
         while (from < p.tris.len) : (from += batch) {
@@ -80,7 +85,7 @@ pub fn paintHangs(hangs: []const mesh_jobs.Hangs, at: anytype) void {
         if (@max(r.w, r.h) >= 10 * s) continue;
         const frame: dvui.Rect.Physical = .{ .x = r.x + r.w / 2 - 7 * s, .y = r.y + r.h / 2 - 7 * s, .w = 14 * s, .h = 14 * s };
         frame.stroke(.square, .{ .thickness = 1.5 * s, .color = .{ .color = colour } });
-    };
+    }
 }
 
 pub fn drawMesh(view: usize, area: dvui.Rect.Physical, c: camera3d.Cam3d, ms: occt3d.Mesh, owners: []const faces.Owned, hangs: []const mesh_jobs.Hangs) void {

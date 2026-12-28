@@ -10846,6 +10846,7 @@ pub const Model = struct {
                 db.sheets = try m.a().dupe(space_list_.RefOf(LegendSheet), bl.sheets);
                 d.bed = db;
             }
+            d.objects = try m.a().dupe(manufacture.PrintedObject, op.objects);
         }
         c.operations = ops;
         return c;

@@ -39,6 +39,8 @@ pub const Work = struct {
     /// By the document's 3D references; read by `mesh`, which may be called
     /// from any thread and keeps what it returns.
     refs: []const Ref = &.{},
+    /// The generated objects the plan prints.
+    objects: []const layout.produce.PrintedMesh = &.{},
     mesh: *const fn (r: Ref, tolerance: f64) ?layout.threemf.Mesh = noMesh,
 
     pub const name = "plan files";
@@ -81,8 +83,18 @@ pub const Work = struct {
         // What the prints are made from: all of it the job's own.
         var own: std.heap.ArenaAllocator = .init(gpa);
         defer own.deinit();
-        const prints = try w.fromLaid(t, own.allocator(), &scratch, &writing);
-        try layout.produce.eachPrint(&scratch, prints, &writing);
+        const got = try w.fromLaid(t, own.allocator(), &scratch, &writing);
+        try layout.produce.eachPrint(&scratch, got.prints, &writing);
+        for (w.objects) |o| {
+            defer _ = scratch.reset(.retain_capacity);
+            try writing.check();
+            const f = layout.produce.objectFile(scratch.allocator(), o, got.meta) catch |err| {
+                if (err == error.OutOfMemory) return error.OutOfMemory;
+                try writing.failed(o.name);
+                continue;
+            };
+            try writing.file(f);
+        }
         r.ns = t.host.now(t.host.io) - from;
         return r;
     }
@@ -108,7 +120,7 @@ pub const Work = struct {
 
     /// All that needs the layout, which is then let go: the prints copied
     /// out of it into `a`, and the files made from it written.
-    fn fromLaid(w: *Work, t: *jobs.Task, a: std.mem.Allocator, scratch: *std.heap.ArenaAllocator, writing: *Writing) ![]const layout.produce.Print {
+    fn fromLaid(w: *Work, t: *jobs.Task, a: std.mem.Allocator, scratch: *std.heap.ArenaAllocator, writing: *Writing) !struct { prints: []const layout.produce.Print, meta: layout.threemf.Meta } {
         const gpa = t.host.gpa;
         const laid = w.laid.?;
         defer {
@@ -123,7 +135,9 @@ pub const Work = struct {
         writing.r.name = try writing.r.arena.allocator().dupe(u8, plan.name);
         const prints = try layout.produce.printsOf(gpa, a, m, plan, laid.placed.items, faces);
         if (!layout.produce.onlyPrints(m, plan)) try layout.produce.each(scratch, m, plan, laid.placed.items, faces, writing);
-        return prints;
+        var meta = try layout.produce.threemfMeta(a, m);
+        inline for (@typeInfo(layout.threemf.Meta).@"struct".field_names) |f| @field(meta, f) = try a.dupe(u8, @field(meta, f));
+        return .{ .prints = prints, .meta = meta };
     }
 
     pub fn deinit(w: *Work) void {

@@ -1087,6 +1087,83 @@ pub fn bedOf(a: Allocator, m: *const model.Model, bl: manufacture.BedLayout, fdm
     return .{ .settings = settings, .pieces = sorted_pieces, .plates = got.plates, .skipped = got.skipped, .colours = colour_names.items };
 }
 
+/// A generated object an operation prints: its mesh as its extension makes
+/// it (in its own frame, faces with vertices of their own), a colour a
+/// triangle, and the side of it on the bed.
+pub const PrintedMesh = struct {
+    name: []const u8,
+    /// The operation that prints it, in the plan's order.
+    op: usize,
+    mesh: geom.TriMesh,
+    colour: []const model.FabColour,
+    bed: manufacture.BedSide,
+};
+
+/// `o` as 3MF, standing as it is printed, a mesh a colour.
+pub fn objectFile(a: Allocator, o: PrintedMesh, meta: threemf.Meta) !File {
+    const pos = try fab.Standing.ofMesh(o.mesh.pos, o.bed).points(a, o.mesh.pos);
+    var colours: std.ArrayList(model.FabColour) = .empty;
+    var tris: std.ArrayList(std.ArrayList(u32)) = .empty;
+    for (o.mesh.tris, o.colour) |t, c| {
+        const k = for (colours.items, 0..) |x, k| {
+            if (std.mem.eql(u8, x.name, c.name)) break k;
+        } else new: {
+            try colours.append(a, c);
+            try tris.append(a, .empty);
+            break :new colours.items.len - 1;
+        };
+        try tris.items[k].appendSlice(a, &t);
+    }
+    const parts = try a.alloc(threemf.Part, colours.items.len);
+    for (parts, colours.items, tris.items) |*p, c, idx| {
+        // (Only the vertices it has.)
+        const xyz = try a.alloc(f32, 3 * idx.items.len);
+        const own = try a.alloc(u32, idx.items.len);
+        for (idx.items, own, 0..) |v, *to, i| {
+            xyz[3 * i ..][0..3].* = pos[v];
+            to.* = @intCast(i);
+        }
+        p.* = .{ .name = o.name, .colour = c.name, .color = c.color, .mesh = try threemf.weld(a, xyz, own, 1e-4) };
+    }
+    return .{
+        .name = try std.fmt.allocPrint(a, "{d} {s}.3mf", .{ o.op + 1, try safe(a, o.name) }),
+        .data = try threemf.packageMeta(a, o.name, parts, meta),
+        .op = o.op,
+    };
+}
+
+test "a generated object as 3MF stands on the side it is printed on" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // A corner of a cube, 5 up, its right angle at (1, 2, 5).
+    const red: model.FabColour = .{ .name = "Red", .color = .{ .r = 255, .g = 0, .b = 0 } };
+    var o: PrintedMesh = .{ .name = "Bin", .op = 1, .bed = .bottom, .colour = &.{ red, red, red, red }, .mesh = .{
+        .pos = &.{ .{ 1, 2, 5 }, .{ 11, 2, 5 }, .{ 1, 22, 5 }, .{ 1, 2, 8 } },
+        .tris = &.{ .{ 0, 2, 1 }, .{ 0, 1, 3 }, .{ 0, 3, 2 }, .{ 1, 2, 3 } },
+    } };
+    for ([_]manufacture.BedSide{ .bottom, .top }) |side| {
+        o.bed = side;
+        const f = try objectFile(a, o, .{});
+        try std.testing.expectEqualStrings("2 Bin.3mf", f.name);
+        const back = try @import("meshfile.zig").read3mf(a, f.data);
+        try std.testing.expectEqual(4, back.pos.len);
+        const b = back.bounds();
+        try std.testing.expectApproxEqAbs(0, b.lo[2], 1e-4);
+        try std.testing.expectApproxEqAbs(3, b.hi[2], 1e-4);
+        // The tip is up, then down, over the corner it turns with.
+        const tip: [3]f32 = if (side == .bottom) .{ 1, 2, 3 } else .{ 11, 2, 0 };
+        const there = for (back.pos) |p| {
+            if (@abs(p[0] - tip[0]) + @abs(p[1] - tip[1]) + @abs(p[2] - tip[2]) < 1e-3) break true;
+        } else false;
+        try std.testing.expect(there);
+        // Still wound outwards.
+        const vs = try a.alloc([3]f64, back.pos.len);
+        for (vs, back.pos) |*d, p| d.* = .{ p[0], p[1], p[2] };
+        try std.testing.expect(threemf.volume(.{ .vertices = vs, .triangles = back.tris }) > 0);
+    }
+}
+
 /// Bed `b`'s files: one 3MF a plate, each copy an object of its own (its
 /// meshes its components, in their colours) where the plate puts it.
 pub fn bedFiles(a: Allocator, b: Bed, op_name: []const u8, k_op: usize, meta: threemf.Meta) ![]const File {
@@ -1208,7 +1285,6 @@ pub fn pcbLook(a: Allocator, m: *const model.Model, mp: manufacture.Plan, panel:
     return out.items;
 }
 
-
 // The whole plan ---------------------------------------------------------------
 
 /// A plan's prints (`printsOf`), each as 3MF and then as solids, given to
@@ -1265,6 +1341,7 @@ pub fn each(scratch: *std.heap.ArenaAllocator, m: *const model.Model, mp: manufa
     for (mp.operations, 0..) |op, k| {
         defer _ = scratch.reset(.retain_capacity);
         try to.check();
+        // (Its generated objects are `objectFile`'s.)
         // Pieces laid out on sheets (plan 5): each sheet's sides, and a
         // cutter's cuts.
         if (op.impose != null) sheets: {
