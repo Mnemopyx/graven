@@ -179,7 +179,7 @@ pub const testing_api = struct {
     /// How many things of plan `id` are past a machine's bed or a sheet.
     pub fn planLimits(id: layout.model.ObjectId) usize {
         const m = model();
-        const all = @import("beds.zig").limits(dvui.currentWindow().arena(), m.plans.items[m.planIndex(id) orelse return 0].*) catch return 0;
+        const all = @import("beds.zig").findLimits(dvui.currentWindow().arena(), m.plans.items[m.planIndex(id) orelse return 0].*) catch return 0;
         return all.len;
     }
     /// How many windows (splits) the view area has.

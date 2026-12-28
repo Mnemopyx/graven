@@ -290,7 +290,7 @@ pub fn planEditor(id: ObjectId) void {
     for (0..p.operations.len) |k| operationEditor(id, p, k, 200 + 100 * k) catch {};
 
     // What is worth a second look.
-    const ws = std.mem.concat(ar, manufacture.Warning, &.{ beds.limits(ar, p) catch &.{}, worthSaying(ar, p, manufacture.warnings(ar, m, p) catch &.{}) }) catch return;
+    const ws = std.mem.concat(ar, manufacture.Warning, &.{ beds.findLimits(ar, p) catch &.{}, worthSaying(ar, p, manufacture.warnings(ar, m, p) catch &.{}) }) catch return;
     app.headingAs("plan.warnings", "{s}", .{if (ws.len == 0) "No warnings" else "Warnings"}, 95);
     for (ws, 0..) |w, k| {
         var buf: [400]u8 = undefined;
@@ -1447,7 +1447,7 @@ pub fn manufactureView(v: u8) void {
                 cap3.addText(words.fmt("{s}: {s}", .{ plan.name, what }), .{ .color_text = .{ .color = canvas_colours.now.name } })
             else {
                 if (hangsText(slot.?.hangs)) |t| cap3.addText(words.fmt("{s} ", .{t}), .{ .color_text = .{ .color = canvas_colours.now.problem } });
-                if (beds.trouble(plan)) |t| cap3.addText(words.fmt("{s} ", .{t}), .{ .color_text = .{ .color = canvas_colours.now.problem } });
+                if (beds.describeTrouble(plan)) |t| cap3.addText(words.fmt("{s} ", .{t}), .{ .color_text = .{ .color = canvas_colours.now.problem } });
                 cap3.addText(words.fmt("{s} as made{s}. Drag turns, Shift-drag moves, wheel zooms; 3: from above.", .{ plan.name, if (ms.skipped > 0) " (faces too thin to show left out)" else "" }), .{ .color_text = .{ .color = canvas_colours.now.name } });
             }
         } else if (mesh_jobs.anyBuilding()) {
@@ -1524,7 +1524,7 @@ pub fn manufactureView(v: u8) void {
     // What it is: what is red in it, the plan, and that a 3D view is to come.
     var cap = dvui.textLayout(@src(), .{}, .{ .background = true, .color_fill = .{ .color = backdrop.opacity(0.85) }, .gravity_x = 0, .gravity_y = 0, .margin = .all(8), .padding = .all(4), .id_extra = v });
     if (plan_findings_shown) if (hangsText(mesh_jobs.planHangs(id) orelse &.{})) |t| cap.addText(words.fmt("{s} ", .{t}), .{ .color_text = .{ .color = canvas_colours.now.problem } });
-    if (beds.trouble(plan)) |t| cap.addText(words.fmt("{s} ", .{t}), .{ .color_text = .{ .color = canvas_colours.now.problem } });
+    if (beds.describeTrouble(plan)) |t| cap.addText(words.fmt("{s} ", .{t}), .{ .color_text = .{ .color = canvas_colours.now.problem } });
     cap.addText(words.fmt("{s}: {s}", .{ plan.name, stillEmpty(plan) orelse (if (prints) i18n.text("from above, as it stands on the print bed. 3: in 3D.") else i18n.text("from above, as its operations make it. 3: in 3D.")) }), .{ .color_text = .{ .color = canvas_colours.now.name } });
     cap.deinit();
     dvui.clipSet(prev_clip);

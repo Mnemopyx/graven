@@ -5,7 +5,7 @@
 //! stand on beds side by side (`layout.bed.stand`), and those cut from or
 //! printed on sheets of a size the plan says, on a bed for each sheet.
 //! Derived, for the plan's views from above and in 3D alike; and what goes
-//! past a machine's bed, its build height or a sheet (`limits`; Mnemopyx,
+//! past a machine's bed, its build height or a sheet (`findLimits`; Mnemopyx,
 //! 2026-12-28: "most plans will have a printbed size/volume limit, with
 //! printing on substrate having a sheet size").
 
@@ -173,7 +173,7 @@ pub fn sheetMaterials(a: std.mem.Allocator, plan: manufacture.Plan) ![]const Obj
 /// What of `plan` goes past the limits of its machines and sheets: each part
 /// and object against every machine that works on it, each sheet against the
 /// machines that take it, and the parts against their sheets.
-pub fn limits(a: std.mem.Allocator, plan: manufacture.Plan) ![]const manufacture.Warning {
+pub fn findLimits(a: std.mem.Allocator, plan: manufacture.Plan) ![]const manufacture.Warning {
     const m = &doc.state.model;
     var out: std.ArrayList(manufacture.Warning) = .empty;
     for (plan.operations, 0..) |op, k| {
@@ -228,10 +228,10 @@ fn past(a: std.mem.Allocator, out: *std.ArrayList(manufacture.Warning), k: usize
     try out.append(a, .{ .kind = kind, .operation = k, .panel = id, .size = size, .room = room });
 }
 
-/// The first of `limits` that stops the plan being made, in words, and how
+/// The first of `findLimits` that stops the plan being made, in words, and how
 /// many more there are; null: none.
-pub fn trouble(plan: manufacture.Plan) ?[]const u8 {
-    const all = limits(dvui.currentWindow().arena(), plan) catch return null;
+pub fn describeTrouble(plan: manufacture.Plan) ?[]const u8 {
+    const all = findLimits(dvui.currentWindow().arena(), plan) catch return null;
     var first: ?manufacture.Warning = null;
     var more: usize = 0;
     for (all) |w| if (stops(w)) {

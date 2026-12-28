@@ -1982,7 +1982,7 @@ Mnemopyx: "Most plans will have a printbed size/volume limit, with printing on s
 
 - **Bed and build volume**: the machine's, from its process profile, shown beside each operation (Builds up to, Bed; a blade cutter's is its mat). Every part and printed object is held against the machine of every operation that works on it, by its height as built too. A printer's volume is drawn over its bed in 3D.
 - **Sheet**: the plan's own, one size for each sheet material (`manufacture.Plan.stock`; Properties, Sheets: common sizes, or its own). Parts share a sheet where they lie within one together, one sheet to a bed, turned to go on it (`bed.standOnSheets`). Drawn at its true size in both views and in every step; where no size is set, 10 mm round the parts as before.
-- **What is said** (`beds.limits`): too big, fits only turned a quarter, too tall, off its sheet, a sheet larger than the bed (an imposed print's media too). In the plan's warnings, the view's caption, and (all but the turned one) the Log.
+- **What is said** (`beds.findLimits`): too big, fits only turned a quarter, too tall, off its sheet, a sheet larger than the bed (an imposed print's media too). In the plan's warnings, the view's caption, and (all but the turned one) the Log.
 - Not yet: parts moved about on a sheet or nested to save it, a margin a cutter keeps from its sheet's edge, how many sheets a plan takes, the process's own bed edited from the plan's Properties.
 
 ## Overhangs, and which way up a part is printed (2026-12-28)

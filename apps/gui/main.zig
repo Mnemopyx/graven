@@ -15190,7 +15190,7 @@ pub fn refreshProblems() void {
             const text = std.fmt.allocPrint(a, "Plan “{s}”, operation {d} ({s}): {s} takes {d} passes to cut through; it has {d}.", .{ plan.name, k + 1, plan.operations[k].name, panelNameOf(w.panel), w.passes, have }) catch continue;
             list.append(a, .{ .kind = .few_passes, .key = problemKey(.few_passes, &.{ @backingInt(plan.id), k, @backingInt(w.panel), w.passes }, ""), .level = .warning, .text = text, .plan = plan.id, .operation = k, .need_passes = w.passes }) catch {};
         }
-        for (beds.limits(a, plan.*) catch continue) |w| {
+        for (beds.findLimits(a, plan.*) catch continue) |w| {
             if (!beds.stops(w)) continue;
             var buf: [400]u8 = undefined;
             const text = std.fmt.allocPrint(a, "Plan “{s}”: {s}", .{ plan.name, warningText(&buf, w) }) catch continue;
