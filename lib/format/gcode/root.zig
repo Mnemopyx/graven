@@ -13,7 +13,9 @@
 //! with the line it is on (Mnemopyx, 2026-12-15: unsupported input fails,
 //! never a best-effort import). Graven never writes G-code yet.
 //!
-//! `plan.zig` times the moves as the firmware would plan them.
+//! `plan.zig` times the moves as the firmware would plan them;
+//! `measures.zig` is what there is to see of them (speeds, widths, layer
+//! times).
 
 const std = @import("std");
 const core = @import("graven_core");
@@ -21,6 +23,7 @@ const zip = @import("graven_format_zip");
 const Allocator = std.mem.Allocator;
 
 pub const plan = @import("plan.zig");
+pub const measures = @import("measures.zig");
 
 pub const info: core.FormatInfo = .{
     .id = "gcode",

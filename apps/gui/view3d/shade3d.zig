@@ -212,10 +212,23 @@ var vertex_normals: [docviews.max_views + 1]struct { ptr: usize = 0, len: usize 
 /// The mesh's bounds (mm), for its depth range on the GPU.
 var gpu_mesh_box: [2][3]f64 = .{ .{ 0, 0, 0 }, .{ 0, 0, 0 } };
 
+/// Which of a mesh's triangles are seen through: those of `runs`, at
+/// `alpha` (0: not drawn).
+pub const Ghosts = struct {
+    runs: []const [2]usize = &.{},
+    alpha: u8 = 0,
+
+    /// Triangle `k`'s opacity.
+    pub fn of(g: Ghosts, k: usize) u8 {
+        for (g.runs) |r| if (k >= r[0] and k < r[1]) return g.alpha;
+        return 255;
+    }
+};
+
 /// The mesh uploaded to the GPU (again when it or the display correction
 /// changed): three vertices a triangle, each with its face's normal and
 /// its corrected colour. Its bounds; null where the GPU does not draw 3D.
-pub fn gpuMesh(ms: occt3d.Mesh) ?[2][3]f64 {
+pub fn gpuMesh(ms: occt3d.Mesh, ghosts: Ghosts) ?[2][3]f64 {
     if (!gpu.meshesOnGpu()) return null;
     var h = std.hash.Wyhash.init(doc.doc_generation);
     h.update(std.mem.asBytes(&display.get()));
@@ -227,7 +240,8 @@ pub fn gpuMesh(ms: occt3d.Mesh) ?[2][3]f64 {
     // Again once its occlusion is there.
     const smooth_n = vertexNormals(docviews.max_views, ms);
     const occl: ?[]const f32 = if (smooth_n) |nv| meshAo(ms, nv) else null;
-    h.update(&.{@intFromBool(occl != null)});
+    h.update(&.{ @intFromBool(occl != null), ghosts.alpha });
+    h.update(std.mem.sliceAsBytes(ghosts.runs));
     const key = h.final();
     const ar = dvui.currentWindow().arena();
     if (!gpu.meshUploaded(key)) {
@@ -242,13 +256,12 @@ pub fn gpuMesh(ms: occt3d.Mesh) ?[2][3]f64 {
         for (0..2) |pass| {
             if (pass == 1) clear_from = 3 * at;
             for (ms.tris, 0..) |t, k| {
-                const clear = mesh_jobs.isPlane(ms.colour[k]);
-                if (clear != (pass == 1)) continue;
+                const alpha = if (mesh_jobs.isPlane(ms.colour[k])) mesh_jobs.plane_alpha else ghosts.of(k);
+                if (alpha == 0 or (alpha < 255) != (pass == 1)) continue;
                 const p0 = v3.from32(ms.pos[t[0]]);
                 const n = v3.unit(v3.cross(v3.sub(v3.from32(ms.pos[t[1]]), p0), v3.sub(v3.from32(ms.pos[t[2]]), p0)));
                 const col = ms.colour[k].color;
                 const fixed = faces.tinted(k, display.fix(dvui.Color{ .r = col.r, .g = col.g, .b = col.b }));
-                const alpha: u8 = if (clear) mesh_jobs.plane_alpha else 255;
                 for (t, 0..) |vi, j| {
                     const p = ms.pos[vi];
                     for (0..3) |a| {
@@ -268,12 +281,18 @@ pub fn gpuMesh(ms: occt3d.Mesh) ?[2][3]f64 {
         // Where two parts' colours meet flush (an inlay's outline in the
         // top it sits in), the colours already show the edge: no line.
         const vcol = ar.alloc([4]u8, ms.pos.len) catch return null;
+        @memset(vcol, .{ 0, 0, 0, 255 });
         const Spot = struct { colour: [4]u8, mixed: bool };
         var spots: std.AutoHashMapUnmanaged([3]i32, Spot) = .empty;
         for (ms.tris, 0..) |t, k| for (t) |vi| {
             const c0 = ms.colour[k].color;
             const fc = display.fix(dvui.Color{ .r = c0.r, .g = c0.g, .b = c0.b });
             const col: [4]u8 = .{ fc.r, fc.g, fc.b, 255 };
+            if (ghosts.of(k) == 0) {
+                // (Its edges go with it.)
+                vcol[vi] = .{ 0, 0, 0, 0 };
+                continue;
+            }
             vcol[vi] = col;
             const g = spots.getOrPut(ar, spotKey(ms.pos[vi])) catch return null;
             if (!g.found_existing) {
@@ -288,7 +307,7 @@ pub fn gpuMesh(ms: occt3d.Mesh) ?[2][3]f64 {
         var halves: std.AutoHashMapUnmanaged([6]i32, Side) = .empty;
         var cands: std.ArrayList(Cand) = .empty;
         for (ms.tris, 0..) |t, k| {
-            if (mesh_jobs.isPlane(ms.colour[k])) continue;
+            if (mesh_jobs.isPlane(ms.colour[k]) or ghosts.of(k) == 0) continue;
             const p0 = v3.from32(ms.pos[t[0]]);
             const nd = v3.unit(v3.cross(v3.sub(v3.from32(ms.pos[t[1]]), p0), v3.sub(v3.from32(ms.pos[t[2]]), p0)));
             const n: [3]f32 = .{ @floatCast(nd[0]), @floatCast(nd[1]), @floatCast(nd[2]) };
@@ -331,6 +350,7 @@ pub fn gpuMesh(ms: occt3d.Mesh) ?[2][3]f64 {
             for (corners, 0..) |cn, j| everts[6 * k + j] = .{ .p0 = ms.pos[cd.a], .p1 = ms.pos[cd.b], .corner = cn, .colour = ec, .n0 = cd.n0, .n1 = cd.n1 };
         }
         for (ms.edges) |e| {
+            if (vcol[e[0]][3] == 0) continue;
             const m0 = if (spots.get(spotKey(ms.pos[e[0]]))) |sp| sp.mixed else false;
             const m1 = if (spots.get(spotKey(ms.pos[e[1]]))) |sp| sp.mixed else false;
             if (m0 and m1) continue;
@@ -339,8 +359,8 @@ pub fn gpuMesh(ms: occt3d.Mesh) ?[2][3]f64 {
             const ec = Line.colour(vcol[e[0]]);
             for (corners, 0..) |cn, j| everts[6 * k + j] = .{ .p0 = ms.pos[e[0]], .p1 = ms.pos[e[1]], .corner = cn, .colour = ec };
         }
-        if (!gpu.uploadMesh(key, verts, everts[0 .. 6 * kept], clear_from)) return null;
-        gpu_mesh_box = if (ms.tris.len > 0) .{ lo, hi } else .{ .{ 0, 0, 0 }, .{ 0, 0, 0 } };
+        if (!gpu.uploadMesh(key, verts[0 .. 3 * at], everts[0 .. 6 * kept], clear_from)) return null;
+        gpu_mesh_box = if (at > 0) .{ lo, hi } else .{ .{ 0, 0, 0 }, .{ 0, 0, 0 } };
     }
     return gpu_mesh_box;
 }

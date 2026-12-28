@@ -25,6 +25,8 @@ const ref_planes = @import("ref_planes.zig");
 const face_tool = @import("face_tool.zig");
 const canvas_run = @import("../canvas/run.zig");
 const shade3d = @import("shade3d.zig");
+const props3d = @import("props.zig");
+const beads3d = @import("beads.zig");
 const doc = @import("../doc.zig");
 const flow_view = @import("../flow/root.zig");
 const canvas_paint = @import("../canvas/paint.zig");
@@ -88,19 +90,44 @@ pub fn paintHang(h: mesh_jobs.Hangs, at: anytype) void {
     }
 }
 
-pub fn drawMesh(view: usize, area: dvui.Rect.Physical, c: camera3d.Cam3d, ms: occt3d.Mesh, owners: []const faces.Owned, hangs: []const mesh_jobs.Hangs) void {
+/// What a view draws with its mesh.
+pub const With = struct {
+    /// What would be printed on air, marked over the parts.
+    hangs: []const mesh_jobs.Hangs = &.{},
+    /// What stands round them.
+    props: ?*props3d.Props = null,
+    /// What machine programs make.
+    beads: []const beads3d.Shown = &.{},
+    /// How far all of that reaches, mm.
+    box: ?[2][3]f64 = null,
+    /// Faces of the mesh seen through, or not at all.
+    ghosts: shade3d.Ghosts = .{},
+};
+
+pub fn drawMesh(view: usize, area: dvui.Rect.Physical, c: camera3d.Cam3d, ms: occt3d.Mesh, owners: []const faces.Owned, with: With) void {
     defer camera3d.view_cube.draw(area, c.unsquashed());
     defer cut_view.drawCut(view, area, c, ms);
-    defer drawHangs(area, c, hangs);
+    defer drawHangs(area, c, with.hangs);
     const ar = dvui.currentWindow().arena();
     const ax = camera3d.camAxes(c);
     // Lit as the camera turned, whatever the heights shown.
     const lights = shade3d.lightsFor(camera3d.camAxes(c.unsquashed()));
     // On SDL GPU: drawn there, with a depth buffer (apps/gui/gpu.zig).
-    if (shade3d.gpuMesh(ms)) |reach_from| {
-        const reach = shade3d.boxReach(reach_from, c.target);
-        if (gpu.drawMesh(view, area, .{ .axes = ax, .target = c.target, .ppm = c.ppm, .reach = reach, .lights = lights, .forward = camera3d.camAxes(c.unsquashed())[2], .edge_half_px = 0.4 * dvui.windowNaturalScale() })) return;
+    if (shade3d.gpuMesh(ms, with.ghosts)) |mesh_box| {
+        var reach = shade3d.boxReach(mesh_box, c.target);
+        if (with.box) |b| reach = @max(reach, shade3d.boxReach(b, c.target));
+        var scene: gpu.Scene = .{ .mesh = ms.tris.len > 0 };
+        if (with.props) |p| if (!p.isEmpty()) {
+            reach = @max(reach, shade3d.boxReach(p.box().?, c.target));
+            scene.props = p.upload();
+        };
+        var laid: std.ArrayList(gpu.BeadDraw) = .empty;
+        for (with.beads) |b| laid.append(ar, beads3d.scene(b, area, c) orelse continue) catch break;
+        scene.beads = laid.items;
+        if (gpu.drawMesh(view, area, .{ .axes = ax, .target = c.target, .ppm = c.ppm, .reach = reach, .lights = lights, .forward = camera3d.camAxes(c.unsquashed())[2], .edge_half_px = 0.4 * dvui.windowNaturalScale() }, scene)) return;
     }
+    if (with.props) |p| p.draw(area, c);
+    defer for (with.beads) |b| beads3d.draw(b, area, c);
     const nrm = shade3d.vertexNormals(view, ms);
     const occl: ?[]const f32 = if (nrm) |nv| shade3d.meshAo(ms, nv) else null;
     const cx = area.x + area.w / 2;
@@ -138,6 +165,7 @@ pub fn drawMesh(view: usize, area: dvui.Rect.Physical, c: camera3d.Cam3d, ms: oc
     const Item = struct { t: u32, level: f32, top: bool, depth: f32, group: u32 = 0, gdepth: f32 = 0 };
     var items: std.ArrayList(Item) = .empty;
     for (ms.tris, 0..) |t, k| {
+        if (with.ghosts.of(k) == 0) continue;
         const p0 = v3.from32(ms.pos[t[0]]);
         const p1 = v3.from32(ms.pos[t[1]]);
         const p2 = v3.from32(ms.pos[t[2]]);
@@ -201,7 +229,7 @@ pub fn drawMesh(view: usize, area: dvui.Rect.Physical, c: camera3d.Cam3d, ms: oc
             const flat = v3.unit(v3.cross(v3.sub(v3.from32(ms.pos[t[1]]), p0), v3.sub(v3.from32(ms.pos[t[2]]), p0)));
             const col = ms.colour[it.t].color;
             const base = faces.tinted(it.t, display.fix(dvui.Color{ .r = col.r, .g = col.g, .b = col.b }));
-            const alpha: u8 = if (mesh_jobs.isPlane(ms.colour[it.t])) mesh_jobs.plane_alpha else 255;
+            const alpha: u8 = if (mesh_jobs.isPlane(ms.colour[it.t])) mesh_jobs.plane_alpha else with.ghosts.of(it.t);
             var v: [3]dvui.Point.Physical = undefined;
             for (t, &v) |vi, *o| {
                 const q = v3.sub(v3.from32(ms.pos[vi]), c.target);
@@ -314,7 +342,7 @@ pub fn canvasDepth(v: u8) void {
         defer cut_view.cut_space = null;
         // The chosen face and the one under the pointer, tinted as drawn.
         faces.tintFaces(v, .{ .mesh = ms, .owners = slot.?.owners }, if (face_tool.hover(v)) |h| h.face else null, camera3d.viewFree(area));
-        drawMesh(v, area, cam.*, ms, slot.?.owners, &.{});
+        drawMesh(v, area, cam.*, ms, slot.?.owners, .{});
         faces.untint();
         if (cut_view.cut_space) |si| ref_planes.draw(v, si, area, cam.*);
         if (doc.state.tool == .project_plane) if (cut_view.cut_space) |si| project_tool.projPreview(v, si, area, cam.*);

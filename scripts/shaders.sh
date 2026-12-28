@@ -9,7 +9,7 @@
 # usual choice) the 3D views draw on the CPU, as without SDL GPU.
 set -e
 cd "$(dirname "$0")/../apps/gui/shaders"
-for s in mesh.vert mesh.frag edge.vert; do
+for s in mesh.vert mesh.frag edge.vert bead.vert; do
     glslangValidator -V -o "$s.spv" "$s"
     spirv-cross --msl --msl-version 20000 --output "$s.msl" "$s.spv"
 done

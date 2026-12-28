@@ -9,6 +9,9 @@ const docviews = @import("graven_ui").views;
 const i18n = @import("i18n.zig");
 const camera3d = @import("view3d/camera3d.zig");
 const draw3d = @import("view3d/draw3d.zig");
+const shade3d = @import("view3d/shade3d.zig");
+const props3d = @import("view3d/props.zig");
+const faces3d = @import("view3d/faces.zig");
 const programs = @import("programs.zig");
 const mesh_jobs = @import("view3d/mesh_jobs.zig");
 const off_thread = @import("off_thread.zig");
@@ -1306,6 +1309,8 @@ pub fn manufactureView(v: u8) void {
         // A press gives it the keyboard.
         if (me.action == .press and active and dvui.eventMatchSimple(e, box.data())) dvui.focusWidget(box.data().id, null, e.num);
         if (app.vl.views[v].solid) {
+            // (Its key and timeline take their own.)
+            if (!dvui.captured(box.data().id) and !programs.free(v, plan.id, full, me.p)) continue;
             camera3d.orbitEvent(e, box.data(), area, cam, v, active);
             continue;
         }
@@ -1358,23 +1363,23 @@ pub fn manufactureView(v: u8) void {
         if (got) |ms| {
             if (!cam.set) camera3d.fitCam(cam, area, ms);
             if (camera3d.cam_moves[v] != null) camera3d.stepCamMove(v, cam);
-            draw3d.drawMesh(v, area, cam.*, ms, slot.?.owners, if (plan_findings_shown) slot.?.hangs else &.{});
         }
-        // Its machine programs played back over the parts (G-code,
-        // programs.zig); with no parts, fitted to what they make.
+        // Its machine program played back over the parts (G-code,
+        // programs.zig); with no parts, fitted to what it makes.
         if (programs.programOfPlan(plan.id) != null) {
             if (!cam.set or (got != null and got.?.tris.len == 0 and !programs.fitted[v])) if (programs.bounds(plan.id)) |pb| {
                 programs.fitted[v] = true;
                 const corners = [_][3]f32{ .{ @floatCast(pb[0][0]), @floatCast(pb[0][1]), @floatCast(pb[0][2]) }, .{ @floatCast(pb[1][0]), @floatCast(pb[1][1]), @floatCast(pb[1][2]) } };
                 camera3d.fitCam(cam, area, .{ .pos = &corners });
             };
-            programs.draw3d(v, area, cam.*, plan.id, if (got) |ms| ms.tris.len == 0 else true);
-            if (got == null) {
-                dvui.clipSet(prev_clip);
-                programs.timeline(v, plan.id);
-                return;
-            }
         }
+        drawScene(v, area, cam.*, plan, if (got) |ms| .{ .mesh = ms, .owners = slot.?.owners, .hangs = slot.?.hangs } else null);
+        if (got == null and programs.programOfPlan(plan.id) != null) {
+            dvui.clipSet(prev_clip);
+            programs.timeline(v, plan.id);
+            return;
+        }
+        dvui.clipSet(prev_clip);
         var cap3 = dvui.textLayout(@src(), .{}, .{ .background = true, .color_fill = .{ .color = backdrop.opacity(0.85) }, .gravity_x = 0, .gravity_y = 0, .margin = .all(8), .padding = .all(4), .id_extra = v + 100 });
         if (got) |ms| {
             if (stillEmpty(plan)) |what|
@@ -1387,7 +1392,6 @@ pub fn manufactureView(v: u8) void {
             cap3.addText(words.fmt("{s}: building it…", .{plan.name}), .{ .color_text = .{ .color = canvas_colours.now.name } });
         } else cap3.addText(words.fmt("{s}: no 3D view: {s}.", .{ plan.name, (if (slot) |sl| sl.failed else null) orelse "the panels are still being laid out" }), .{ .color_text = .{ .color = canvas_colours.now.problem } });
         cap3.deinit();
-        dvui.clipSet(prev_clip);
         programs.timeline(v, plan.id);
         return;
     }
@@ -1449,6 +1453,26 @@ pub fn manufactureView(v: u8) void {
     if (plan_findings_shown) if (hangsText(mesh_jobs.planHangs(id) orelse &.{})) |t| cap.addText(words.fmt("{s} ", .{t}), .{ .color_text = .{ .color = canvas_colours.now.problem } });
     cap.addText(words.fmt("{s}: {s}", .{ plan.name, stillEmpty(plan) orelse (if (prints) i18n.text("from above, as it stands on the print bed. 3: in 3D.") else i18n.text("from above, as its operations make it. 3: in 3D.")) }), .{ .color_text = .{ .color = canvas_colours.now.name } });
     cap.deinit();
+}
+
+/// Plan `plan` in 3D view `v`, seen by `cam`: its parts as built (null:
+/// not yet), what stands round them, and what its program has made.
+fn drawScene(v: u8, area: dvui.Rect.Physical, cam: camera3d.Cam3d, plan: manufacture.Plan, built: ?struct { mesh: occt3d.Mesh, owners: []const faces3d.Owned, hangs: []const mesh_jobs.Hangs }) void {
+    if (!cam.set) return;
+    const mesh: occt3d.Mesh = if (built) |b| b.mesh else .{};
+    var props: props3d.Props = .{ .a = dvui.currentWindow().arena() };
+    if (mesh.tris.len == 0) programs.addStock(&props, plan.id);
+    const made = programs.made(v, plan.id);
+    const ghosts: shade3d.Ghosts = if (built) |b| programs.ghosts(v, plan.id, mesh, b.owners) else .{};
+    draw3d.drawMesh(v, area, cam, mesh, if (built) |b| b.owners else &.{}, .{
+        // (Not over the print that hides the part they are of.)
+        .hangs = if (built != null and plan_findings_shown and !(ghosts.runs.len > 0 and ghosts.alpha == 0)) built.?.hangs else &.{},
+        .props = &props,
+        .beads = if (made) |x| &.{x} else &.{},
+        .box = if (made != null) programs.bounds(plan.id) else null,
+        .ghosts = ghosts,
+    });
+    if (made != null) programs.drawHead(v, area, cam, plan.id);
 }
 
 /// Where a point of a plan's solids is in its view from above; of a piece

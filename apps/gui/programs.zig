@@ -29,6 +29,12 @@ const mesh_jobs = @import("view3d/mesh_jobs.zig");
 const ribbon_tiles = @import("ribbon_tiles.zig");
 const ui = @import("graven_ui");
 const words = @import("words.zig");
+const look = @import("program_look.zig");
+const beads3d = @import("view3d/beads.zig");
+const props3d = @import("view3d/props.zig");
+const shade3d = @import("view3d/shade3d.zig");
+const occt3d = @import("graven_occt3d");
+const faces = @import("view3d/faces.zig");
 const gcode = layout.gcode;
 const geom = layout.geom;
 const ObjectId = layout.model.ObjectId;
@@ -46,6 +52,9 @@ pub const Read = struct {
     /// The source text and where each of its lines starts.
     text: []const u8 = "",
     line_starts: []const u32 = &.{},
+    /// What it lays, as solids, and how long that takes.
+    beads: beads3d.Beads = .{},
+    measures: gcode.measures.Measures = .{},
     message: []const u8 = "",
     /// How long reading and timing took, ms.
     ms: f64 = 0,
@@ -99,7 +108,8 @@ const Reading = struct {
         var starts: std.ArrayList(u32) = .empty;
         try starts.append(a, 0);
         for (text, 0..) |c, k| if (c == '\n' and k + 1 < text.len) try starts.append(a, @intCast(k + 1));
-        return .{ .program = p, .ends = ends, .text = text, .line_starts = starts.items };
+        const laid = try beads3d.Beads.of(a, p, stop);
+        return .{ .program = p, .ends = ends, .text = text, .line_starts = starts.items, .beads = laid, .measures = try .of(a, p, ends, stop) };
     }
 
     pub fn deinit(w: *Reading) void {
@@ -198,6 +208,7 @@ pub fn deinit() void {
     while (entries.items.len > 0) forget(entries.items.len - 1);
     entries.deinit(doc.state.gpa);
     entries = .empty;
+    look.deinit();
 }
 
 // Import ----------------------------------------------------------------------
@@ -344,8 +355,7 @@ fn centreOnParts(i: usize, pb: [2][3]f32) void {
     };
 }
 
-/// The plan's parts as flat sheets in 3D (x, y up: the canvas's y
-/// turned), mm, `.{lo, hi}`, their thickness from their stock where known.
+/// The plan's parts as flat sheets where they lie, mm, `.{lo, hi}`.
 fn stockBoxes(plan_id: ObjectId) []const [2][3]f64 {
     const m = &doc.state.model;
     const pi = m.planIndex(plan_id) orelse return &.{};
@@ -353,7 +363,7 @@ fn stockBoxes(plan_id: ObjectId) []const [2][3]f64 {
     var out: std.ArrayList([2][3]f64) = .empty;
     for (app.mfgGeometry(m.plans.items[pi].*)) |pt| {
         const b = app.panelBox(pt.panel);
-        out.append(ar, .{ .{ b.x0, -b.y1, 0 }, .{ b.x1, -b.y0, 0 } }) catch break;
+        out.append(ar, .{ .{ b.x0, b.y0, 0 }, .{ b.x1, b.y1, 0 } }) catch break;
     }
     return out.items;
 }
@@ -417,166 +427,140 @@ pub fn bounds(plan_id: ObjectId) ?[2][3]f64 {
     return if (any) .{ lo, hi } else null;
 }
 
-/// A feature's colour (the slicers' usual ones).
-fn featureColour(f: gcode.Feature) dvui.Color {
-    return switch (f) {
-        .outer_wall => .{ .r = 0xff, .g = 0x8c, .b = 0x1a },
-        .inner_wall => .{ .r = 0xff, .g = 0xd2, .b = 0x4a },
-        .infill => .{ .r = 0xb3, .g = 0x2e, .b = 0x2e },
-        .solid_infill => .{ .r = 0x9a, .g = 0x4f, .b = 0xd6 },
-        .top => .{ .r = 0xf2, .g = 0x4a, .b = 0x5a },
-        .bottom => .{ .r = 0x5a, .g = 0x8f, .b = 0xd6 },
-        .bridge => .{ .r = 0x4f, .g = 0x9e, .b = 0xe8 },
-        .support => .{ .r = 0x3c, .g = 0xb3, .b = 0x6c },
-        .skirt => .{ .r = 0x2f, .g = 0xb5, .b = 0xa8 },
-        .other => .{ .r = 0xc8, .g = 0xc8, .b = 0xc8 },
-        .none => .{ .r = 0xe0, .g = 0x9a, .b = 0x3c },
+/// What plan `plan_id`'s program has made by view `v`'s playhead, for the
+/// view to draw with the plan's parts; null while there is none.
+pub fn made(v: u8, plan_id: ObjectId) ?beads3d.Shown {
+    centreWhenBuilt();
+    const i = programOfPlan(plan_id) orelse return null;
+    const r = derived(i) orelse return null;
+    const p = r.program orelse return null;
+    if (p.count() == 0) return null;
+    const mp = doc.state.model.machine_programs.items[i].*;
+    advance(v, r);
+    const where = under(v, r);
+    const col = look.colours(v, r) orelse return null;
+    var at = mp.at.in(layout.units.mm);
+    // (A burn is seen on the face it is in, not under it.)
+    if (!p.dialect.additive()) at[2] += 0.03;
+    const bead = r.beads.before[where.move];
+    return .{
+        .id = std.hash.Wyhash.hash(v, std.mem.asBytes(&keyOf(mp))),
+        .beads = &r.beads,
+        .colours = col.colours,
+        .colour_key = col.key,
+        .from = if (look.looks[v].one_layer) firstOfLayer(p, r, p.layer[where.move]) else 0,
+        // (A move that lays nothing: what is before it, whole.)
+        .last = if (bead < r.beads.move.len and r.beads.move[bead] == where.move) bead else bead -| 1,
+        .along = if (bead < r.beads.move.len and r.beads.move[bead] == where.move) @floatCast(where.along) else 1,
+        .at = at,
     };
 }
 
-/// Plan `plan_id`'s programs drawn in 3D view `v` (camera `c`, in
-/// `area`): what each has made by the playhead, the head where it is.
-pub fn draw3d(v: u8, area: dvui.Rect.Physical, c: camera3d.Cam3d, plan_id: ObjectId, stock: bool) void {
-    centreWhenBuilt();
+/// The move under view `v`'s playhead, and how far along it is.
+fn under(v: u8, r: *const Read) gcode.plan.At {
+    return if (plays[v].t) |t| gcode.plan.at(r.ends, t) else .{ .move = r.program.?.count() - 1, .along = 1 };
+}
+
+/// The first bead laid on layer `l`.
+fn firstOfLayer(p: gcode.Program, r: *const Read, l: u32) u32 {
+    const k = std.mem.indexOfScalar(u32, p.layer, l) orelse return 0;
+    return r.beads.before[k];
+}
+
+/// The triangles of `owners` that are the parts plan `plan_id`'s program
+/// prints: those standing where it lays its beads, which hide them. How
+/// they are seen through is the view's (`look`).
+pub fn ghosts(v: u8, plan_id: ObjectId, ms: occt3d.Mesh, owners: []const faces.Owned) shade3d.Ghosts {
+    const i = programOfPlan(plan_id) orelse return .{};
+    const r = derived(i) orelse return .{};
+    const p = r.program orelse return .{};
+    if (!p.dialect.additive()) return .{};
+    const b = p.bounds();
+    const at = doc.state.model.machine_programs.items[i].at.in(layout.units.mm);
+    var runs: std.ArrayList([2]usize) = .empty;
+    for (owners) |o| {
+        if (o.owner == .plane) continue;
+        var mid: [2]f64 = .{ 0, 0 };
+        var n: f64 = 0;
+        for (ms.tris[o.tris[0]..@min(o.tris[1], ms.tris.len)]) |t| for (t) |vi| {
+            for (0..2) |c| mid[c] += ms.pos[vi][c];
+            n += 1;
+        };
+        if (n == 0) continue;
+        const inside = for (0..2) |c| {
+            const x = mid[c] / n - at[c];
+            if (x < b[0][c] or x > b[1][c]) break false;
+        } else true;
+        if (inside) runs.append(dvui.currentWindow().arena(), o.tris) catch break;
+    }
+    return .{ .runs = runs.items, .alpha = switch (look.looks[v].design) {
+        .hidden => 0,
+        .through => 90,
+    } };
+}
+
+/// The sheets plan `plan_id`'s parts are cut from, where nothing of it is
+/// built as a solid, under what its program does.
+pub fn addStock(props: *props3d.Props, plan_id: ObjectId) void {
+    if (programOfPlan(plan_id) == null) return;
+    for (stockBoxes(plan_id)) |b| {
+        const birch: dvui.Color = .{ .r = 0xd8, .g = 0xbc, .b = 0x8e };
+        props.quad(.{ .{ b[0][0], b[0][1], 0 }, .{ b[1][0], b[0][1], 0 }, .{ b[1][0], b[1][1], 0 }, .{ b[0][0], b[1][1], 0 } }, birch) catch return;
+    }
+}
+
+/// Plan `plan_id`'s program's head in view `v`, where the playhead is,
+/// while playing or paused partway.
+pub fn drawHead(v: u8, area: dvui.Rect.Physical, c: camera3d.Cam3d, plan_id: ObjectId) void {
+    if (plays[v].t == null) return;
     const i = programOfPlan(plan_id) orelse return;
     const r = derived(i) orelse return;
     const p = r.program orelse return;
-    const mp = doc.state.model.machine_programs.items[i].*;
-    const play = &plays[v];
-    advance(v, r);
-    const ar = dvui.currentWindow().arena();
+    const at = doc.state.model.machine_programs.items[i].at.in(layout.units.mm);
+    const where = under(v, r);
+    const mk = where.move;
     const ax = camera3d.camAxes(c);
-    const cx = area.x + area.w / 2;
-    const cy = area.y + area.h / 2;
     const px = dvui.windowNaturalScale();
-    const S = struct {
-        fn screen(q_: [3]f32, at: [3]f64, cam: camera3d.Cam3d, axes: [3][3]f64, x0: f32, y0: f32) dvui.Point.Physical {
-            const q: [3]f64 = .{ q_[0] + at[0] - cam.target[0], q_[1] + at[1] - cam.target[1], (q_[2] + at[2]) * cam.squash - cam.target[2] };
-            return .{
-                .x = @floatCast(x0 + (q[0] * axes[0][0] + q[1] * axes[0][1] + q[2] * axes[0][2]) * cam.ppm),
-                .y = @floatCast(y0 - (q[0] * axes[1][0] + q[1] * axes[1][1] + q[2] * axes[1][2]) * cam.ppm),
-            };
+    const Place = struct {
+        area: dvui.Rect.Physical,
+        c: camera3d.Cam3d,
+        ax: [3][3]f64,
+        at: [3]f64,
+        fn of(s: @This(), q: [3]f32) dvui.Point.Physical {
+            return beads3d.screen(.{ q[0] + s.at[0], q[1] + s.at[1], q[2] + s.at[2] }, s.area, s.c, s.ax);
         }
     };
-    const where = if (play.t) |t| gcode.plan.at(r.ends, t) else gcode.plan.At{ .move = p.count() - 1, .along = 1 };
-    // With no parts built as solids (a plan that cuts and prints), the
-    // sheets they are cut from, under what the program does.
-    if (stock) for (stockBoxes(plan_id)) |sb| {
-        const zero: [3]f64 = .{ 0, 0, 0 };
-        const q = [4][3]f32{ .{ @floatCast(sb[0][0]), @floatCast(sb[0][1]), 0 }, .{ @floatCast(sb[1][0]), @floatCast(sb[0][1]), 0 }, .{ @floatCast(sb[1][0]), @floatCast(sb[1][1]), 0 }, .{ @floatCast(sb[0][0]), @floatCast(sb[1][1]), 0 } };
-        var sbld = dvui.Triangles.Builder.init(ar, 4, 6) catch break;
-        const birch: dvui.Color.PMA = .fromColor(display.fix(dvui.Color{ .r = 0xd8, .g = 0xbc, .b = 0x8e }));
-        for (q) |corner| sbld.appendVertex(.{ .pos = S.screen(corner, zero, c, ax, cx, cy), .col = birch });
-        sbld.appendTriangles(&.{ 0, 1, 2, 0, 2, 3 });
-        dvui.renderTriangles(sbld.build_unowned(), null) catch {};
-    };
-    const b = p.bounds();
-    const zspan: f32 = @max(1e-3, b[1][2] - b[0][2]);
-    const laser = !p.dialect.additive();
-    const at = mp.at.in(layout.units.mm);
-    const batch = 8000;
-    var bld = dvui.Triangles.Builder.init(ar, 4 * batch, 6 * batch) catch return;
-    var quads: usize = 0;
-    const Flush = struct {
-        fn f(bl: *dvui.Triangles.Builder, n: *usize, a: std.mem.Allocator) void {
-            if (n.* == 0) return;
-            dvui.renderTriangles(bl.build_unowned(), null) catch {};
-            bl.* = dvui.Triangles.Builder.init(a, 4 * batch, 6 * batch) catch return;
-            n.* = 0;
-        }
-    };
-    var start: ?dvui.Point.Physical = null;
-    var k: usize = 0;
-    while (k <= where.move and k < p.count()) : (k += 1) {
-        const kind = p.kind[k];
-        if (kind != .extrude and kind != .burn) {
-            start = null;
-            continue;
-        }
-        var to = p.pos[k + 1];
-        if (k == where.move and where.along < 1) {
-            const f: f32 = @floatCast(where.along);
-            for (0..3) |a| to[a] = p.pos[k][a] + (p.pos[k + 1][a] - p.pos[k][a]) * f;
-        }
-        const s0 = start orelse S.screen(p.pos[k], at, c, ax, cx, cy);
-        const s1 = S.screen(to, at, c, ax, cx, cy);
-        const dx = s1.x - s0.x;
-        const dy = s1.y - s0.y;
-        const len = @sqrt(dx * dx + dy * dy);
-        // Moves under a pixel joined to the next of the same look.
-        const next_same = k + 1 < p.count() and k + 1 <= where.move and p.kind[k + 1] == kind and p.feature[k + 1] == p.feature[k];
-        if (len < 1.0 * px and next_same) {
-            start = s0;
-            continue;
-        }
-        start = s1;
-        // Wholly to one side of the view: not seen. (Both ends out of it is
-        // not enough: close up, a long line crosses it.)
-        if (@max(s0.x, s1.x) < area.x or @min(s0.x, s1.x) > area.x + area.w or
-            @max(s0.y, s1.y) < area.y or @min(s0.y, s1.y) > area.y + area.h) continue;
-        if (len == 0) continue;
-        const width: f32 = if (laser) 0.15 else p.width[k];
-        const hw: f32 = @max(@as(f32, if (laser) 1.0 else 0.6) * px, width * @as(f32, @floatCast(c.ppm)) / 2);
-        const nx = -dy / len * hw;
-        const ny = dx / len * hw;
-        var col: dvui.Color = undefined;
-        if (laser) {
-            // Charred where it burnt, darker for more power.
-            const pw: f32 = std.math.clamp(p.amount[k], 0.05, 1);
-            col = .{ .r = @intFromFloat(0x6a - 0x40 * pw), .g = @intFromFloat(0x3a - 0x28 * pw), .b = @intFromFloat(0x1c - 0x14 * pw) };
-        } else {
-            const base = featureColour(p.feature[k]);
-            // Higher layers lighter, so they read apart.
-            const lift: f32 = 0.72 + 0.28 * (p.pos[k][2] - b[0][2]) / zspan;
-            col = .{ .r = @intFromFloat(@min(255, @as(f32, @floatFromInt(base.r)) * lift)), .g = @intFromFloat(@min(255, @as(f32, @floatFromInt(base.g)) * lift)), .b = @intFromFloat(@min(255, @as(f32, @floatFromInt(base.b)) * lift)) };
-        }
-        const pc: dvui.Color.PMA = .fromColor(display.fix(col));
-        const v0: dvui.Vertex.Index = @intCast(4 * quads);
-        bld.appendVertex(.{ .pos = .{ .x = s0.x + nx, .y = s0.y + ny }, .col = pc });
-        bld.appendVertex(.{ .pos = .{ .x = s1.x + nx, .y = s1.y + ny }, .col = pc });
-        bld.appendVertex(.{ .pos = .{ .x = s1.x - nx, .y = s1.y - ny }, .col = pc });
-        bld.appendVertex(.{ .pos = .{ .x = s0.x - nx, .y = s0.y - ny }, .col = pc });
-        bld.appendTriangles(&.{ v0, v0 + 1, v0 + 2, v0, v0 + 2, v0 + 3 });
-        quads += 1;
-        if (quads == batch) Flush.f(&bld, &quads, ar);
+    const to: Place = .{ .area = area, .c = c, .ax = ax, .at = at };
+    var hp = p.pos[mk + 1];
+    const f: f32 = @floatCast(where.along);
+    for (0..3) |a| hp[a] = p.pos[mk][a] + (p.pos[mk + 1][a] - p.pos[mk][a]) * f;
+    const h = to.of(hp);
+    // A travel under way: the line it is going along.
+    if (p.kind[mk] == .travel)
+        dvui.Path.stroke(.{ .points = &.{ to.of(p.pos[mk]), to.of(p.pos[mk + 1]) } }, .{ .thickness = 1.5 * px, .color = .{ .color = .{ .r = 0x3c, .g = 0x8c, .b = 0xff, .a = 200 } } });
+    if (!p.dialect.additive()) {
+        const red: dvui.Color = .{ .r = 0xff, .g = 0x30, .b = 0x30 };
+        dvui.Path.stroke(.{ .points = &.{ .{ .x = h.x - 9 * px, .y = h.y }, .{ .x = h.x + 9 * px, .y = h.y } } }, .{ .thickness = 1.5 * px, .color = .{ .color = red } });
+        dvui.Path.stroke(.{ .points = &.{ .{ .x = h.x, .y = h.y - 9 * px }, .{ .x = h.x, .y = h.y + 9 * px } } }, .{ .thickness = 1.5 * px, .color = .{ .color = red } });
+        return;
     }
-    Flush.f(&bld, &quads, ar);
-    // The head, where the playhead is, while playing or paused partway.
-    if (play.t != null) {
-        const mk = where.move;
-        var hp = p.pos[mk + 1];
-        const f: f32 = @floatCast(where.along);
-        for (0..3) |a| hp[a] = p.pos[mk][a] + (p.pos[mk + 1][a] - p.pos[mk][a]) * f;
-        const h = S.screen(hp, at, c, ax, cx, cy);
-        // A travel under way: the line it is going along.
-        if (p.kind[mk] == .travel) {
-            const s0 = S.screen(p.pos[mk], at, c, ax, cx, cy);
-            const s1 = S.screen(p.pos[mk + 1], at, c, ax, cx, cy);
-            dvui.Path.stroke(.{ .points = &.{ s0, s1 } }, .{ .thickness = 1.5 * px, .color = .{ .color = .{ .r = 0x3c, .g = 0x8c, .b = 0xff, .a = 200 } } });
-        }
-        if (laser) {
-            dvui.Path.stroke(.{ .points = &.{ .{ .x = h.x - 9 * px, .y = h.y }, .{ .x = h.x + 9 * px, .y = h.y } } }, .{ .thickness = 1.5 * px, .color = .{ .color = .{ .r = 0xff, .g = 0x30, .b = 0x30 } } });
-            dvui.Path.stroke(.{ .points = &.{ .{ .x = h.x, .y = h.y - 9 * px }, .{ .x = h.x, .y = h.y + 9 * px } } }, .{ .thickness = 1.5 * px, .color = .{ .color = .{ .r = 0xff, .g = 0x30, .b = 0x30 } } });
-        } else {
-            // A nozzle: a cone above the point it lays at.
-            const up = S.screen(.{ hp[0], hp[1], hp[2] + 6 }, at, c, ax, cx, cy);
-            const ux = up.x - h.x;
-            const uy = up.y - h.y;
-            const ul = @max(1, @sqrt(ux * ux + uy * uy));
-            const cone = @max(14 * px, ul);
-            const tx = ux / ul * cone;
-            const ty = uy / ul * cone;
-            const wx = -ty * 0.45;
-            const wy = tx * 0.45;
-            var tb = dvui.Triangles.Builder.init(ar, 3, 3) catch return;
-            const nz: dvui.Color.PMA = .fromColor(.{ .r = 0xc8, .g = 0x9b, .b = 0x3c, .a = 235 });
-            tb.appendVertex(.{ .pos = h, .col = nz });
-            tb.appendVertex(.{ .pos = .{ .x = h.x + tx + wx, .y = h.y + ty + wy }, .col = nz });
-            tb.appendVertex(.{ .pos = .{ .x = h.x + tx - wx, .y = h.y + ty - wy }, .col = nz });
-            tb.appendTriangles(&.{ 0, 1, 2 });
-            dvui.renderTriangles(tb.build_unowned(), null) catch {};
-        }
-    }
+    // A nozzle: a cone above the point it lays at.
+    const up = to.of(.{ hp[0], hp[1], hp[2] + 6 });
+    const ux = up.x - h.x;
+    const uy = up.y - h.y;
+    const ul = @max(1, @sqrt(ux * ux + uy * uy));
+    const cone = @max(14 * px, ul);
+    const tx = ux / ul * cone;
+    const ty = uy / ul * cone;
+    const wx = -ty * 0.45;
+    const wy = tx * 0.45;
+    var tb = dvui.Triangles.Builder.init(dvui.currentWindow().arena(), 3, 3) catch return;
+    const nz: dvui.Color.PMA = .fromColor(.{ .r = 0xc8, .g = 0x9b, .b = 0x3c, .a = 235 });
+    tb.appendVertex(.{ .pos = h, .col = nz });
+    tb.appendVertex(.{ .pos = .{ .x = h.x + tx + wx, .y = h.y + ty + wy }, .col = nz });
+    tb.appendVertex(.{ .pos = .{ .x = h.x + tx - wx, .y = h.y + ty - wy }, .col = nz });
+    tb.appendTriangles(&.{ 0, 1, 2 });
+    dvui.renderTriangles(tb.build_unowned(), null) catch {};
 }
 
 /// The playhead moved on by the time since the last frame, at the
@@ -596,7 +580,7 @@ fn advance(v: u8, r: *const Read) void {
     redraw.ask();
 }
 
-fn clock(buf: []u8, secs: f64) []const u8 {
+pub fn clock(buf: []u8, secs: f64) []const u8 {
     const s: u64 = @intFromFloat(@max(0, secs));
     return if (s >= 3600)
         std.fmt.bufPrint(buf, "{d}:{d:0>2}:{d:0>2}", .{ s / 3600, (s / 60) % 60, s % 60 }) catch ""
@@ -625,7 +609,18 @@ pub fn clearOf(plan_id: ObjectId, area: dvui.Rect.Physical) dvui.Rect.Physical {
     var r = area;
     r.h = @max(1, r.h - foot() * ns);
     if (linesFit(area.w / ns)) r.w -= lines_width * ns;
+    if (look.keyFits(area.w / ns)) {
+        r.x += look.key_width * ns;
+        r.w -= look.key_width * ns;
+    }
     return r;
+}
+
+/// Whether point `p` of 3D view `v` of plan `plan_id` is its scene's: not
+/// its timeline's, its lines' or its key's.
+pub fn free(v: u8, plan_id: ObjectId, area: dvui.Rect.Physical, p: dvui.Point.Physical) bool {
+    if (programOfPlan(plan_id) == null) return true;
+    return clearOf(plan_id, area).contains(p) and !look.covers(v, p);
 }
 
 /// The timeline under 3D view `v` of plan `plan_id`, and, where the view
@@ -649,6 +644,12 @@ pub fn timeline(v: u8, plan_id: ObjectId) void {
     const line = p.line[where.move];
     const room = dvui.parentGet().data().contentRect().justSize();
     const lines = linesFit(room.w);
+    look.clear(v);
+    look.drawKey(v, r);
+    if (look.layerSlider(v, p, p.layer[where.move], if (lines) room.w - lines_width else room.w, room.h - foot())) |l| {
+        play.t = r.ends[lastOfLayer(p, l)];
+        play.playing = false;
+    }
     {
         var bar = dvui.box(@src(), .{ .dir = .horizontal }, .{ .rect = .{ .x = 0, .y = room.h - foot(), .w = room.w, .h = bar_height }, .background = true, .color_fill = .{ .color = app.colors.desk }, .padding = .{ .x = 12, .y = 4, .w = 12, .h = 4 }, .id_extra = v });
         defer bar.deinit();
@@ -690,6 +691,11 @@ pub fn timeline(v: u8, plan_id: ObjectId) void {
             }
         }
     }
+}
+
+/// The last move on layer `l`.
+fn lastOfLayer(p: gcode.Program, l: u32) usize {
+    return std.mem.lastIndexOfScalar(u32, p.layer, l) orelse p.count() - 1;
 }
 
 /// The time at the end of the layer `step` away from the one under `t`.

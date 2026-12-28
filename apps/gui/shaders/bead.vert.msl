@@ -1,0 +1,131 @@
+#include <metal_stdlib>
+#include <simd/simd.h>
+
+using namespace metal;
+
+struct View
+{
+    float4x4 clip;
+    float4 key;
+    float4 fill;
+    float4 head;
+    float4 at;
+    float4 bead;
+};
+
+struct main0_out
+{
+    float4 v_colour [[user(locn0)]];
+    float4 gl_Position [[position]];
+};
+
+struct main0_in
+{
+    float3 a_p0 [[attribute(0)]];
+    float3 a_p1 [[attribute(1)]];
+    float2 a_size [[attribute(2)]];
+    float4 a_colour [[attribute(3)]];
+};
+
+vertex main0_out main0(main0_in in [[stage_in]], constant View& _45 [[buffer(0)]], uint gl_InstanceIndex [[instance_id]], uint gl_VertexIndex [[vertex_id]])
+{
+    main0_out out = {};
+    if (in.a_colour.w == 0.0)
+    {
+        out.gl_Position = float4(2.0, 2.0, 2.0, 1.0);
+        out.v_colour = in.a_colour;
+        return out;
+    }
+    float3 _52;
+    if (float(int(gl_InstanceIndex)) == _45.bead.x)
+    {
+        _52 = mix(in.a_p0, in.a_p1, float3(_45.bead.y));
+    }
+    else
+    {
+        _52 = in.a_p1;
+    }
+    float3 p1 = _52;
+    float3 run = in.a_p1 - in.a_p0;
+    float len = length(run);
+    float3 _79;
+    if (len > 9.9999999747524270787835121154785e-07)
+    {
+        _79 = run / float3(len);
+    }
+    else
+    {
+        _79 = float3(1.0, 0.0, 0.0);
+    }
+    float3 dir = _79;
+    float3 side = float3(-dir.y, dir.x, 0.0);
+    float sl = length(side);
+    float3 _102;
+    if (sl > 0.001000000047497451305389404296875)
+    {
+        _102 = side / float3(sl);
+    }
+    else
+    {
+        _102 = float3(0.0, 1.0, 0.0);
+    }
+    side = _102;
+    float3 up = cross(dir, side);
+    float hw = 0.5 * fast::max(in.a_size.x, _45.bead.z);
+    float hh = 0.5 * in.a_size.y;
+    float flat_w = fast::max(0.4000000059604644775390625 * hw, hw - hh);
+    int end = int(gl_VertexIndex) / 15;
+    int k = int(gl_VertexIndex) % 15;
+    float along = 0.0;
+    float across;
+    float level0;
+    if (k < 6)
+    {
+        across = (((k == 0) || (k == 4)) || (k == 5)) ? 1.0 : (-1.0);
+        float _171;
+        if (k < 2)
+        {
+            _171 = 1.0;
+        }
+        else
+        {
+            _171 = ((k == 2) || (k == 5)) ? 0.0 : (-1.0);
+        }
+        level0 = _171;
+    }
+    else
+    {
+        int j = (k - 6) / 3;
+        float _190;
+        if (j == 0)
+        {
+            _190 = 0.707106769084930419921875;
+        }
+        else
+        {
+            _190 = (j == 1) ? 0.0 : (-0.707106769084930419921875);
+        }
+        across = _190;
+        along = (j == 1) ? 1.0 : 0.707106769084930419921875;
+        level0 = float(1 - ((k - 6) % 3));
+    }
+    float3 outward = (side * across) + ((dir * along) * ((end == 0) ? (-1.0) : 1.0));
+    float r = (level0 == 0.0) ? hw : flat_w;
+    float3 p = (((select(p1, in.a_p0, bool3(end == 0)) + _45.at.xyz) + (outward * r)) + (up * (level0 * hh))) - float3(0.0, 0.0, hh);
+    float3 _256;
+    if (level0 == 0.0)
+    {
+        _256 = outward;
+    }
+    else
+    {
+        _256 = (outward * 0.449999988079071044921875) + (up * level0);
+    }
+    float3 n = fast::normalize(_256);
+    out.gl_Position = _45.clip * float4(p, 1.0);
+    float d = ((0.300000011920928955078125 + (0.5 * fast::max(0.0, dot(n, _45.key.xyz)))) + (0.1500000059604644775390625 * fast::max(0.0, dot(n, _45.fill.xyz)))) + (0.20000000298023223876953125 * fast::max(0.0, dot(n, _45.head.xyz)));
+    float sp = 0.100000001490116119384765625 * pow(fast::max(0.0, dot(n, fast::normalize(_45.key.xyz + _45.head.xyz))), 24.0);
+    out.v_colour = float4(fast::clamp((in.a_colour.xyz * d) + float3(sp), float3(0.0), float3(1.0)), in.a_colour.w);
+    return out;
+}
+

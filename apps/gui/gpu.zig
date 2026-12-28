@@ -115,9 +115,79 @@ pub const EdgeVertex = extern struct {
     n1: [3]f32 = .{ 0, 0, 0 },
 };
 
+/// A move a machine program makes, drawn solid (`shaders/bead.vert`): its
+/// top's ends (mm), how wide and high it is.
+pub const Bead = extern struct { p0: [3]f32, p1: [3]f32, size: [2]f32 };
+
+/// How many sets of beads are held at once (`uploadBeads`).
+pub const max_beads = 4;
+
+/// A set of beads as a view draws it.
+pub const BeadDraw = struct {
+    set: usize,
+    /// Which of them, as runs `.{from, to}`.
+    runs: []const [2]u32,
+    /// The one the playhead is on, drawn as far as `along` (0 to 1).
+    last: u32 = std.math.maxInt(u32),
+    along: f32 = 1,
+    /// Where their own origin is, mm.
+    at: [3]f32 = .{ 0, 0, 0 },
+    /// The least width drawn, mm.
+    least: f32 = 0,
+    /// Close enough for their round ends to show.
+    near: bool = true,
+};
+
+/// What a view draws besides its mesh.
+pub const Scene = struct {
+    /// Whether the mesh uploaded is drawn.
+    mesh: bool = true,
+    beads: []const BeadDraw = &.{},
+    /// Whether what `uploadProps` holds is drawn.
+    props: bool = false,
+};
+
+/// A bead's triangles, by its corners (`shaders/bead.vert`): the tube, then
+/// its round ends. (`bead_far` of them are the tube.)
+const bead_index: [bead_near]u16 = blk: {
+    var out: [bead_near]u16 = undefined;
+    var n: usize = 0;
+    const add = struct {
+        fn f(o: *[bead_near]u16, k: *usize, t: []const u16) void {
+            for (t) |x| {
+                o[k.*] = x;
+                k.* += 1;
+            }
+        }
+    }.f;
+    for (0..6) |i| {
+        const j = (i + 1) % 6;
+        add(&out, &n, &.{ i, i + 15, j + 15, i, j + 15, j });
+    }
+    for ([_]u16{ 0, 15 }) |e| {
+        // Round the end from its left to its right: upper, middle, lower.
+        const round = [5][3]u16{ .{ 0, 5, 4 }, .{ 6, 7, 8 }, .{ 9, 10, 11 }, .{ 12, 13, 14 }, .{ 1, 2, 3 } };
+        for (1..4) |i| for ([_]usize{ 0, 2 }) |level| {
+            add(&out, &n, &.{ e + round[0][level], e + round[i][level], e + round[i + 1][level] });
+        };
+        for (0..4) |i| for (0..2) |level| {
+            const a = e + round[i][level];
+            const b = e + round[i + 1][level];
+            const c = e + round[i][level + 1];
+            const d = e + round[i + 1][level + 1];
+            add(&out, &n, &.{ a, c, d, a, d, b });
+        };
+    }
+    std.debug.assert(n == bead_near);
+    break :blk out;
+};
+const bead_far = 36;
+const bead_near = 36 + 2 * (18 + 48);
+
 const Code = struct { spv: []const u8, msl: []const u8 };
 const mesh_vert: Code = .{ .spv = @embedFile("shaders/mesh.vert.spv"), .msl = @embedFile("shaders/mesh.vert.msl") };
 const edge_vert: Code = .{ .spv = @embedFile("shaders/edge.vert.spv"), .msl = @embedFile("shaders/edge.vert.msl") };
+const bead_vert: Code = .{ .spv = @embedFile("shaders/bead.vert.spv"), .msl = @embedFile("shaders/bead.vert.msl") };
 const mesh_frag: Code = .{ .spv = @embedFile("shaders/mesh.frag.spv"), .msl = @embedFile("shaders/mesh.frag.msl") };
 
 const colour_format = if (dvui.backend.kind == .sdl3) c3.SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM else 0;
@@ -138,6 +208,23 @@ const EdgeUniforms = extern struct {
     view: [4]f32,
     /// The direction the camera looks (into the scene).
     forward: [4]f32,
+};
+
+const BeadUniforms = extern struct {
+    clip: [16]f32,
+    key: [4]f32,
+    fill: [4]f32,
+    head: [4]f32,
+    at: [4]f32,
+    bead: [4]f32,
+};
+
+/// A vertex buffer and what is in it.
+const Buffer = if (dvui.backend.kind != .sdl3) struct {} else struct {
+    buf: ?*c3.SDL_GPUBuffer = null,
+    cap: u32 = 0,
+    count: u32 = 0,
+    key: u64 = std.math.maxInt(u64),
 };
 
 /// What a view draws into, kept while its size holds.
@@ -161,6 +248,16 @@ const State = if (dvui.backend.kind != .sdl3) struct {} else struct {
     /// Translucent faces (the canvas's plane): blended over what is
     /// drawn, writing no depth.
     clear_pipeline: *c3.SDL_GPUGraphicsPipeline,
+    bead_pipeline: *c3.SDL_GPUGraphicsPipeline,
+    bead_indices: *c3.SDL_GPUBuffer,
+    /// The beads held, and their colours.
+    beads: [max_beads]Buffer = @splat(.{}),
+    bead_colours: [max_beads]Buffer = @splat(.{}),
+    /// What stands round the mesh: its faces, those from `props_clear` on
+    /// translucent, and its lines.
+    props: Buffer = .{},
+    props_clear: u32 = 0,
+    prop_lines: Buffer = .{},
     depth_format: c3.SDL_GPUTextureFormat,
     samples: c3.SDL_GPUSampleCount,
     vbuf: ?*c3.SDL_GPUBuffer = null,
@@ -286,7 +383,47 @@ fn setup(dev: *c3.SDL_GPUDevice) ?State {
         c3.SDL_ReleaseGPUGraphicsPipeline(dev, edge_pipeline);
         return null;
     };
-    return .{ .dev = dev, .pipeline = pipeline, .edge_pipeline = edge_pipeline, .clear_pipeline = clear_pipeline, .depth_format = depth_format, .samples = samples };
+    const bead_pipeline = beadPipeline(dev, pi, fs) orelse {
+        c3.SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+        c3.SDL_ReleaseGPUGraphicsPipeline(dev, edge_pipeline);
+        c3.SDL_ReleaseGPUGraphicsPipeline(dev, clear_pipeline);
+        return null;
+    };
+    var indices: ?*c3.SDL_GPUBuffer = null;
+    var icap: u32 = 0;
+    if (!uploadTo(dev, c3.SDL_GPU_BUFFERUSAGE_INDEX, &indices, &icap, std.mem.sliceAsBytes(&bead_index))) {
+        c3.SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+        c3.SDL_ReleaseGPUGraphicsPipeline(dev, edge_pipeline);
+        c3.SDL_ReleaseGPUGraphicsPipeline(dev, clear_pipeline);
+        c3.SDL_ReleaseGPUGraphicsPipeline(dev, bead_pipeline);
+        return null;
+    }
+    return .{ .dev = dev, .pipeline = pipeline, .edge_pipeline = edge_pipeline, .clear_pipeline = clear_pipeline, .bead_pipeline = bead_pipeline, .bead_indices = indices.?, .depth_format = depth_format, .samples = samples };
+}
+
+/// The pipeline beads are drawn by: `from`'s, a move an instance.
+fn beadPipeline(dev: *c3.SDL_GPUDevice, from: c3.SDL_GPUGraphicsPipelineCreateInfo, fs: *c3.SDL_GPUShader) ?*c3.SDL_GPUGraphicsPipeline {
+    const vs = shader(dev, c3.SDL_GPU_SHADERSTAGE_VERTEX, 1, bead_vert) orelse return null;
+    defer c3.SDL_ReleaseGPUShader(dev, vs);
+    var vb: [2]c3.SDL_GPUVertexBufferDescription = @splat(std.mem.zeroes(c3.SDL_GPUVertexBufferDescription));
+    vb[0].slot = 0;
+    vb[0].pitch = @sizeOf(Bead);
+    vb[0].input_rate = c3.SDL_GPU_VERTEXINPUTRATE_INSTANCE;
+    vb[1].slot = 1;
+    vb[1].pitch = 4;
+    vb[1].input_rate = c3.SDL_GPU_VERTEXINPUTRATE_INSTANCE;
+    const attrs = [_]c3.SDL_GPUVertexAttribute{
+        .{ .location = 0, .buffer_slot = 0, .format = c3.SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, .offset = @offsetOf(Bead, "p0") },
+        .{ .location = 1, .buffer_slot = 0, .format = c3.SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, .offset = @offsetOf(Bead, "p1") },
+        .{ .location = 2, .buffer_slot = 0, .format = c3.SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, .offset = @offsetOf(Bead, "size") },
+        .{ .location = 3, .buffer_slot = 1, .format = c3.SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, .offset = 0 },
+    };
+    var pi = from;
+    pi.vertex_shader = vs;
+    pi.fragment_shader = fs;
+    pi.vertex_input_state = .{ .vertex_buffer_descriptions = &vb, .num_vertex_buffers = vb.len, .vertex_attributes = &attrs, .num_vertex_attributes = attrs.len };
+    pi.rasterizer_state.enable_depth_bias = false;
+    return c3.SDL_CreateGPUGraphicsPipeline(dev, &pi);
 }
 
 /// The GPU's state for 3D, made the first time it is asked for.
@@ -334,22 +471,74 @@ pub fn uploadMesh(key: u64, verts: []const MeshVertex, edges: []const EdgeVertex
     return true;
 }
 
+/// Whether set `set` holds the beads with `key`.
+pub fn beadsHeld(set: usize, key: u64) bool {
+    if (dvui.backend.kind != .sdl3) return false;
+    const s = get() orelse return false;
+    return s.beads[set].key == key;
+}
+
+/// Whether set `set`'s colours are those with `key`.
+pub fn beadColoursHeld(set: usize, key: u64) bool {
+    if (dvui.backend.kind != .sdl3) return false;
+    const s = get() orelse return false;
+    return s.bead_colours[set].key == key;
+}
+
+/// Set `set`'s beads, known by `key`.
+pub fn uploadBeads(set: usize, key: u64, beads: []const Bead) bool {
+    if (dvui.backend.kind != .sdl3) return false;
+    const s = get() orelse return false;
+    return hold(s, &s.beads[set], key, beads.len, std.mem.sliceAsBytes(beads));
+}
+
+/// Its beads' colours, one each; one of no opacity is not drawn.
+pub fn uploadBeadColours(set: usize, key: u64, colours: []const [4]u8) bool {
+    if (dvui.backend.kind != .sdl3) return false;
+    const s = get() orelse return false;
+    return hold(s, &s.bead_colours[set], key, colours.len, std.mem.sliceAsBytes(colours));
+}
+
+/// What stands round the mesh (a machine's bed, stock), unless what is held
+/// has this `key`: faces, those from `clear_from` on translucent, and lines.
+pub fn uploadProps(key: u64, verts: []const MeshVertex, lines: []const EdgeVertex, clear_from: usize) bool {
+    if (dvui.backend.kind != .sdl3) return false;
+    const s = get() orelse return false;
+    if (s.props.key == key) return true;
+    s.props_clear = @intCast(@min(clear_from, verts.len));
+    if (!hold(s, &s.prop_lines, key, lines.len, std.mem.sliceAsBytes(lines))) return false;
+    return hold(s, &s.props, key, verts.len, std.mem.sliceAsBytes(verts));
+}
+
+fn hold(s: *State, b: *Buffer, key: u64, count: usize, data: []const u8) bool {
+    b.key = std.math.maxInt(u64);
+    b.count = 0;
+    if (!upload(s, &b.buf, &b.cap, data)) return false;
+    b.count = @intCast(count);
+    b.key = key;
+    return true;
+}
+
 /// `data` into vertex buffer `buf` (made or grown as needed).
 fn upload(s: *State, buf: *?*c3.SDL_GPUBuffer, cap: *u32, data: []const u8) bool {
+    return uploadTo(s.dev, c3.SDL_GPU_BUFFERUSAGE_VERTEX, buf, cap, data);
+}
+
+fn uploadTo(dev: *c3.SDL_GPUDevice, usage: c3.SDL_GPUBufferUsageFlags, buf: *?*c3.SDL_GPUBuffer, cap: *u32, data: []const u8) bool {
     const bytes: u32 = @intCast(data.len);
     if (bytes == 0) return true;
     if (buf.* == null or cap.* < bytes) {
-        if (buf.*) |b| c3.SDL_ReleaseGPUBuffer(s.dev, b);
+        if (buf.*) |b| c3.SDL_ReleaseGPUBuffer(dev, b);
         buf.* = null;
-        buf.* = c3.SDL_CreateGPUBuffer(s.dev, &.{ .usage = c3.SDL_GPU_BUFFERUSAGE_VERTEX, .size = bytes, .props = 0 }) orelse return false;
+        buf.* = c3.SDL_CreateGPUBuffer(dev, &.{ .usage = usage, .size = bytes, .props = 0 }) orelse return false;
         cap.* = bytes;
     }
-    const tb = c3.SDL_CreateGPUTransferBuffer(s.dev, &.{ .usage = c3.SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, .size = bytes, .props = 0 }) orelse return false;
-    defer c3.SDL_ReleaseGPUTransferBuffer(s.dev, tb);
-    const p: [*]u8 = @ptrCast(c3.SDL_MapGPUTransferBuffer(s.dev, tb, false) orelse return false);
+    const tb = c3.SDL_CreateGPUTransferBuffer(dev, &.{ .usage = c3.SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, .size = bytes, .props = 0 }) orelse return false;
+    defer c3.SDL_ReleaseGPUTransferBuffer(dev, tb);
+    const p: [*]u8 = @ptrCast(c3.SDL_MapGPUTransferBuffer(dev, tb, false) orelse return false);
     @memcpy(p[0..bytes], data);
-    c3.SDL_UnmapGPUTransferBuffer(s.dev, tb);
-    const cmd = c3.SDL_AcquireGPUCommandBuffer(s.dev) orelse return false;
+    c3.SDL_UnmapGPUTransferBuffer(dev, tb);
+    const cmd = c3.SDL_AcquireGPUCommandBuffer(dev) orelse return false;
     const cp = c3.SDL_BeginGPUCopyPass(cmd);
     c3.SDL_UploadToGPUBuffer(cp, &.{ .transfer_buffer = tb, .offset = 0 }, &.{ .buffer = buf.*, .offset = 0, .size = bytes }, false);
     c3.SDL_EndGPUCopyPass(cp);
@@ -420,12 +609,14 @@ pub const Camera = struct {
     forward: ?[3]f64 = null,
 };
 
-/// Draws the uploaded mesh as `cam` sees it into `area` (view `slot`'s own
+/// Draws the uploaded mesh and `scene` as `cam` sees them into `area` (view `slot`'s own
 /// texture). False: nothing drawn, and the CPU should draw it.
-pub fn drawMesh(slot: usize, area: dvui.Rect.Physical, cam: Camera) bool {
+pub fn drawMesh(slot: usize, area: dvui.Rect.Physical, cam: Camera, scene: Scene) bool {
     if (dvui.backend.kind != .sdl3) return false;
     const s = get() orelse return false;
-    if (s.vbuf == null or s.vcount == 0) return s.vcount == 0 and s.key != std.math.maxInt(u64);
+    const mesh = scene.mesh and s.vbuf != null and s.vcount > 0;
+    const props = scene.props and s.props.key != std.math.maxInt(u64);
+    if (!mesh and !props and scene.beads.len == 0) return s.vcount == 0 and s.key != std.math.maxInt(u64);
     const w: u32 = @intFromFloat(@max(1, @min(8192, @round(area.w))));
     const h: u32 = @intFromFloat(@max(1, @min(8192, @round(area.h))));
     const t = targetFor(s, slot, w, h) orelse {
@@ -479,26 +670,47 @@ pub fn drawMesh(slot: usize, area: dvui.Rect.Physical, cam: Camera) bool {
         _ = c3.SDL_CancelGPUCommandBuffer(cmd);
         return false;
     };
-    c3.SDL_BindGPUGraphicsPipeline(pass, s.pipeline);
-    c3.SDL_BindGPUVertexBuffers(pass, 0, &.{ .buffer = s.vbuf, .offset = 0 }, 1);
-    c3.SDL_PushGPUVertexUniformData(cmd, 0, &u, @sizeOf(Uniforms));
-    if (s.vclear > 0) c3.SDL_DrawGPUPrimitives(pass, s.vclear, 1, 0, 0);
-    if (cam.edge_half_px > 0 and s.ecount > 0 and s.ebuf != null) {
+    const Drawing = struct {
+        pass: *c3.SDL_GPURenderPass,
+        cmd: *c3.SDL_GPUCommandBuffer,
+
+        /// Vertices `from` to `to` of `buf` by `pipeline`.
+        fn draw(d: @This(), pipeline: *c3.SDL_GPUGraphicsPipeline, buf: ?*c3.SDL_GPUBuffer, from: u32, to: u32, uniforms: []const u8) void {
+            if (buf == null or to <= from) return;
+            c3.SDL_BindGPUGraphicsPipeline(d.pass, pipeline);
+            c3.SDL_BindGPUVertexBuffers(d.pass, 0, &.{ .buffer = buf, .offset = 0 }, 1);
+            c3.SDL_PushGPUVertexUniformData(d.cmd, 0, uniforms.ptr, @intCast(uniforms.len));
+            c3.SDL_DrawGPUPrimitives(d.pass, to - from, 1, from, 0);
+        }
+    };
+    const d: Drawing = .{ .pass = pass, .cmd = cmd };
+    const lit = std.mem.asBytes(&u);
+    if (mesh) d.draw(s.pipeline, s.vbuf, 0, s.vclear, lit);
+    if (props) d.draw(s.pipeline, s.props.buf, 0, s.props_clear, lit);
+    for (scene.beads) |b| {
+        const held = s.beads[b.set];
+        const colours = s.bead_colours[b.set];
+        if (held.count == 0 or colours.count < held.count) continue;
+        const bu: BeadUniforms = .{ .clip = u.clip, .key = u.key, .fill = u.fill, .head = u.head, .at = .{ b.at[0], b.at[1], b.at[2], 0 }, .bead = .{ @floatFromInt(b.last), b.along, b.least, 0 } };
+        c3.SDL_BindGPUGraphicsPipeline(pass, s.bead_pipeline);
+        c3.SDL_BindGPUVertexBuffers(pass, 0, &[_]c3.SDL_GPUBufferBinding{ .{ .buffer = held.buf, .offset = 0 }, .{ .buffer = colours.buf, .offset = 0 } }, 2);
+        c3.SDL_BindGPUIndexBuffer(pass, &.{ .buffer = s.bead_indices, .offset = 0 }, c3.SDL_GPU_INDEXELEMENTSIZE_16BIT);
+        c3.SDL_PushGPUVertexUniformData(cmd, 0, &bu, @sizeOf(BeadUniforms));
+        for (b.runs) |run| {
+            const to = @min(run[1], held.count);
+            if (to > run[0]) c3.SDL_DrawGPUIndexedPrimitives(pass, if (b.near) bead_near else bead_far, to - run[0], 0, 0, run[0]);
+        }
+    }
+    if (cam.edge_half_px > 0) {
         // Pulled forward by about a pixel's worth of depth, at least a
         // hundredth of a millimetre.
         const pull: f32 = @floatCast(sz * @max(0.01, 1.5 / cam.ppm));
         const eu: EdgeUniforms = .{ .clip = u.clip, .view = .{ @floatFromInt(w), @floatFromInt(h), cam.edge_half_px, pull }, .forward = l4(cam.forward orelse ax[2]) };
-        c3.SDL_BindGPUGraphicsPipeline(pass, s.edge_pipeline);
-        c3.SDL_BindGPUVertexBuffers(pass, 0, &.{ .buffer = s.ebuf, .offset = 0 }, 1);
-        c3.SDL_PushGPUVertexUniformData(cmd, 0, &eu, @sizeOf(EdgeUniforms));
-        c3.SDL_DrawGPUPrimitives(pass, s.ecount, 1, 0, 0);
+        if (mesh) d.draw(s.edge_pipeline, s.ebuf, 0, s.ecount, std.mem.asBytes(&eu));
+        if (props) d.draw(s.edge_pipeline, s.prop_lines.buf, 0, s.prop_lines.count, std.mem.asBytes(&eu));
     }
-    if (s.vcount > s.vclear) {
-        c3.SDL_BindGPUGraphicsPipeline(pass, s.clear_pipeline);
-        c3.SDL_BindGPUVertexBuffers(pass, 0, &.{ .buffer = s.vbuf, .offset = 0 }, 1);
-        c3.SDL_PushGPUVertexUniformData(cmd, 0, &u, @sizeOf(Uniforms));
-        c3.SDL_DrawGPUPrimitives(pass, s.vcount - s.vclear, 1, s.vclear, 0);
-    }
+    if (props) d.draw(s.clear_pipeline, s.props.buf, s.props_clear, s.props.count, lit);
+    if (mesh) d.draw(s.clear_pipeline, s.vbuf, s.vclear, s.vcount, lit);
     c3.SDL_EndGPURenderPass(pass);
     if (!c3.SDL_SubmitGPUCommandBuffer(cmd)) return false;
 
