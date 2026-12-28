@@ -52,6 +52,7 @@ pub const caret = @import("caret.zig");
 pub const fab = @import("fab.zig");
 pub const workarea = @import("workarea.zig");
 pub const check = @import("check.zig");
+pub const overhang = @import("overhang.zig");
 pub const threemf = @import("graven_format_threemf");
 pub const gcode = @import("graven_format_gcode");
 pub const meshfile = @import("meshfile.zig");

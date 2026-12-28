@@ -144,7 +144,7 @@ pub const Print = struct {
 };
 
 /// Which of plan `mp`'s operations print part `panel`; null when none does.
-fn printing(a: Allocator, m: *const model.Model, mp: manufacture.Plan, panel: model.ObjectId) Allocator.Error!?[]const bool {
+pub fn printing(a: Allocator, m: *const model.Model, mp: manufacture.Plan, panel: model.ObjectId) Allocator.Error!?[]const bool {
     const on = try a.alloc(bool, mp.operations.len);
     var any = false;
     for (mp.operations, on, 0..) |op, *o, k| {
@@ -163,11 +163,14 @@ fn printOf(a: Allocator, m: *const model.Model, mp: manufacture.Plan, panel: usi
     const pr = for (mp.operations, on) |op, o| {
         if (o) break m.profileById(refId(op.process));
     } else null;
+    const stands: ?fab.Standing = fab.standing(a, m, mp, on, panel, placed, faces) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory else null;
+    const made: ?[]const fab.Step = fab.madeBy(a, m, mp, on, panel, placed, faces) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory else null;
     return .{
         .name = m.nameOf(pn),
         .stem = try safe(a, m.nameOf(pn)),
-        .steps = fab.madeBy(a, m, mp, on, panel, placed, faces) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory else null,
-        .rounds = try fab.madeRounds(a, m, mp, on, panel),
+        // (As it stands on the bed.)
+        .steps = if (stands != null and made != null) try stands.?.steps(a, made.?) else null,
+        .rounds = try (stands orelse fab.Standing.as_designed).rounds(a, try fab.madeRounds(a, m, mp, on, panel)),
         .stair = stair(pr),
         .tolerance = mp.tolerance,
         .meta = try threemfMeta(a, m),

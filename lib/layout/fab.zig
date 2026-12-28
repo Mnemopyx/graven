@@ -481,6 +481,82 @@ pub fn madeRounds(a: Allocator, m: *const model.Model, mp: manufacture.Plan, ops
     return out.items;
 }
 
+/// How a part of a plan stands on the print bed (Mnemopyx, 2026-12-28: up in
+/// the manufacturing view is away from the bed, whatever the canvas calls
+/// up; a panel may be printed with its top on it): as designed, or turned
+/// half a turn about the upright line across its middle, and its lowest
+/// point at 0.
+pub const Standing = struct {
+    over: bool = false,
+    /// Turned over: the sum of its outline's sides, about whose middle it
+    /// is turned.
+    across: f64 = 0,
+    /// The design's height that lies on the bed.
+    foot: f64 = 0,
+
+    pub const as_designed: Standing = .{};
+
+    pub fn height(s: Standing, z: f64) f64 {
+        return if (s.over) s.foot - z else z - s.foot;
+    }
+
+    /// Where a point of the design is, seen from above.
+    pub fn map(s: Standing) geom.Affine {
+        return if (s.over) .{ .a = -1, .e = s.across } else .identity;
+    }
+
+    fn isDesign(s: Standing) bool {
+        return !s.over and s.foot == 0;
+    }
+
+    pub fn steps(s: Standing, a: Allocator, from: []const Step) ![]const Step {
+        if (s.isDesign()) return from;
+        const out = try a.dupe(Step, from);
+        const flat = s.map();
+        for (out) |*st| {
+            const z = [2]f64{ s.height(st.z0), s.height(st.z1) };
+            st.z0 = @min(z[0], z[1]);
+            st.z1 = @max(z[0], z[1]);
+            const cones = try a.dupe(Cone, st.cones);
+            for (cones) |*c| {
+                c.at = flat.apply(c.at);
+                c.z0 = s.height(c.z0);
+                c.z1 = s.height(c.z1);
+                c.end = s.height(c.end);
+            }
+            st.cones = cones;
+            if (!s.over) continue;
+            const pieces = try a.alloc(geom.Region, st.pieces.len);
+            for (st.pieces, pieces) |p, *q| q.* = try p.transformed(a, flat);
+            st.pieces = pieces;
+        }
+        return out;
+    }
+
+    pub fn rounds(s: Standing, a: Allocator, from: []const Round) Allocator.Error![]const Round {
+        if (s.isDesign()) return from;
+        const out = try a.dupe(Round, from);
+        for (out) |*r| r.z = s.height(r.z);
+        return out;
+    }
+};
+
+/// How part `panel` of plan `mp` stands on the bed of what prints it, the
+/// operations `ops` marks; what is not printed is as designed.
+pub fn standing(a: Allocator, m: *const model.Model, mp: manufacture.Plan, ops: []const bool, panel: usize, placed: *const place.Placed, faces: []const *font.Face) !Standing {
+    const pt = mp.part(m.panels.items[panel].id) orelse return .as_designed;
+    var lo = std.math.inf(f64);
+    var hi = -std.math.inf(f64);
+    for (try madeBy(a, m, mp, ops, panel, placed, faces)) |st| if (st.op == .add) {
+        lo = @min(lo, st.z0);
+        hi = @max(hi, st.z1);
+    };
+    if (!(lo < hi)) return .as_designed;
+    if (pt.bed == .bottom) return .{ .foot = lo };
+    const b = (try edgeOf(a, m, panel, placed)).bounds();
+    return .{ .over = true, .across = b.x0 + b.x1, .foot = hi };
+}
+
 /// Where face `f` lies: the height of the base's top or bottom, or of
 /// the end of the layer it names (a through layer's ends are the base's).
 pub fn faceZ(fab: model.Fab, f: model.FabFace) f64 {
@@ -619,6 +695,40 @@ fn largest(shapes: []const art.Shape) ?art.Shape {
 
 const testing = std.testing;
 const testdata = @import("graven_testdata");
+
+test "a part standing on its top: its solids turned over, not mirrored" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const at = struct {
+        fn f(al: Allocator, x: f64) !geom.Region {
+            const p = [_]geom.Point{ .{ .x = x, .y = 0 }, .{ .x = x + 2, .y = 0 }, .{ .x = x + 2, .y = 3 }, .{ .x = x, .y = 3 } };
+            const segs = try al.alloc(geom.Segment, 4);
+            for (segs, 0..) |*s, k| s.* = .{ .line = .{ p[k], p[(k + 1) % 4] } };
+            return .{ .wires = try al.dupe(geom.Wire, &.{.{ .segments = segs }}) };
+        }
+    }.f;
+    const from = [_]Step{
+        .{ .layer = 0, .pieces = &.{try at(a, 1)}, .z0 = 0, .z1 = 4, .op = .{ .add = stock_colour } },
+        .{ .layer = 1, .pieces = &.{try at(a, 6)}, .z0 = 3, .z1 = 5, .op = .subtract, .cones = &.{.{ .at = .{ .x = 7, .y = 1 }, .z0 = 4, .r0 = 1, .z1 = 3, .r1 = 0, .end = 3 }} },
+    };
+    const s: Standing = .{ .over = true, .across = 10, .foot = 4 };
+    const got = try s.steps(a, &from);
+    try std.testing.expectEqual(0, got[0].z0);
+    try std.testing.expectEqual(4, got[0].z1);
+    try std.testing.expectEqual(7, got[0].pieces[0].bounds().x0);
+    try std.testing.expectEqual(-1, got[1].z0);
+    try std.testing.expectEqual(1, got[1].z1);
+    try std.testing.expectEqual(2, got[1].pieces[0].bounds().x0);
+    try std.testing.expectEqual(3, got[1].cones[0].at.x);
+    try std.testing.expectEqual(0, got[1].cones[0].z0);
+    try std.testing.expectEqual(1, got[1].cones[0].z1);
+    // Twice is as it was.
+    const back = try (Standing{ .over = true, .across = 10, .foot = 4 }).steps(a, got);
+    try std.testing.expectEqual(from[0].pieces[0].bounds(), back[0].pieces[0].bounds());
+    // And one that starts below 0 stands at it.
+    try std.testing.expectEqual(2, (try (Standing{ .foot = -2 }).steps(a, &from))[0].z0);
+}
 
 test "a plate's stack: base, holes through, an inlaid legend; heights from its surfaces" {
     const gpa = testing.allocator;

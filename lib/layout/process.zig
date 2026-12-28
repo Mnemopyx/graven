@@ -103,6 +103,11 @@ pub const Fdm = struct {
     first_layer: Length = measure.mm(0.2),
     /// How many filaments (colours) one print can use: an AMS's four.
     slots: u32 = 4,
+    /// The furthest a face may lean from the vertical and still be held by
+    /// the layer under it, degrees; and the longest line it lays across a
+    /// gap, held at both ends (`overhang.zig`).
+    steepest_overhang: Angle = measure.deg(45),
+    longest_bridge: Length = measure.mm(10),
     /// The build volume, mm: across, deep, high.
     build: [3]Length = .{ measure.mm(256), measure.mm(256), measure.mm(256) },
 };
@@ -342,6 +347,7 @@ pub const Profile = struct {
                 const f = measure.plain(f_);
                 if (!(f.nozzle > 0) or !(f.line_width > 0) or !(f.layer_height > 0) or !(f.first_layer > 0)) return false;
                 if (f.slots == 0) return false;
+                if (!(f.steepest_overhang >= 0 and f.steepest_overhang < 90) or !(f.longest_bridge >= 0)) return false;
                 for (f.build) |b| if (!(b > 0)) return false;
             },
             .laser_cut => |l_| {

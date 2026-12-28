@@ -29,9 +29,64 @@ const doc = @import("../doc.zig");
 const flow_view = @import("../flow/root.zig");
 const canvas_paint = @import("../canvas/paint.zig");
 
-pub fn drawMesh(view: usize, area: dvui.Rect.Physical, c: camera3d.Cam3d, ms: occt3d.Mesh, owners: []const faces.Owned) void {
+/// What would be printed on air (`mesh_jobs.Hangs`), over the parts and
+/// seen through them: it is on their undersides, which the view from above
+/// hides. Each place's faces filled, its edge a line.
+fn drawHangs(area: dvui.Rect.Physical, c: camera3d.Cam3d, hangs: []const mesh_jobs.Hangs) void {
+    const ax = camera3d.camAxes(c);
+    const At = struct {
+        area: dvui.Rect.Physical,
+        ax: [3][3]f64,
+        c: camera3d.Cam3d,
+
+        pub fn px(s: @This(), p: [3]f32) dvui.Point.Physical {
+            const q = v3.sub(v3.from32(p), s.c.target);
+            return .{ .x = @floatCast(s.area.x + s.area.w / 2 + v3.dot(q, s.ax[0]) * s.c.ppm), .y = @floatCast(s.area.y + s.area.h / 2 - v3.dot(q, s.ax[1]) * s.c.ppm) };
+        }
+    };
+    paintHangs(hangs, At{ .area = area, .ax = ax, .c = c });
+}
+
+/// `hangs`' places in the colour of what fails a check, where `at.px` puts
+/// them.
+pub fn paintHangs(hangs: []const mesh_jobs.Hangs, at: anytype) void {
+    const ar = dvui.currentWindow().arena();
+    const colour = canvas_colours.now.problem;
+    for (hangs) |h| for (h.places) |p| {
+        const batch = 6000;
+        var from: usize = 0;
+        while (from < p.tris.len) : (from += batch) {
+            const part = p.tris[from..@min(from + batch, p.tris.len)];
+            var b = dvui.Triangles.Builder.init(ar, 3 * part.len, 3 * part.len) catch return;
+            for (part, 0..) |t, k| {
+                var v: [3]dvui.Point.Physical = undefined;
+                for (t, &v) |q, *o| {
+                    o.* = at.px(q);
+                    b.appendVertex(.{ .pos = o.*, .col = .fromColor(colour.opacity(0.55)) });
+                }
+                const i: dvui.Vertex.Index = @intCast(3 * k);
+                b.appendTriangles(&canvas_paint.ccw(v[0], v[1], v[2], i, i + 1, i + 2));
+            }
+            dvui.renderTriangles(b.build_unowned(), null) catch {};
+        }
+        // A frame round it where it is too small to see.
+        var r: dvui.Rect.Physical = .{};
+        for (p.tris, 0..) |t, k| for (t, 0..) |q, j| {
+            const o = at.px(q);
+            const one: dvui.Rect.Physical = .{ .x = o.x, .y = o.y };
+            r = if (k == 0 and j == 0) one else r.unionWith(one);
+        };
+        const s = dvui.windowNaturalScale();
+        if (@max(r.w, r.h) >= 10 * s) continue;
+        const frame: dvui.Rect.Physical = .{ .x = r.x + r.w / 2 - 7 * s, .y = r.y + r.h / 2 - 7 * s, .w = 14 * s, .h = 14 * s };
+        frame.stroke(.square, .{ .thickness = 1.5 * s, .color = .{ .color = colour } });
+    };
+}
+
+pub fn drawMesh(view: usize, area: dvui.Rect.Physical, c: camera3d.Cam3d, ms: occt3d.Mesh, owners: []const faces.Owned, hangs: []const mesh_jobs.Hangs) void {
     defer camera3d.view_cube.draw(area, c.unsquashed());
     defer cut_view.drawCut(view, area, c, ms);
+    defer drawHangs(area, c, hangs);
     const ar = dvui.currentWindow().arena();
     const ax = camera3d.camAxes(c);
     // Lit as the camera turned, whatever the heights shown.
@@ -254,7 +309,7 @@ pub fn canvasDepth(v: u8) void {
         defer cut_view.cut_space = null;
         // The chosen face and the one under the pointer, tinted as drawn.
         faces.tintFaces(v, .{ .mesh = ms, .owners = slot.?.owners }, if (face_tool.hover(v)) |h| h.face else null, camera3d.viewFree(area));
-        drawMesh(v, area, cam.*, ms, slot.?.owners);
+        drawMesh(v, area, cam.*, ms, slot.?.owners, &.{});
         faces.untint();
         if (cut_view.cut_space) |si| ref_planes.draw(v, si, area, cam.*);
         if (doc.state.tool == .project_plane) if (cut_view.cut_space) |si| project_tool.projPreview(v, si, area, cam.*);

@@ -212,6 +212,7 @@ pub fn planEditor(id: ObjectId) void {
         app.actM(app.mergeKey(.{ "plan tolerance", id }), .setPlan, .{ id, n }) catch {};
     }
     planChecksSection(id);
+    overhangsSection(id, p);
 
     // Parts, each with its material.
     app.heading("Parts", .{}, 110);
@@ -223,6 +224,19 @@ pub fn planEditor(id: ObjectId) void {
             @constCast(n.parts)[k].material = doc.state.model.refFor(layout.model.manufacture.DocMaterial, mid);
             n.operations = manufacture.followed(ar, m, p, n) catch n.operations;
             app.actM(key, .setPlan, .{ id, n }) catch {};
+        }
+        // Printed: which side of it is on the bed.
+        const printed = if (layout.produce.printing(ar, m, p, layout.model.refId(pt.panel))) |on| on != null else |_| false;
+        if (printed) {
+            const sides = comptime std.enums.values(manufacture.BedSide);
+            var labels: [sides.len][]const u8 = undefined;
+            for (sides, &labels) |s, *l| l.* = i18n.text(s.label());
+            app.listItem("plan.part-bed", app.panelNameOf(layout.model.refId(pt.panel)));
+            if (app.choiceRow("On the print bed", &labels, @backingInt(pt.bed), 2311 + k)) |side| {
+                const n = planCopy(p);
+                @constCast(n.parts)[k].bed = sides[side];
+                app.act(.setPlan, .{ id, n }) catch {};
+            }
         }
         // A panel that folds: made as a folding board (plan 8).
         const folds = if (m.panelIndex(layout.model.refId(pt.panel))) |pn| m.panels.items[pn].part.folds.len > 0 else false;
@@ -672,6 +686,36 @@ pub fn clearPlanChecks() void {
     doc.plan_checks_plan = .none;
 }
 
+/// How part `panel` of `plan` stands on the bed of what prints it.
+pub fn standingOf(a: std.mem.Allocator, plan: manufacture.Plan, panel: usize) layout.fab.Standing {
+    const m = &doc.state.model;
+    const on = (layout.produce.printing(a, m, plan, m.panels.items[panel].id) catch null) orelse return .as_designed;
+    const placed = app.placedOf(.{ .panel = panel }) orelse return .as_designed;
+    return layout.fab.standing(a, m, plan, on, panel, placed, app.faceTable()) catch .as_designed;
+}
+
+/// A check's findings and simulated paths where they are once the part
+/// stands as it is printed.
+fn standReport(a: std.mem.Allocator, r: *layout.check.Report, stands: layout.fab.Standing) void {
+    if (!stands.over) return;
+    const m = stands.map();
+    const found = a.dupe(layout.check.Finding, r.findings) catch return;
+    for (found) |*f| {
+        f.box = geom.Box.empty
+            .addPoint(m.apply(.{ .x = f.box.x0, .y = f.box.y0 }))
+            .addPoint(m.apply(.{ .x = f.box.x1, .y = f.box.y1 }));
+        if (f.area) |o| f.area = o.transformed(a, m) catch null;
+    }
+    const paths = a.dupe(@TypeOf(r.paths[0]), r.paths) catch return;
+    for (paths) |*p| {
+        const pts = a.alloc(geom.Point, p.points.len) catch return;
+        for (p.points, pts) |q, *o| o.* = m.apply(q);
+        p.points = pts;
+    }
+    r.findings = found;
+    r.paths = paths;
+}
+
 /// Checks plan `id`: every operation, on each part it works on.
 pub fn runPlanChecks(id: ObjectId) void {
     const m = &doc.state.model;
@@ -728,6 +772,7 @@ pub fn runPlanChecks(id: ObjectId) void {
                 }
                 report.findings = all.items;
             }
+            standReport(a, &report, standingOf(a, plan, panel));
             const areas = a.alloc(?geom.fill.Region, report.findings.len) catch return;
             for (report.findings, areas) |f, *r| {
                 r.* = null;
@@ -1282,7 +1327,7 @@ pub fn manufactureView(v: u8) void {
         if (got) |ms| {
             if (!cam.set) camera3d.fitCam(cam, area, ms);
             if (camera3d.cam_moves[v] != null) camera3d.stepCamMove(v, cam);
-            draw3d.drawMesh(v, area, cam.*, ms, slot.?.owners);
+            draw3d.drawMesh(v, area, cam.*, ms, slot.?.owners, if (plan_findings_shown) slot.?.hangs else &.{});
         }
         // Its machine programs played back over the parts (G-code,
         // programs.zig); with no parts, fitted to what they make.
@@ -1303,8 +1348,10 @@ pub fn manufactureView(v: u8) void {
         if (got) |ms| {
             if (stillEmpty(plan)) |what|
                 cap3.addText(words.fmt("{s}: {s}", .{ plan.name, what }), .{ .color_text = .{ .color = canvas_colours.now.name } })
-            else
+            else {
+                if (hangsText(slot.?.hangs)) |t| cap3.addText(words.fmt("{s} ", .{t}), .{ .color_text = .{ .color = canvas_colours.now.problem } });
                 cap3.addText(words.fmt("{s} as made{s}. Drag turns, Shift-drag moves, wheel zooms; 3: from above.", .{ plan.name, if (ms.skipped > 0) " (faces too thin to show left out)" else "" }), .{ .color_text = .{ .color = canvas_colours.now.name } });
+            }
         } else if (mesh_jobs.anyBuilding()) {
             cap3.addText(words.fmt("{s}: building it…", .{plan.name}), .{ .color_text = .{ .color = canvas_colours.now.name } });
         } else cap3.addText(words.fmt("{s}: no 3D view: {s}.", .{ plan.name, (if (slot) |sl| sl.failed else null) orelse "the panels are still being laid out" }), .{ .color_text = .{ .color = canvas_colours.now.problem } });
@@ -1335,7 +1382,7 @@ pub fn manufactureView(v: u8) void {
             for ([_]bool{ false, true }) |cut_pass| for (op.targets) |t| {
                 if (layout.model.refId(t.panel) != m.panels.items[pt.panel].id) continue;
                 for (pt.layers) |l| {
-                    if (!std.mem.eql(u8, l.name, t.layer) or l.cut != cut_pass) continue;
+                    if (!std.mem.eql(u8, l.name, t.layer) or l.cut != cut_pass or l.hidden) continue;
                     if (l.cut) {
                         // Right through: the desk shows; else its floor, in
                         // its own shade.
@@ -1361,11 +1408,100 @@ pub fn manufactureView(v: u8) void {
     }
     drawContactSheets(area, plan, parts);
     drawPlates(area, plan, parts);
+    const prints = printsFilament(plan);
+    if (prints) _ = mesh_jobs.sourceMesh(.{ .plan = id }, plan.tolerance);
+    if (plan_findings_shown) if (mesh_jobs.planHangs(id)) |hangs| draw3d.paintHangs(hangs, FromAbove{ .area = area });
     drawPlanChecks(area, id);
     // What it is: the plan, and that a 3D view is to come.
     var cap = dvui.textLayout(@src(), .{}, .{ .background = true, .color_fill = .{ .color = backdrop.opacity(0.85) }, .gravity_x = 0, .gravity_y = 0, .margin = .all(8), .padding = .all(4), .id_extra = v });
-    cap.addText(words.fmt("{s}: {s}", .{ plan.name, stillEmpty(plan) orelse i18n.text("from above, as its operations make it. 3: in 3D.") }), .{ .color_text = .{ .color = canvas_colours.now.name } });
+    cap.addText(words.fmt("{s}: {s}", .{ plan.name, stillEmpty(plan) orelse (if (prints) i18n.text("from above, as it stands on the print bed. 3: in 3D.") else i18n.text("from above, as its operations make it. 3: in 3D.")) }), .{ .color_text = .{ .color = canvas_colours.now.name } });
     cap.deinit();
+}
+
+/// Where a point of a plan's solids is in its view from above.
+const FromAbove = struct {
+    area: dvui.Rect.Physical,
+
+    pub fn px(s: FromAbove, p: [3]f32) dvui.Point.Physical {
+        return doc.state.view.toPx(s.area, .{ .x = p[0], .y = p[1] });
+    }
+};
+
+/// How many places would be printed on air, in words; null: none.
+fn hangsText(hangs: []const mesh_jobs.Hangs) ?[]const u8 {
+    var n: usize = 0;
+    for (hangs) |h| n += h.places.len;
+    if (n == 0) return null;
+    return words.fmt("{d} place{s} would be printed on air, in red.", .{ n, if (n == 1) "" else "s" });
+}
+
+/// Whether plan `p` prints any of its parts from filament.
+fn printsFilament(p: manufacture.Plan) bool {
+    const m = &doc.state.model;
+    for (p.operations) |op| if (m.profileById(layout.model.refId(op.process))) |pr| {
+        if (pr.kind() == .fdm and op.targets.len > 0) return true;
+    };
+    return false;
+}
+
+/// What would be printed on air, part by part, worked out again in the
+/// background as the document changes.
+fn overhangsSection(id: ObjectId, p: manufacture.Plan) void {
+    if (!printsFilament(p)) return;
+    _ = mesh_jobs.sourceMesh(.{ .plan = id }, p.tolerance);
+    app.headingAs("plan.overhangs", "{s}", .{"Overhangs"}, 146);
+    const hangs = mesh_jobs.planHangs(id) orelse return app.propText("Printed on air", "{s}", .{i18n.text("working it out…")}, 147);
+    for (hangs, 0..) |h, k| {
+        const name = app.panelNameOf(h.panel);
+        app.listItem("plan.overhangs", name);
+        if (h.places.len == 0)
+            app.propText(name, "{s}", .{i18n.text("none")}, 148 + k)
+        else
+            app.propText(name, "{d} place{s}, {d:.0} mm²", .{ h.places.len, if (h.places.len == 1) "" else "s", h.area() }, 148 + k);
+    }
+}
+
+/// What would be printed on air of a part, kind by kind.
+pub fn hangText(a: std.mem.Allocator, h: mesh_jobs.Hangs) ![]const u8 {
+    var out: std.Io.Writer.Allocating = .init(a);
+    for (std.enums.values(layout.overhang.Kind)) |kind| {
+        var n: usize = 0;
+        var most: f64 = 0;
+        for (h.places) |pl| if (pl.kind == kind) {
+            n += 1;
+            most = @max(most, pl.value);
+        };
+        if (n == 0) continue;
+        if (out.written().len > 0) try out.writer.writeAll("; ");
+        const s: []const u8 = if (n == 1) "" else "s";
+        switch (kind) {
+            .overhang => try out.writer.print("{d} overhang{s}, reaching {d:.1} mm", .{ n, s, most }),
+            .bridge => try out.writer.print("{d} bridge{s}, {d:.1} mm long", .{ n, s, most }),
+            .floating => try out.writer.print("{d} piece{s} starting in the air, {d:.1} mm up", .{ n, s, most }),
+        }
+    }
+    return out.written();
+}
+
+/// The part a problem is about turned over on the bed.
+pub fn fixTurnOver(p: *const app.Problem) void {
+    const id = p.plan orelse return;
+    const panel = p.container orelse return;
+    const m = &doc.state.model;
+    const k = m.planIndex(id) orelse return;
+    const n = planCopy(m.plans.items[k].*);
+    for (@constCast(n.parts)) |*pt| if (layout.model.refId(pt.panel) == panel) {
+        pt.bed = pt.bed.other();
+    };
+    app.act(.setPlan, .{ id, n }) catch {};
+}
+
+/// Shows a problem's plan in 3D, where it is marked.
+pub fn fixShowPlan3d(p: *const app.Problem) void {
+    showManufactureView(p.plan orelse return);
+    if (app.vl.views[app.vl.active].solid) return;
+    app.vl.views[app.vl.active].solid = true;
+    camera3d.cams[app.vl.active].set = false;
 }
 
 /// What plan `p` lacks before there is anything to show, or null.
@@ -1636,6 +1772,17 @@ pub fn processProperties(id: layout.model.ObjectId) void {
                     changed = true;
                     key = app.mergeKey(.{ "process", id, fld[1] });
                 }
+            }
+            // What prints with nothing under it (`layout.overhang`).
+            if (canvas_grids.measureProp("Steepest overhang, °", f.steepest_overhang, 0, 89, 22)) |v| {
+                fdm.steepest_overhang = v;
+                changed = true;
+                key = app.mergeKey(.{ "process", id, "steepest_overhang" });
+            }
+            if (canvas_grids.measureProp("Longest bridge, mm", f.longest_bridge, 0, 1000, 23)) |v| {
+                fdm.longest_bridge = v;
+                changed = true;
+                key = app.mergeKey(.{ "process", id, "longest_bridge" });
             }
             if (canvas_grids.numberProp("Filament slots", @floatFromInt(f.slots), 1, 64, 16)) |v| {
                 fdm.slots = @intFromFloat(@round(v));

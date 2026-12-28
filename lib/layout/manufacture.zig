@@ -255,6 +255,26 @@ pub const Part = struct {
     /// whole panel and `wrap` mm round it to fold over the edges.
     leaves: bool = false,
     wrap: measure.Length = measure.mm(18),
+    /// Which side of it lies on the bed of what prints it (Mnemopyx,
+    /// 2026-12-28): up in the plan's 3D view, its 3MF and its checks is
+    /// away from the bed. `fab.standing` turns it.
+    bed: BedSide = .bottom,
+};
+
+pub const BedSide = enum {
+    bottom,
+    top,
+
+    pub fn label(s: BedSide) []const u8 {
+        return switch (s) {
+            .bottom => "Its bottom",
+            .top => "Its top",
+        };
+    }
+
+    pub fn other(s: BedSide) BedSide {
+        return if (s == .bottom) .top else .bottom;
+    }
 };
 
 /// What an operation works on: a panel's stackup layer (by name), and the

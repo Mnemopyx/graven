@@ -4,6 +4,7 @@ const dvui = @import("dvui");
 const layout = @import("graven_layout");
 const geom = layout.geom;
 const manufacture = layout.model.manufacture;
+const overhang = layout.overhang;
 const ObjectId = layout.model.ObjectId;
 const occt3d = @import("graven_occt3d");
 const app = @import("../main.zig");
@@ -44,6 +45,9 @@ const MeshSlot = struct {
     owners: []const faces.Owned = &.{},
     /// Where each 3D reference stands (`Frame`).
     frames: []const Frame = &.{},
+    /// What a filament printer would lay on air, a plan's printed parts
+    /// each (those with none too).
+    hangs: []const Hangs = &.{},
     /// When it was last asked for (`mesh_tick`): the oldest goes first.
     used: u64 = 0,
 
@@ -51,6 +55,39 @@ const MeshSlot = struct {
         sl.mesh.freeSolids();
         if (sl.arena) |*ar| ar.deinit();
         sl.* = .{};
+    }
+};
+
+/// What a filament printer would lay on air making a part of a plan
+/// (`layout.overhang`), the part as it stands on the bed.
+pub const Hangs = struct {
+    panel: ObjectId,
+    /// Largest first; where they are in the view's mesh.
+    places: []const overhang.Place,
+    stands: layout.fab.Standing,
+    /// Where the part is on the canvas (the mesh's offset).
+    at: [2]f64,
+    /// Those of it the other way up, seen from above, mm²; null: not
+    /// worked out, as there are none this way.
+    other_area: ?f64 = null,
+
+    pub fn area(h: Hangs) f64 {
+        var sum: f64 = 0;
+        for (h.places) |p| sum += p.area;
+        return sum;
+    }
+
+    /// Whether it is worth turning over: less than half is left hanging.
+    pub fn betterOver(h: Hangs) bool {
+        return if (h.other_area) |o| o < 0.5 * h.area() else false;
+    }
+
+    /// Place `p`'s box on the panel, as designed.
+    pub fn designBox(h: Hangs, p: overhang.Place) geom.Box {
+        const m = h.stands.map();
+        return geom.Box.empty
+            .addPoint(m.apply(.{ .x = p.box.x0 - h.at[0], .y = p.box.y0 - h.at[1] }))
+            .addPoint(m.apply(.{ .x = p.box.x1 - h.at[0], .y = p.box.y1 - h.at[1] }));
     }
 };
 
@@ -88,10 +125,77 @@ pub fn deinit() void {
     for (&mesh_slots) |*sl| sl.clear();
 }
 
-/// Panel `pi`'s fabrication steps as plan `plan` makes them (`fab.madeBy`).
-pub fn planSteps(a: std.mem.Allocator, m: *const layout.model.Model, placed: *const layout.place.Placed, face_table: []const *layout.Face, plan: manufacture.Plan, pi: usize) ![]const layout.fab.Step {
-    const steps = try layout.fab.madeBy(a, m, plan, null, pi, placed, face_table);
-    return layout.produce.pcbLook(a, m, plan, pi, placed, steps);
+/// What the open document's plan `id` would print on air, as last worked
+/// out (`Hangs`); null: not yet.
+pub fn planHangs(id: ObjectId) ?[]const Hangs {
+    const sl = meshSlotOf(.{ .plan = id }) orelse return null;
+    return if (sl.gen == doc.doc_generation and sl.failed == null) sl.hangs else null;
+}
+
+/// Once a frame: a plan with overhangs flagged is worked out again when the
+/// document changes, in view or not, so a flag goes when it is mended.
+pub fn watchHangs() void {
+    const m = &doc.state.model;
+    for (&mesh_slots) |*sl| {
+        const src = sl.src orelse continue;
+        if (src != .plan or sl.gen != doc.doc_generation or sl.rev == m.revision) continue;
+        const flagged = for (sl.hangs) |h| {
+            if (h.places.len > 0) break true;
+        } else false;
+        if (!flagged) continue;
+        const k = m.planIndex(src.plan) orelse continue;
+        _ = sourceMesh(src, m.plans.items[k].tolerance);
+        return;
+    }
+}
+
+/// A part as a plan makes it, standing as it is printed (`fab.Standing`).
+pub const Made = struct {
+    body: layout.fab.Body,
+    stands: layout.fab.Standing,
+    /// What a filament printer lays of it, and by which settings: the same
+    /// body when nothing else works on it. Null: none does.
+    printed: ?struct { body: ?layout.fab.Body, limits: overhang.Limits },
+};
+
+/// Panel `pi` as plan `plan` makes it (`fab.madeBy`).
+pub fn planPart(a: std.mem.Allocator, m: *const layout.model.Model, placed: *const layout.place.Placed, face_table: []const *layout.Face, plan: manufacture.Plan, pi: usize) !Made {
+    const fab = layout.fab;
+    const id = m.panels.items[pi].id;
+    const on = try layout.produce.printing(a, m, plan, id);
+    const stands: fab.Standing = if (on) |ops| try fab.standing(a, m, plan, ops, pi, placed, face_table) else .as_designed;
+    const steps = try layout.produce.pcbLook(a, m, plan, pi, placed, try fab.madeBy(a, m, plan, null, pi, placed, face_table));
+    const rounds = fab.madeRounds(a, m, plan, null, pi) catch &.{};
+    const body = try fab.body(a, try stands.steps(a, steps), try stands.rounds(a, rounds));
+    const ops = on orelse return .{ .body = body, .stands = stands, .printed = null };
+    // Another machine's work on it (an engraving, say) comes after.
+    var others = false;
+    var limits: ?overhang.Limits = null;
+    for (plan.operations, ops) |op, prints| {
+        if (prints) {
+            if (limits == null) limits = limitsOf(m, op);
+        } else for (op.targets) |t| if (layout.model.refId(t.panel) == id) {
+            others = true;
+        };
+    }
+    return .{ .body = body, .stands = stands, .printed = .{
+        .body = if (others) try fab.body(a, try stands.steps(a, try fab.madeBy(a, m, plan, ops, pi, placed, face_table)), try stands.rounds(a, try fab.madeRounds(a, m, plan, ops, pi))) else null,
+        .limits = limits orelse .{},
+    } };
+}
+
+/// The settings of filament printing `op` that say what holds.
+fn limitsOf(m: *const layout.model.Model, op: manufacture.Operation) ?overhang.Limits {
+    const pr = m.profileById(layout.model.refId(op.process)) orelse return null;
+    const f = if (pr.params == .fdm) pr.params.fdm else return null;
+    const mm = layout.model.measure.mmOf;
+    return .{
+        .steepest = layout.model.measure.degOf(f.steepest_overhang),
+        .bridge = mm(f.longest_bridge),
+        .line_width = mm(f.line_width),
+        .layer = mm(f.layer_height),
+        .first_layer = mm(f.first_layer),
+    };
 }
 
 /// A 3D view's mesh built, a job on a lane (`lib/jobs`): from the canvas's
@@ -128,6 +232,7 @@ const Build = struct {
         /// What made each run of `mesh`'s triangles.
         owners: std.ArrayList(faces.Owned) = .empty,
         frames: std.ArrayList(Frame) = .empty,
+        hangs: std.ArrayList(Hangs) = .empty,
         failed: ?[]const u8 = null,
         ms: f64 = 0,
 
@@ -169,9 +274,7 @@ const Build = struct {
                 for (plan.parts) |pt| {
                     try t.at("working out what a plan makes of a part");
                     const pi = m.panelIndex(layout.model.refId(pt.panel)) orelse continue;
-                    const steps = planSteps(g.s, m, g.placed(pi), face_table, plan, pi) catch continue;
-                    const exact = layout.fab.body(g.s, steps, layout.fab.madeRounds(g.s, m, plan, null, pi) catch &.{}) catch continue;
-                    try g.panel(pi, exact);
+                    try g.panel(pi, planPart(g.s, m, g.placed(pi), face_table, plan, pi) catch continue);
                 }
             },
             .space => |sid| {
@@ -185,7 +288,7 @@ const Build = struct {
                     try t.at("working out a panel's depth");
                     const steps = layout.fab.depth(g.s, m, pi, g.placed(pi), face_table) catch continue;
                     const exact = layout.fab.body(g.s, steps, layout.fab.rounds(g.s, pn.part.fab) catch &.{}) catch continue;
-                    try g.panel(pi, exact);
+                    try g.panel(pi, .{ .body = exact, .stands = .as_designed, .printed = null });
                 }
                 // Its placed 3D models, standing on its plane.
                 if (m.spaceIndex(sid)) |si| for (m.spaces.items[si].models.items) |pm| {
@@ -206,6 +309,7 @@ const Build = struct {
                 return err;
             };
             try r.owned(pt.owner, from, false);
+            if (pt.hangs) |h| try w.findHangs(t, r, pt.owner.panel, h, pt.offset, from);
         }
         try t.at("placing the 3D references");
         try placeInstances(a, g.instances.items, w.tolerance, t, r);
@@ -220,6 +324,39 @@ const Build = struct {
             try addPlane(a, pl, &r.mesh);
             try r.owned(.plane, from, false);
         }
+    }
+
+    /// Finds what would be printed on air of part `panel`: the triangles of
+    /// `r`'s mesh from `from` on, or `h.body` meshed by itself.
+    fn findHangs(w: *Build, t: *jobs.Task, r: *Result, panel: ObjectId, h: Gather.Printed, at: [2]f64, from: usize) !void {
+        try t.at("looking for overhangs");
+        const a = r.arena.allocator();
+        var scratch: std.heap.ArenaAllocator = .init(std.heap.c_allocator);
+        defer scratch.deinit();
+        const s = scratch.allocator();
+        var mesh: geom.TriMesh = .{ .pos = r.mesh.pos, .tris = r.mesh.tris[from..] };
+        if (h.body) |b| {
+            var own: occt3d.Mesh = .{};
+            defer own.freeSolids();
+            occt3d.meshBody(std.heap.c_allocator, s, b, at, w.tolerance, &part_results, .{ .ctx = t, .asked = jobs.Task.hook }, &own) catch |err| switch (err) {
+                // (The view shows the part; only this is not known.)
+                error.Occt => return,
+                else => return err,
+            };
+            mesh = .{ .pos = own.pos, .tris = own.tris };
+        }
+        const stop: layout.place.Stop = .{ .ctx = t, .asked = jobs.Task.hook };
+        const places = try overhang.find(std.heap.c_allocator, a, mesh, h.limits, stop);
+        var other: ?f64 = null;
+        if (places.len > 0) {
+            // The other way up: turned about an axis across it.
+            const pos = try s.dupe([3]f32, mesh.pos);
+            for (pos) |*p| p.* = .{ -p[0], p[1], -p[2] };
+            var sum: f64 = 0;
+            for (try overhang.find(std.heap.c_allocator, s, .{ .pos = pos, .tris = mesh.tris }, h.limits, stop)) |p| sum += p.area;
+            other = sum;
+        }
+        try r.hangs.append(a, .{ .panel = panel, .places = places, .stands = h.stands, .at = at, .other_area = other });
     }
 
     pub fn deinit(w: *Build) void {
@@ -243,8 +380,11 @@ const Gather = struct {
     face_table: []const *layout.Face,
     refs: []const plan_files.Ref,
     tolerance: f64,
-    parts: std.ArrayList(struct { body: layout.fab.Body, offset: [2]f64, owner: faces.Owner }) = .empty,
+    parts: std.ArrayList(struct { body: layout.fab.Body, offset: [2]f64, owner: faces.Owner, hangs: ?Printed = null }) = .empty,
     instances: std.ArrayList(RefInstance) = .empty,
+
+    /// What to look over for overhangs of a part.
+    const Printed = struct { body: ?layout.fab.Body, limits: overhang.Limits, stands: layout.fab.Standing };
 
     fn placed(g: *const Gather, pi: usize) *const layout.place.Placed {
         return &g.laid.placed.items[g.m.parentSlot(.{ .panel = pi })];
@@ -256,9 +396,10 @@ const Gather = struct {
         return own;
     }
 
-    /// Panel `pi`, made as `exact`, simplified for viewing, with the 3D
+    /// Panel `pi`, as `made`, simplified for viewing, with the 3D
     /// references its tiles carry.
-    fn panel(g: *Gather, pi: usize, exact: layout.fab.Body) !void {
+    fn panel(g: *Gather, pi: usize, made: Made) !void {
+        const exact = made.body;
         // For viewing: each region simplified to the tolerance, shared edges
         // alike (geom.simplify); OCCT then sweeps and meshes far fewer edges.
         // Not the body where edges are rounded or a hole's cones are cut (the
@@ -279,7 +420,9 @@ const Gather = struct {
         }
         const pn = g.m.panels.items[pi].*;
         const o = g.m.posOf(pn);
-        try g.parts.append(g.s, .{ .body = .{ .slabs = slabs, .cones = exact.cones, .rounds = exact.rounds }, .offset = .{ o.x, o.y }, .owner = .{ .panel = pn.id } });
+        try g.parts.append(g.s, .{ .body = .{ .slabs = slabs, .cones = exact.cones, .rounds = exact.rounds }, .offset = .{ o.x, o.y }, .owner = .{ .panel = pn.id }, .hangs = if (made.printed) |p| .{ .body = p.body, .limits = p.limits, .stands = made.stands } else null });
+        // Lying on its top, it carries nothing there.
+        if (made.stands.over) return;
         // Its tiles' (their prototypes' solids for their sizes), each
         // centred on its tile's body, standing on the panel.
         const pl = g.placed(pi);
@@ -604,7 +747,8 @@ fn collect() void {
     };
     const used = if (sl.src != null and sl.src.?.eql(r.src)) sl.used else mesh_tick;
     sl.clear();
-    sl.* = .{ .arena = r.arena, .src = r.src, .mesh = r.mesh, .rev = r.rev, .gen = r.gen, .ms = r.ms, .failed = r.failed, .used = used, .owners = r.owners.items, .frames = r.frames.items };
+    sl.* = .{ .arena = r.arena, .src = r.src, .mesh = r.mesh, .rev = r.rev, .gen = r.gen, .ms = r.ms, .failed = r.failed, .used = used, .owners = r.owners.items, .frames = r.frames.items, .hangs = r.hangs.items };
+    if (r.src == .plan) app.refreshProblems();
 }
 
 /// Source `src`'s mesh as last built for this document (failed or not),

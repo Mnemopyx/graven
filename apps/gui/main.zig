@@ -2501,6 +2501,7 @@ fn frame() !dvui.App.Result {
     }
     keymap.beginFrame();
     defer flow_view.noteTextFocus();
+    mesh_jobs.watchHangs();
     // The screen's profile changed, or the window went to another screen.
     if (dvui.backend.kind == .sdl3) if (screen_profile.takeChanged()) {
         reloadScreenProfile();
@@ -3682,8 +3683,7 @@ const MeshFile = struct {
                     if (refId(pt.panel) == pn.id) break true;
                 } else false;
                 if (!makes) continue;
-                const steps = mesh_jobs.planSteps(a, m, placed, faces, p, pi) catch continue;
-                break :blk layout.fab.body(a, steps, layout.fab.madeRounds(a, m, p, null, pi) catch &.{}) catch continue;
+                break :blk (mesh_jobs.planPart(a, m, placed, faces, p, pi) catch continue).body;
             } else blk: {
                 if (refId(pn.space) != w.src.space or !pn.part.on) continue;
                 const steps = layout.fab.depth(a, m, pi, placed, faces) catch continue;
@@ -8587,7 +8587,9 @@ pub fn bedEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) void {
 /// A plan's parts as made, from above, for drawing: per part, each stackup
 /// layer's geometry resolved; rebuilt when the document changes.
 /// (`through`: a cut right through; `edge`: the part's own outline.)
-const MfgLayer = struct { name: []const u8, cut: bool, through: bool, edge: bool, own: ?layout.model.FabColour, region: geom.fill.Region };
+/// (`hidden`: the part lies turned over on its bed and it is on the side
+/// under it.)
+const MfgLayer = struct { name: []const u8, cut: bool, through: bool, edge: bool, hidden: bool, own: ?layout.model.FabColour, region: geom.fill.Region };
 pub const MfgPart = struct { panel: usize, layers: []const MfgLayer };
 pub fn mfgGeometry(plan: manufacture.Plan) []const MfgPart {
     const m = &doc.state.model;
@@ -8601,15 +8603,27 @@ pub fn mfgGeometry(plan: manufacture.Plan) []const MfgPart {
         const pi = m.panelIndex(refId(pt.panel)) orelse continue;
         const fp = layout.fab.plan(a, m, pi, placedOf(.{ .panel = pi }) orelse continue, faceTable()) catch continue;
         var layers: std.ArrayList(MfgLayer) = .empty;
+        // Up is away from the bed: a part printed on its top is seen from
+        // its other side.
+        const stands = manufacture_view.standingOf(a, plan, pi);
+        var low = std.math.inf(f64);
+        for (fp.steps) |st| if (st.op == .add) {
+            low = @min(low, st.z0);
+        };
         for (fp.steps) |st| {
             const l = m.panels.items[pi].part.fab.layers[st.layer];
             var loops: std.ArrayList([]const geom.Point) = .empty;
             for (st.pieces) |pc| for (pc.wires) |cn| {
                 const pts = geom.grow.flatten(a, cn, plan.tolerance) catch continue;
-                if (pts.len >= 3) loops.append(a, pts) catch continue;
+                if (stands.over) {
+                    const turned = a.dupe(geom.Point, pts) catch continue;
+                    for (turned) |*q| q.* = stands.map().apply(q.*);
+                    std.mem.reverse(geom.Point, turned);
+                    if (turned.len >= 3) loops.append(a, turned) catch continue;
+                } else if (pts.len >= 3) loops.append(a, pts) catch continue;
             };
             const region = geom.fill.nonzero(a, loops.items, 1e-5) catch continue;
-            layers.append(a, .{ .name = l.name, .cut = st.op == .subtract, .through = st.op == .subtract and st.z0 <= 1e-6, .edge = l.source == .edge and st.op != .subtract, .own = switch (l.op) {
+            layers.append(a, .{ .name = l.name, .cut = st.op == .subtract, .through = st.op == .subtract and st.z0 <= 1e-6, .edge = l.source == .edge and st.op != .subtract, .hidden = stands.over and st.z0 > low + 1e-6, .own = switch (l.op) {
                 .add, .inlay => |c| c,
                 .subtract => null,
             }, .region = region }) catch continue;
@@ -14422,6 +14436,11 @@ const ProblemKind = enum {
     /// A plan's cutting operation has fewer passes than its part's
     /// thickness takes on its blade cutter.
     few_passes,
+    /// A part a plan prints from filament has places with nothing under
+    /// them (`layout.overhang`); the second, where turning it over on the
+    /// bed leaves less than half of that.
+    overhangs,
+    overhangs_turn,
     /// A panel's manufacturing features (its outline, holes, parts, ink,
     /// text) reach past the boundary of the work area it is placed in.
     outside_work_area,
@@ -14526,6 +14545,15 @@ fn fixes(kind: ProblemKind) []const Fix {
         },
         .few_passes => &.{
             .{ .label = "Set the operation's passes to what the part takes", .run = fixSetPasses },
+            .{ .label = "Choose the plan…", .run = manufacture_view.fixChoosePlan },
+        },
+        .overhangs => &.{
+            .{ .label = "Show it in 3D", .run = manufacture_view.fixShowPlan3d },
+            .{ .label = "Choose the plan…", .run = manufacture_view.fixChoosePlan },
+        },
+        .overhangs_turn => &.{
+            .{ .label = "Turn it over on the print bed", .run = manufacture_view.fixTurnOver },
+            .{ .label = "Show it in 3D", .run = manufacture_view.fixShowPlan3d },
             .{ .label = "Choose the plan…", .run = manufacture_view.fixChoosePlan },
         },
         .outside_work_area => &.{
@@ -14906,6 +14934,24 @@ fn placedParents(a: std.mem.Allocator) []const struct { parent: Parent, placed: 
     return @ptrCast(out.items);
 }
 
+/// Parts plans print from filament with nothing under some of them, as last
+/// worked out (`mesh_jobs.planHangs`).
+fn overhangProblems(a: std.mem.Allocator, list: *std.ArrayList(Problem)) void {
+    const m = &doc.state.model;
+    for (m.plans.items) |plan| {
+        for (mesh_jobs.planHangs(plan.id) orelse continue) |h| {
+            if (h.places.len == 0 or plan.part(h.panel) == null) continue;
+            const pi = m.panelIndex(h.panel) orelse continue;
+            var areas: std.ArrayList(ProblemArea) = .empty;
+            for (h.places) |p| areas.append(a, .{ .parent = .{ .panel = pi }, .box = sheet_view.onSheet(.{ .panel = pi }, h.designBox(p)) }) catch {};
+            const what = manufacture_view.hangText(a, h) catch continue;
+            const kind: ProblemKind = if (h.betterOver()) .overhangs_turn else .overhangs;
+            const text = std.fmt.allocPrint(a, "Plan “{s}” prints {s} on air: {s}. {s}", .{ plan.name, panelNameOf(h.panel), what, if (kind == .overhangs) "It needs supports there." else if (h.other_area.? == 0) "Turned over on the bed, none of it would be." else "Turned over on the bed, less than half of it would be." }) catch continue;
+            list.append(a, .{ .kind = kind, .key = problemKey(.overhangs, &.{ @backingInt(plan.id), @backingInt(h.panel) }, ""), .level = .warning, .text = text, .plan = plan.id, .container = h.panel, .areas = areas.items }) catch {};
+        }
+    }
+}
+
 /// Finds the problems again (after placement and the checks ran); logs
 /// those that are new.
 pub fn refreshProblems() void {
@@ -15102,6 +15148,7 @@ pub fn refreshProblems() void {
             list.append(a, .{ .kind = .few_passes, .key = problemKey(.few_passes, &.{ @backingInt(plan.id), k, @backingInt(w.panel), w.passes }, ""), .level = .warning, .text = text, .plan = plan.id, .operation = k, .need_passes = w.passes }) catch {};
         }
     }
+    overhangProblems(a, &list);
     // Tiles' text too close to the fill under it (and the review log).
     lowContrastProblems(a, where, &list);
     // Panels whose manufacture reaches past their work area.

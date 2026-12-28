@@ -57,9 +57,23 @@ def run(*cmd, cwd=None):
     return r.stdout
 
 
+# The same commits elsewhere, for when a host refuses this machine (Codeberg
+# blocks some clouds' addresses). What comes is still checked by its hash.
+MIRRORS = {
+    "https://codeberg.org/ziglang/translate-c": "https://github.com/ziglang/translate-c",
+    "https://codeberg.org/ziglang/arocc": "https://github.com/Vexu/arocc",
+}
+
+
 def git_fetch(repo, rev, g):
     """Commit (or tag) `rev` of `repo` into a new bare repository g, as FETCH_HEAD."""
     run("git", "init", "-q", "--bare", g)
+    if repo in MIRRORS:
+        try:
+            run("git", "--git-dir", g, "fetch", "-q", "--depth", "1", MIRRORS[repo], rev)
+            return
+        except RuntimeError:  # not there: its own host
+            pass
     try:
         run("git", "--git-dir", g, "fetch", "-q", "--depth", "1", repo, rev)
     except RuntimeError:  # a tag name rather than a commit
