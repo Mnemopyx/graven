@@ -30,6 +30,7 @@ const ribbon_tiles = @import("ribbon_tiles.zig");
 const ui = @import("graven_ui");
 const words = @import("words.zig");
 const look = @import("program_look.zig");
+const beds = @import("beds.zig");
 const beads3d = @import("view3d/beads.zig");
 const props3d = @import("view3d/props.zig");
 const shade3d = @import("view3d/shade3d.zig");
@@ -361,8 +362,9 @@ fn stockBoxes(plan_id: ObjectId) []const [2][3]f64 {
     const pi = m.planIndex(plan_id) orelse return &.{};
     const ar = dvui.currentWindow().arena();
     var out: std.ArrayList([2][3]f64) = .empty;
+    const on = beds.of(m.plans.items[pi].*);
     for (app.mfgGeometry(m.plans.items[pi].*)) |pt| {
-        const b = app.panelBox(pt.panel);
+        const b = beds.boxOf(on, pt.panel);
         out.append(ar, .{ .{ b.x0, b.y0, 0 }, .{ b.x1, b.y1, 0 } }) catch break;
     }
     return out.items;
@@ -497,6 +499,25 @@ pub fn ghosts(v: u8, plan_id: ObjectId, ms: occt3d.Mesh, owners: []const faces.O
         .hidden => 0,
         .through => 90,
     } };
+}
+
+/// The bed plan `plan_id`'s program was made for, where its own origin puts
+/// it: as the program says it is, else its machine's in the plan, from its
+/// origin; null when what it makes is not on that.
+pub fn bedOf(plan_id: ObjectId) ?geom.Box {
+    const m = &doc.state.model;
+    const i = programOfPlan(plan_id) orelse return null;
+    const p = (derived(i) orelse return null).program orelse return null;
+    const at = m.machine_programs.items[i].at.in(layout.units.mm);
+    const said: gcode.Bed = p.bed orelse for (m.plans.items[m.planIndex(plan_id) orelse return null].operations) |op| {
+        const pr = m.profileById(refId(op.process)) orelse continue;
+        if ((pr.kind() == .fdm) != p.dialect.additive()) continue;
+        const size = beds.sizeOf(pr.params) orelse continue;
+        break .{ .lo = .{ 0, 0 }, .hi = .{ @floatCast(size.w), @floatCast(size.d) } };
+    } else return null;
+    const b = p.bounds();
+    for (0..2) |k| if (b[0][k] < said.lo[k] - 0.5 or b[1][k] > said.hi[k] + 0.5) return null;
+    return .{ .x0 = at[0] + said.lo[0], .y0 = at[1] + said.lo[1], .x1 = at[0] + said.hi[0], .y1 = at[1] + said.hi[1] };
 }
 
 /// The sheets plan `plan_id`'s parts are cut from, where nothing of it is

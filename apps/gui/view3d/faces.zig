@@ -35,6 +35,8 @@ pub const Owner = union(enum) {
     model: ObjectId,
     /// A 3D reference as a tile carries it.
     reference: struct { reference: ObjectId, tile: ObjectId },
+    /// A 3D piece laid out on a bed, by its tile.
+    piece: ObjectId,
     /// The canvas's plane under everything.
     plane,
 };
@@ -63,7 +65,7 @@ pub const Filter = struct {
         return switch (o) {
             .panel => f.panels,
             .generated => f.generated,
-            .reference, .model => f.references,
+            .reference, .model, .piece => f.references,
             .plane => f.plane,
         };
     }
@@ -538,6 +540,7 @@ pub fn ownerName(buf: []u8, o: Owner) []const u8 {
         .generated => |id| if (m.generatedPtr(id)) |g| std.fmt.bufPrint(buf, "Generated object {s}", .{doc.state.model.nameOf(g)}) catch "Generated object" else "A generated object no longer there",
         .reference => |r| if (m.reference3dIndex(r.reference)) |ri| std.fmt.bufPrint(buf, "3D reference {s}, on a tile", .{m.references3d.items[ri].name}) catch "3D reference" else "A 3D reference no longer there",
         .model => |id| if (m.placedModelPtr(id)) |pm| std.fmt.bufPrint(buf, "Placed 3D model {s}", .{doc.state.model.nameOf(pm)}) catch "Placed 3D model" else "A placed 3D model no longer there",
+        .piece => "A piece on a bed",
         .plane => "The canvas's plane",
     };
 }

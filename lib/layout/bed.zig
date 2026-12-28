@@ -97,6 +97,84 @@ pub fn layout(a: Allocator, s: Settings, items: []const Item) Allocator.Error!st
     return .{ .plates = plates.items, .skipped = skipped.items };
 }
 
+/// A bed with parts standing on it where they are laid out: its box, which
+/// parts (the caller's numbering), how far they were moved to be on it, and
+/// whether they fit.
+pub const Stand = struct { bed: Box, items: []const usize, by: geom.Point = .{ .x = 0, .y = 0 }, fits: bool = true };
+
+/// Parts lying at `boxes` stood on beds `s` big, moved as little as can be:
+/// those next to each other in order share a bed while it holds them as
+/// they lie, the bed centred under them. A bed that would overlap one
+/// before it (or one of `taken`) stands to the right of them all, its parts
+/// moved with it. A part bigger than the bed has one to itself, and does
+/// not fit.
+pub fn stand(a: Allocator, s: Settings, boxes: []const Box, taken: []const Box) Allocator.Error![]const Stand {
+    var out: std.ArrayList(Stand) = .empty;
+    const w = s.w - 2 * s.margin;
+    const d = s.d - 2 * s.margin;
+    const gap = 0.12 * s.w;
+    var i: usize = 0;
+    while (i < boxes.len) {
+        var items: std.ArrayList(usize) = .empty;
+        var all = boxes[i];
+        try items.append(a, i);
+        i += 1;
+        while (i < boxes.len) : (i += 1) {
+            const more = all.join(boxes[i]);
+            if (more.width() > w or more.height() > d) break;
+            all = more;
+            try items.append(a, i);
+        }
+        const cx = (all.x0 + all.x1) / 2;
+        const cy = (all.y0 + all.y1) / 2;
+        var bed: Box = .{ .x0 = cx - s.w / 2, .y0 = cy - s.d / 2, .x1 = cx + s.w / 2, .y1 = cy + s.d / 2 };
+        var right = -std.math.inf(f64);
+        var front: f64 = bed.y0;
+        var clash = false;
+        for (taken) |t| {
+            clash = clash or overlap(t, bed);
+            right = @max(right, t.x1);
+        }
+        for (out.items, 0..) |t, k| {
+            clash = clash or overlap(t.bed, bed);
+            right = @max(right, t.bed.x1);
+            if (k == 0) front = t.bed.y0;
+        }
+        var by: geom.Point = .{ .x = 0, .y = 0 };
+        if (clash) {
+            by = .{ .x = right + gap - bed.x0, .y = front - bed.y0 };
+            bed = .{ .x0 = bed.x0 + by.x, .y0 = bed.y0 + by.y, .x1 = bed.x1 + by.x, .y1 = bed.y1 + by.y };
+        }
+        try out.append(a, .{ .bed = bed, .items = items.items, .by = by, .fits = all.width() <= s.w and all.height() <= s.d });
+    }
+    return out.items;
+}
+
+fn overlap(x: Box, y: Box) bool {
+    return x.x0 < y.x1 and x.x1 > y.x0 and x.y0 < y.y1 and x.y1 > y.y0;
+}
+
+test "parts stood on beds where they lie: together while they fit, apart when beds would overlap" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const s: Settings = .{ .w = 100, .d = 100, .margin = 5 };
+    const boxes = [_]Box{
+        .{ .x0 = 0, .y0 = 0, .x1 = 40, .y1 = 40 },
+        .{ .x0 = 50, .y0 = 0, .x1 = 90, .y1 = 40 },
+        .{ .x0 = 100, .y0 = 0, .x1 = 140, .y1 = 40 },
+        .{ .x0 = 0, .y0 = 500, .x1 = 140, .y1 = 520 },
+    };
+    const got = try stand(arena.allocator(), s, &boxes, &.{});
+    try testing.expectEqual(3, got.len);
+    try testing.expectEqualSlices(usize, &.{ 0, 1 }, got[0].items);
+    try testing.expectEqual(0, got[0].by.x);
+    try testing.expectApproxEqAbs(-5, got[0].bed.x0, 1e-9);
+    // The next bed clear of the first, its part with it.
+    try testing.expectApproxEqAbs(95 + 12, got[1].bed.x0, 1e-9);
+    try testing.expect(got[1].by.x > 0 and got[1].fits);
+    try testing.expect(!got[2].fits);
+}
+
 fn distinct(cs: []const u32) usize {
     var n: usize = 0;
     for (cs, 0..) |c, k| {

@@ -34,19 +34,24 @@ const canvas_paint = @import("../canvas/paint.zig");
 /// What would be printed on air (`mesh_jobs.Hangs`), over the parts and
 /// seen through them: it is on their undersides, which the view from above
 /// hides. Each place's faces filled, its edge a line.
-fn drawHangs(area: dvui.Rect.Physical, c: camera3d.Cam3d, hangs: []const mesh_jobs.Hangs) void {
+fn drawHangs(area: dvui.Rect.Physical, c: camera3d.Cam3d, hangs: []const mesh_jobs.Hangs, pieces: []const mesh_jobs.PieceHang) void {
     const ax = camera3d.camAxes(c);
     const At = struct {
         area: dvui.Rect.Physical,
         ax: [3][3]f64,
         c: camera3d.Cam3d,
+        o: [2]f64 = .{ 0, 0 },
+        turn: f64 = 0,
 
         pub fn px(s: @This(), p: [3]f32) dvui.Point.Physical {
-            const q = v3.sub(v3.from32(p), s.c.target);
+            const cs = @cos(s.turn);
+            const sn = @sin(s.turn);
+            const q = v3.sub(.{ s.o[0] + cs * p[0] - sn * p[1], s.o[1] + sn * p[0] + cs * p[1], p[2] }, s.c.target);
             return .{ .x = @floatCast(s.area.x + s.area.w / 2 + v3.dot(q, s.ax[0]) * s.c.ppm), .y = @floatCast(s.area.y + s.area.h / 2 - v3.dot(q, s.ax[1]) * s.c.ppm) };
         }
     };
     paintHangs(hangs, At{ .area = area, .ax = ax, .c = c });
+    for (pieces) |p| if (p.hangs < hangs.len) paintHang(hangs[p.hangs], At{ .area = area, .ax = ax, .c = c, .o = p.at, .turn = p.turn });
 }
 
 /// `hangs`' places in the colour of what fails a check, where `at.px` puts
@@ -94,6 +99,7 @@ pub fn paintHang(h: mesh_jobs.Hangs, at: anytype) void {
 pub const With = struct {
     /// What would be printed on air, marked over the parts.
     hangs: []const mesh_jobs.Hangs = &.{},
+    piece_hangs: []const mesh_jobs.PieceHang = &.{},
     /// What stands round them.
     props: ?*props3d.Props = null,
     /// What machine programs make.
@@ -107,7 +113,7 @@ pub const With = struct {
 pub fn drawMesh(view: usize, area: dvui.Rect.Physical, c: camera3d.Cam3d, ms: occt3d.Mesh, owners: []const faces.Owned, with: With) void {
     defer camera3d.view_cube.draw(area, c.unsquashed());
     defer cut_view.drawCut(view, area, c, ms);
-    defer drawHangs(area, c, with.hangs);
+    defer drawHangs(area, c, with.hangs, with.piece_hangs);
     const ar = dvui.currentWindow().arena();
     const ax = camera3d.camAxes(c);
     // Lit as the camera turned, whatever the heights shown.

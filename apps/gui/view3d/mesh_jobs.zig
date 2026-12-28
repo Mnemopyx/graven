@@ -14,6 +14,7 @@ const manufacture_view = @import("../manufacture_view.zig");
 const placed_models = @import("../placed_models.zig");
 const doc = @import("../doc.zig");
 const faces = @import("faces.zig");
+const beds_ = @import("../beds.zig");
 const slots3d = @import("slots3d.zig");
 const jobs = @import("graven_jobs");
 const off_thread = @import("../off_thread.zig");
@@ -48,6 +49,10 @@ const MeshSlot = struct {
     /// What a filament printer would lay on air, a plan's printed parts
     /// each (those with none too).
     hangs: []const Hangs = &.{},
+    /// The beds pieces are laid out on (`addPieces`), and what of `hangs`
+    /// is of each piece on them.
+    plates: []const geom.Box = &.{},
+    piece_hangs: []const PieceHang = &.{},
     /// When it was last asked for (`mesh_tick`): the oldest goes first.
     used: u64 = 0,
 
@@ -127,6 +132,10 @@ pub const Hangs = struct {
             .addPoint(m.apply(.{ .x = p.box.x1 - h.at[0], .y = p.box.y1 - h.at[1] }));
     }
 };
+
+/// A piece on a bed that would partly be printed on air: which of the
+/// slot's `hangs`, and where its own frame stands.
+pub const PieceHang = struct { hangs: usize, at: [2]f64, turn: f64 };
 
 var mesh_slots: [4]MeshSlot = @splat(.{});
 
@@ -255,6 +264,12 @@ const Build = struct {
     extras: []const Extra = &.{},
     /// What they and the placed 3D models cover.
     around: geom.Box = .empty,
+    /// How far a plan's parts are moved to stand on their beds, and where
+    /// each of its operations' plates start (`manufacture_view.platesAt`).
+    beds: beds_.Beds = .{},
+    plates_at: []const ?Plates = &.{},
+
+    const Plates = struct { at: geom.Point, step: f64 };
 
     const Extra = struct {
         mesh: occt3d.Mesh,
@@ -276,6 +291,8 @@ const Build = struct {
         owners: std.ArrayList(faces.Owned) = .empty,
         frames: std.ArrayList(Frame) = .empty,
         hangs: std.ArrayList(Hangs) = .empty,
+        plates: std.ArrayList(geom.Box) = .empty,
+        piece_hangs: std.ArrayList(PieceHang) = .empty,
         failed: ?[]const u8 = null,
         ms: f64 = 0,
 
@@ -308,7 +325,7 @@ const Build = struct {
         try t.at("copying the fonts");
         const face_table = try w.laid.ownFaces(t.host.gpa);
         defer layout.laid.freeFaces(t.host.gpa, face_table);
-        var g: Gather = .{ .s = scratch.allocator(), .a = a, .m = &w.laid.model, .laid = w.laid, .face_table = face_table, .refs = w.refs, .tolerance = w.tolerance };
+        var g: Gather = .{ .s = scratch.allocator(), .a = a, .m = &w.laid.model, .laid = w.laid, .face_table = face_table, .refs = w.refs, .tolerance = w.tolerance, .beds = w.beds };
         var plane: ?[2][2]f64 = null;
         const m = g.m;
         switch (w.src) {
@@ -437,6 +454,7 @@ const Build = struct {
             if (!got.found_existing) got.value_ptr.* = .{ .piece = sp.item };
             try got.value_ptr.tiles.append(a, pc.tile);
         };
+        try addPieces(w, r, bed, k);
         for (shapes.values()) |s| {
             const pc = bed.pieces[s.piece];
             var pos: std.ArrayList([3]f32) = .empty;
@@ -449,7 +467,60 @@ const Build = struct {
                 for (p.mesh.triangles) |q| try tris.append(g.s, if (inside_out) .{ base + q[0], base + q[2], base + q[1] } else .{ base + q[0], base + q[1], base + q[2] });
             }
             try findHangs(t, r, .{ .piece = .{ .op = k, .name = try a.dupe(u8, pc.name), .tiles = s.tiles.items } }, .{ .pos = pos.items, .tris = tris.items }, limits, .as_designed, .{ 0, 0 });
+            // (Each copy's place on its plate.)
+            const n = r.hangs.items.len - 1;
+            if (r.hangs.items[n].places.len == 0) continue;
+            const from = if (k < w.plates_at.len) w.plates_at[k] orelse continue else continue;
+            for (bed.plates, 0..) |pl, i| for (pl.spots) |sp| if (std.mem.indexOfScalar(ObjectId, s.tiles.items, bed.pieces[sp.item].tile) != null)
+                try r.piece_hangs.append(a, .{ .hangs = n, .at = spotAt(from, i, bed.pieces[sp.item], sp), .turn = std.math.degreesToRadians(sp.turn) });
         }
+    }
+
+    /// Where a piece's own frame is on plate `i`.
+    fn spotAt(from: Plates, i: usize, pc: layout.produce.BedPiece, sp: layout.bed.Spot) [2]f64 {
+        return .{ from.at.x + @as(f64, @floatFromInt(i)) * from.step + sp.box.x0 + (if (sp.turn != 0) pc.h else 0), from.at.y + sp.box.y0 };
+    }
+
+    /// Operation `k`'s pieces where its plates have them, and the plates.
+    fn addPieces(w: *Build, r: *Result, bed: layout.produce.Bed, k: usize) !void {
+        const from = if (k < w.plates_at.len) w.plates_at[k] orelse return else return;
+        const a = r.arena.allocator();
+        var pos: std.ArrayList([3]f32) = .empty;
+        var tris: std.ArrayList([3]u32) = .empty;
+        var colour: std.ArrayList(layout.model.FabColour) = .empty;
+        try pos.appendSlice(a, r.mesh.pos);
+        try tris.appendSlice(a, r.mesh.tris);
+        try colour.appendSlice(a, r.mesh.colour);
+        for (bed.plates, 0..) |pl, i| {
+            const x = from.at.x + @as(f64, @floatFromInt(i)) * from.step;
+            try r.plates.append(a, .{ .x0 = x, .y0 = from.at.y, .x1 = x + bed.settings.w, .y1 = from.at.y + bed.settings.d });
+            for (pl.spots) |sp| {
+                const pc = bed.pieces[sp.item];
+                const at = spotAt(from, i, pc, sp);
+                const c = @cos(std.math.degreesToRadians(sp.turn));
+                const s = @sin(std.math.degreesToRadians(sp.turn));
+                const first = tris.items.len;
+                for (pc.parts) |p| {
+                    const col: layout.model.FabColour = .{ .name = "Piece", .color = p.color };
+                    const inside_out = layout.threemf.volume(p.mesh) < 0;
+                    // (Corners of its own for each face: the file's are shared
+                    // round its edges, which would be shaded as if round.)
+                    for (p.mesh.triangles) |t| {
+                        const base: u32 = @intCast(pos.items.len);
+                        for (if (inside_out) [3]u32{ t[0], t[2], t[1] } else t) |vi| {
+                            const v = p.mesh.vertices[vi];
+                            try pos.append(a, .{ @floatCast(at[0] + c * v[0] - s * v[1]), @floatCast(at[1] + s * v[0] + c * v[1]), @floatCast(v[2]) });
+                        }
+                        try tris.append(a, .{ base, base + 1, base + 2 });
+                        try colour.append(a, col);
+                    }
+                }
+                try r.owners.append(a, .{ .owner = .{ .piece = pc.tile }, .tris = .{ first, tris.items.len }, .by_normal = true });
+            }
+        }
+        r.mesh.pos = pos.items;
+        r.mesh.tris = tris.items;
+        r.mesh.colour = colour.items;
     }
 
     /// What would be printed on air of `mesh`, standing as it is printed.
@@ -495,6 +566,7 @@ const Gather = struct {
     face_table: []const *layout.Face,
     refs: []const plan_files.Ref,
     tolerance: f64,
+    beds: beds_.Beds,
     parts: std.ArrayList(struct { body: layout.fab.Body, offset: [2]f64, owner: faces.Owner, hangs: ?Printed = null }) = .empty,
     instances: std.ArrayList(RefInstance) = .empty,
 
@@ -534,7 +606,8 @@ const Gather = struct {
             top = @max(top, sl.z1);
         }
         const pn = g.m.panels.items[pi].*;
-        const o = g.m.posOf(pn);
+        const by = g.beds.by(pn.id);
+        const o: geom.Point = .{ .x = g.m.posOf(pn).x + by.x, .y = g.m.posOf(pn).y + by.y };
         try g.parts.append(g.s, .{ .body = .{ .slabs = slabs, .cones = exact.cones, .rounds = exact.rounds }, .offset = .{ o.x, o.y }, .owner = .{ .panel = pn.id }, .hangs = if (made.printed) |p| .{ .body = p.body, .limits = p.limits, .stands = made.stands } else null });
         // Lying on its top, it carries nothing there.
         if (made.stands.over) return;
@@ -862,7 +935,7 @@ fn collect() void {
     };
     const used = if (sl.src != null and sl.src.?.eql(r.src)) sl.used else mesh_tick;
     sl.clear();
-    sl.* = .{ .arena = r.arena, .src = r.src, .mesh = r.mesh, .rev = r.rev, .gen = r.gen, .ms = r.ms, .failed = r.failed, .used = used, .owners = r.owners.items, .frames = r.frames.items, .hangs = r.hangs.items };
+    sl.* = .{ .arena = r.arena, .src = r.src, .mesh = r.mesh, .rev = r.rev, .gen = r.gen, .ms = r.ms, .failed = r.failed, .used = used, .owners = r.owners.items, .frames = r.frames.items, .hangs = r.hangs.items, .plates = r.plates.items, .piece_hangs = r.piece_hangs.items };
     if (r.src == .plan) app.refreshProblems();
 }
 
@@ -894,6 +967,14 @@ fn start(src: MeshSource, tolerance: f64) !void {
     const a = arena.allocator();
     var extras: std.ArrayList(Build.Extra) = .empty;
     var around: geom.Box = .empty;
+    var beds: beds_.Beds = .{};
+    var plates_at: std.ArrayList(?Build.Plates) = .empty;
+    if (src == .plan) if (m.planIndex(src.plan)) |k| {
+        const plan = m.plans.items[k].*;
+        beds = beds_.of(plan);
+        beds = .{ .moved = try a.dupe(@TypeOf(beds.moved[0]), beds.moved) };
+        for (0..plan.operations.len) |i| try plates_at.append(a, if (manufacture_view.platesAt(plan, i)) |p| .{ .at = p.at, .step = p.step } else null);
+    };
     switch (src) {
         .plan => |id| if (m.planIndex(id)) |k| for (m.plans.items[k].operations) |op| {
             const limits = limitsOf(m, op) orelse continue;
@@ -902,7 +983,8 @@ fn start(src: MeshSource, tolerance: f64) !void {
                 const gc = gen_objects.genCache(g.*) orelse continue;
                 var own: occt3d.Mesh = .{};
                 try appendMesh(a, gc.mesh, .{ 0, 0 }, &own);
-                try extras.append(a, .{ .mesh = own, .at = .{ @floatCast(g.at.x), @floatCast(g.at.y) }, .owner = .{ .generated = g.id }, .printed = .{ .limits = limits, .bed = o.bed } });
+                const by = beds.by(g.id);
+                try extras.append(a, .{ .mesh = own, .at = .{ @floatCast(g.at.x + by.x), @floatCast(g.at.y + by.y) }, .owner = .{ .generated = g.id }, .printed = .{ .limits = limits, .bed = o.bed } });
             }
         },
         .space => |sid| if (m.spaceIndex(sid)) |si| {
@@ -924,7 +1006,7 @@ fn start(src: MeshSource, tolerance: f64) !void {
     const refs = try manufacture_view.bedRefs(a);
     if (lane == null) lane = .init(off_thread.host());
     // (All of it the lane's from here on, whether or not it can be posted.)
-    const work: Build = .{ .arena = arena, .src = src, .rev = m.revision, .gen = doc.doc_generation, .tolerance = tolerance, .laid = doc.state.laid.?.hold(), .refs = refs, .extras = extras.items, .around = around };
+    const work: Build = .{ .arena = arena, .src = src, .rev = m.revision, .gen = doc.doc_generation, .tolerance = tolerance, .laid = doc.state.laid.?.hold(), .refs = refs, .extras = extras.items, .around = around, .beds = beds, .plates_at = plates_at.items };
     arena = .init(std.heap.c_allocator);
     _ = try lane.?.post(work);
     building = .{ .src = src, .gen = doc.doc_generation };

@@ -4960,6 +4960,7 @@ fn contextValid(c: Context) bool {
             .generated => |id| m.generatedPtr(id) != null,
             .model => |id| m.placedModelPtr(id) != null,
             .reference => |r| m.reference3dIndex(r.reference) != null and m.tileIndex(r.tile) != null,
+            .piece => |id| m.tileIndex(id) != null,
             .plane => true,
         },
         .ref_plane => |id| m.refPlanePtr(id) != null,

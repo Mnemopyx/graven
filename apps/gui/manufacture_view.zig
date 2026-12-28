@@ -10,6 +10,7 @@ const i18n = @import("i18n.zig");
 const camera3d = @import("view3d/camera3d.zig");
 const draw3d = @import("view3d/draw3d.zig");
 const shade3d = @import("view3d/shade3d.zig");
+const beds = @import("beds.zig");
 const props3d = @import("view3d/props.zig");
 const faces3d = @import("view3d/faces.zig");
 const programs = @import("programs.zig");
@@ -64,7 +65,8 @@ pub fn planShows(v: u8, ctx: app.Context) ?geom.Box {
         const pi = m.panelIndex(layout.model.refId(pt.panel)) orelse continue;
         if (!std.meta.eql(app.spaceOfContext(.{ .panel = pi }), sp)) continue;
         const pb = app.panelBox(pi);
-        if (b.x0 < pb.x1 and b.x1 > pb.x0 and b.y0 < pb.y1 and b.y1 > pb.y0) return b;
+        const by = beds.of(m.plans.items[pidx].*).by(m.panels.items[pi].id);
+        if (b.x0 < pb.x1 and b.x1 > pb.x0 and b.y0 < pb.y1 and b.y1 > pb.y0) return .{ .x0 = b.x0 + by.x, .y0 = b.y0 + by.y, .x1 = b.x1 + by.x, .y1 = b.y1 + by.y };
     }
     return null;
 }
@@ -1030,10 +1032,10 @@ fn postPlanFiles(id: ObjectId) !void {
         app.sayFmt(.warning, "The folder {s} could not be made. ", .{dir});
         return arena.deinit();
     };
-    const beds = for (plan.operations) |op| {
+    const lays_out = for (plan.operations) |op| {
         if (op.bed != null) break true;
     } else false;
-    const refs = if (beds) try bedRefs(a) else &.{};
+    const refs = if (lays_out) try bedRefs(a) else &.{};
     // (Their extensions run on this thread: the job has copies.)
     var objects: std.ArrayList(layout.produce.PrintedMesh) = .empty;
     for (plan.operations, 0..) |op, k| {
@@ -1198,9 +1200,10 @@ fn drawPlanChecks(area: dvui.Rect.Physical, id: ObjectId) void {
     const marginal = display.fix(dvui.Color{ .r = 0xe0, .g = 0x00, .b = 0xd0 });
     const failing = display.fix(dvui.Color{ .r = 0xe0, .g = 0x20, .b = 0x1b });
     const lifo = dvui.currentWindow().lifo();
+    const on = beds.of(doc.state.model.plans.items[doc.state.model.planIndex(id) orelse return].*);
     for (doc.plan_checks) |oc| {
         if (!app.opShown(id, oc.op) or oc.panel >= doc.state.model.panels.items.len) continue;
-        const at = app.panelOrigin(oc.panel);
+        const at = beds.origin(on, oc.panel);
         if (plan_simulation_shown) for (oc.report.paths) |path| {
             if (path.points.len < 2) continue;
             const pts = lifo.alloc(dvui.Point.Physical, path.points.len) catch continue;
@@ -1214,7 +1217,7 @@ fn drawPlanChecks(area: dvui.Rect.Physical, id: ObjectId) void {
             const colour = if (f.verdict == .fail) failing else marginal;
             if (region) |r| {
                 canvas_paint.fillRegion(area, r, at, .{ .flat = colour.opacity(0.8) });
-            } else doc.state.view.rect(area, sheet_view.onSheet(.{ .panel = oc.panel }, f.box)).stroke(.square, .{ .thickness = 2 * px, .color = .{ .color = colour } });
+            } else doc.state.view.rect(area, moved(sheet_view.onSheet(.{ .panel = oc.panel }, f.box), on.by(doc.state.model.panels.items[oc.panel].id))).stroke(.square, .{ .thickness = 2 * px, .color = .{ .color = colour } });
         };
     }
 }
@@ -1246,6 +1249,7 @@ pub fn manufactureView(v: u8) void {
     const full = box.data().contentRectScale().r;
     var area = if (app.vl.views[v].solid) programs.clearOf(plan.id, full) else full;
     const parts = app.mfgGeometry(plan);
+    const on = beds.of(plan);
     // Where it looks: kept in the view; fitted when not yet set.
     var look: app.View = .{ .cx = app.vl.views[v].cx, .cy = app.vl.views[v].cy, .ppm = app.vl.views[v].ppm };
     // (Not while it is in 3D, nor before its panels are laid out: then it is
@@ -1253,15 +1257,16 @@ pub fn manufactureView(v: u8) void {
     var fitted = true;
     if (!(look.ppm > 0)) {
         var b = geom.Box.empty;
-        for (parts) |pt| b = b.join(app.panelBox(pt.panel));
+        for (parts) |pt| b = b.join(beds.boxOf(on, pt.panel));
+        if (!b.isEmpty()) b = b.join(on.extent());
         for (plan.operations) |op| for (op.objects) |o| {
             const g = m.generatedPtr(layout.model.refId(o.object)) orelse continue;
             const gb = (gen_objects.genCache(g.*) orelse continue).box;
-            b = b.join(.{ .x0 = g.at.x + gb.x0, .y0 = g.at.y + gb.y0, .x1 = g.at.x + gb.x1, .y1 = g.at.y + gb.y1 });
+            b = b.join(moved(.{ .x0 = g.at.x + gb.x0, .y0 = g.at.y + gb.y0, .x1 = g.at.x + gb.x1, .y1 = g.at.y + gb.y1 }, on.by(g.id)));
         };
         // Its contact sheets (plan 5) beside them.
         {
-            var at = contactOrigin(parts);
+            var at = contactOrigin(on, parts);
             for (plan.operations, 0..) |op, k| {
                 if (op.impose == null) continue;
                 const im = imposedOf(plan.id, k) orelse continue;
@@ -1361,7 +1366,7 @@ pub fn manufactureView(v: u8) void {
         const slot = mesh_jobs.sourceMesh(src, plan.tolerance);
         const got: ?occt3d.Mesh = if (slot) |sl| (if (sl.failed == null) sl.mesh else null) else null;
         if (got) |ms| {
-            if (!cam.set) camera3d.fitCam(cam, area, ms);
+            if (!cam.set) camera3d.fitCam(cam, area, beds.framed(on, ms));
             if (camera3d.cam_moves[v] != null) camera3d.stepCamMove(v, cam);
         }
         // Its machine program played back over the parts (G-code,
@@ -1373,7 +1378,7 @@ pub fn manufactureView(v: u8) void {
                 camera3d.fitCam(cam, area, .{ .pos = &corners });
             };
         }
-        drawScene(v, area, cam.*, plan, if (got) |ms| .{ .mesh = ms, .owners = slot.?.owners, .hangs = slot.?.hangs } else null);
+        drawScene(v, area, cam.*, plan, if (got) |ms| .{ .mesh = ms, .owners = slot.?.owners, .hangs = slot.?.hangs, .plates = slot.?.plates, .piece_hangs = slot.?.piece_hangs } else null);
         if (got == null and programs.programOfPlan(plan.id) != null) {
             dvui.clipSet(prev_clip);
             programs.timeline(v, plan.id);
@@ -1386,6 +1391,7 @@ pub fn manufactureView(v: u8) void {
                 cap3.addText(words.fmt("{s}: {s}", .{ plan.name, what }), .{ .color_text = .{ .color = canvas_colours.now.name } })
             else {
                 if (hangsText(slot.?.hangs)) |t| cap3.addText(words.fmt("{s} ", .{t}), .{ .color_text = .{ .color = canvas_colours.now.problem } });
+                if (beds.tooBig(on)) |t| cap3.addText(words.fmt("{s} ", .{t}), .{ .color_text = .{ .color = canvas_colours.now.problem } });
                 cap3.addText(words.fmt("{s} as made{s}. Drag turns, Shift-drag moves, wheel zooms; 3: from above.", .{ plan.name, if (ms.skipped > 0) " (faces too thin to show left out)" else "" }), .{ .color_text = .{ .color = canvas_colours.now.name } });
             }
         } else if (mesh_jobs.anyBuilding()) {
@@ -1399,11 +1405,14 @@ pub fn manufactureView(v: u8) void {
     doc.state.view = look;
     defer doc.state.view = saved;
     const px = dvui.windowNaturalScale();
+    for (on.beds) |b| drawBed(area, b.box, b.fits);
     for (parts) |pt| {
-        const at = app.panelOrigin(pt.panel);
+        const at = beds.origin(on, pt.panel);
         const part = plan.part(m.panels.items[pt.panel].id) orelse continue;
         const mat: ?manufacture.Material = if (m.materialIndex(layout.model.refId(part.material))) |mi| m.materials.items[mi].material else null;
         const mat_colour: ?layout.model.FabColour = if (mat) |x| (if (x.finishes.len > 0) x.finishes[0] else null) else null;
+        // What is seen through it: its bed, or the desk.
+        const behind = if (on.holding(m.panels.items[pt.panel].id) != null) beds.plate else backdrop;
         // What a blind pocket's floor is seen in: what was last laid there.
         var top = mat_colour;
         // Cutting first, whenever it comes: it shapes the stock without
@@ -1421,8 +1430,8 @@ pub fn manufactureView(v: u8) void {
                     if (l.cut) {
                         // Right through: the desk shows; else its floor, in
                         // its own shade.
-                        const floor = if (top) |c| app.finishColor(c).lerp(.black, 0.22) else backdrop;
-                        canvas_paint.fillRegion(area, l.region, at, .{ .flat = if (l.through) backdrop else floor });
+                        const floor = if (top) |c| app.finishColor(c).lerp(.black, 0.22) else behind;
+                        canvas_paint.fillRegion(area, l.region, at, .{ .flat = if (l.through) behind else floor });
                         for (l.region.loops) |loop| app.strokeLoop(area, loop, at, px, canvas_colours.now.name);
                     } else {
                         const c = t.colour orelse mat_colour orelse l.own orelse continue;
@@ -1439,7 +1448,7 @@ pub fn manufactureView(v: u8) void {
             app.strokeLoop(area, loop, at, px, line);
             outlined = true;
         };
-        if (!outlined) doc.state.view.rect(area, app.panelBox(pt.panel)).stroke(.square, .{ .thickness = px, .color = .{ .color = line } });
+        if (!outlined) doc.state.view.rect(area, beds.boxOf(on, pt.panel)).stroke(.square, .{ .thickness = px, .color = .{ .color = line } });
     }
     drawObjects(area, plan);
     drawContactSheets(area, plan, parts);
@@ -1451,22 +1460,26 @@ pub fn manufactureView(v: u8) void {
     // What it is: what is red in it, the plan, and that a 3D view is to come.
     var cap = dvui.textLayout(@src(), .{}, .{ .background = true, .color_fill = .{ .color = backdrop.opacity(0.85) }, .gravity_x = 0, .gravity_y = 0, .margin = .all(8), .padding = .all(4), .id_extra = v });
     if (plan_findings_shown) if (hangsText(mesh_jobs.planHangs(id) orelse &.{})) |t| cap.addText(words.fmt("{s} ", .{t}), .{ .color_text = .{ .color = canvas_colours.now.problem } });
+    if (beds.tooBig(on)) |t| cap.addText(words.fmt("{s} ", .{t}), .{ .color_text = .{ .color = canvas_colours.now.problem } });
     cap.addText(words.fmt("{s}: {s}", .{ plan.name, stillEmpty(plan) orelse (if (prints) i18n.text("from above, as it stands on the print bed. 3: in 3D.") else i18n.text("from above, as its operations make it. 3: in 3D.")) }), .{ .color_text = .{ .color = canvas_colours.now.name } });
     cap.deinit();
 }
 
 /// Plan `plan` in 3D view `v`, seen by `cam`: its parts as built (null:
 /// not yet), what stands round them, and what its program has made.
-fn drawScene(v: u8, area: dvui.Rect.Physical, cam: camera3d.Cam3d, plan: manufacture.Plan, built: ?struct { mesh: occt3d.Mesh, owners: []const faces3d.Owned, hangs: []const mesh_jobs.Hangs }) void {
+fn drawScene(v: u8, area: dvui.Rect.Physical, cam: camera3d.Cam3d, plan: manufacture.Plan, built: ?struct { mesh: occt3d.Mesh, owners: []const faces3d.Owned, hangs: []const mesh_jobs.Hangs, plates: []const geom.Box, piece_hangs: []const mesh_jobs.PieceHang }) void {
     if (!cam.set) return;
     const mesh: occt3d.Mesh = if (built) |b| b.mesh else .{};
     var props: props3d.Props = .{ .a = dvui.currentWindow().arena() };
+    beds.draw3d(&props, plan, beds.of(plan), cam.pitch > std.math.pi / 2.0);
+    if (built) |b| for (b.plates) |pl| beds.stand(&props, pl, 0, true, cam.pitch > std.math.pi / 2.0);
     if (mesh.tris.len == 0) programs.addStock(&props, plan.id);
     const made = programs.made(v, plan.id);
     const ghosts: shade3d.Ghosts = if (built) |b| programs.ghosts(v, plan.id, mesh, b.owners) else .{};
     draw3d.drawMesh(v, area, cam, mesh, if (built) |b| b.owners else &.{}, .{
         // (Not over the print that hides the part they are of.)
         .hangs = if (built != null and plan_findings_shown and !(ghosts.runs.len > 0 and ghosts.alpha == 0)) built.?.hangs else &.{},
+        .piece_hangs = if (built) |b| b.piece_hangs else &.{},
         .props = &props,
         .beads = if (made) |x| &.{x} else &.{},
         .box = if (made != null) programs.bounds(plan.id) else null,
@@ -1648,6 +1661,7 @@ fn bedSideRow(now: manufacture.BedSide, n: usize) ?manufacture.BedSide {
 fn drawObjects(area: dvui.Rect.Physical, plan: manufacture.Plan) void {
     const m = &doc.state.model;
     const ar = dvui.currentWindow().arena();
+    const on = beds.of(plan);
     for (plan.operations, 0..) |op, k| {
         if (!app.opShown(plan.id, k)) continue;
         for (op.objects) |o| {
@@ -1663,24 +1677,27 @@ fn drawObjects(area: dvui.Rect.Physical, plan: manufacture.Plan) void {
                 }
                 mesh.vertices = vs;
             }
-            drawMeshTop(area, mesh, g.at, 0, gc.colour.color);
+            const by = on.by(g.id);
+            drawMeshTop(area, mesh, .{ .x = g.at.x + by.x, .y = g.at.y + by.y }, 0, gc.colour.color);
         }
     }
 }
 
 /// Where a plan's contact sheets start: to the right of its parts.
-fn contactOrigin(parts: anytype) geom.Point {
+fn contactOrigin(on: beds.Beds, parts: anytype) geom.Point {
     var b = geom.Box.empty;
-    for (parts) |pt| b = b.join(app.panelBox(pt.panel));
+    for (parts) |pt| b = b.join(beds.boxOf(on, pt.panel));
+    b = b.join(on.extent());
     return if (b.isEmpty()) .{ .x = 0, .y = 0 } else .{ .x = b.x1 + 40, .y = b.y0 };
 }
 
 /// The contact sheets (plan 5): each imposing operation's sheets side by
 /// side, fronts in a row and their backs under them, as they print.
 fn drawContactSheets(area: dvui.Rect.Physical, plan: manufacture.Plan, parts: anytype) void {
+    const on = beds.of(plan);
     const px = dvui.windowNaturalScale();
     const ar = dvui.currentWindow().arena();
-    var at = contactOrigin(parts);
+    var at = contactOrigin(on, parts);
     for (plan.operations, 0..) |op, k| {
         if (op.impose == null or !app.opShown(plan.id, k)) continue;
         const im = imposedOf(plan.id, k) orelse continue;
@@ -1717,7 +1734,8 @@ fn drawContactSheets(area: dvui.Rect.Physical, plan: manufacture.Plan, parts: an
 
 /// Where a plan's beds (plan 9) are drawn: under its contact sheets.
 fn platesOrigin(plan: manufacture.Plan, parts: anytype) geom.Point {
-    var at = contactOrigin(parts);
+    const on = beds.of(plan);
+    var at = contactOrigin(on, parts);
     for (plan.operations, 0..) |op, k| {
         if (op.impose == null) continue;
         const im = imposedOf(plan.id, k) orelse continue;
@@ -1725,6 +1743,38 @@ fn platesOrigin(plan: manufacture.Plan, parts: anytype) geom.Point {
         at.y -= 2 * (size.y + 0.12 * size.x) + 0.12 * size.x;
     }
     return at;
+}
+
+/// A machine's bed from above, its shadow under it; ringed where something
+/// does not fit it.
+fn drawBed(area: dvui.Rect.Physical, b: geom.Box, fits: bool) void {
+    const px = dvui.windowNaturalScale();
+    const r = doc.state.view.rect(area, b);
+    var shadow = r;
+    shadow.x += 3 * px;
+    shadow.y += 3 * px;
+    shadow.fill(.all(6 * px), .{ .color = .{ .color = dvui.Color.black.opacity(0.18) } });
+    r.fill(.all(6 * px), .{ .color = .{ .color = beds.plate } });
+    if (!fits) r.stroke(.all(6 * px), .{ .thickness = 2 * px, .color = .{ .color = canvas_colours.now.problem } });
+}
+
+fn moved(b: geom.Box, by: geom.Point) geom.Box {
+    return .{ .x0 = b.x0 + by.x, .y0 = b.y0 + by.y, .x1 = b.x1 + by.x, .y1 = b.y1 + by.y };
+}
+
+/// Where operation `k`'s plates are, the first one's front left corner and
+/// how far each is from the one before; null: it lays no pieces out.
+pub fn platesAt(plan: manufacture.Plan, k: usize) ?struct { at: geom.Point, step: f64 } {
+    if (plan.operations[k].bed == null) return null;
+    var at = platesOrigin(plan, app.mfgGeometry(plan));
+    for (plan.operations[0 .. k + 1], 0..) |op, i| {
+        if (op.bed == null) continue;
+        const size = beds.sizeOf((doc.state.model.profileById(layout.model.refId(op.process)) orelse continue).params) orelse continue;
+        at.y -= size.d;
+        if (i == k) return .{ .at = at, .step = 1.12 * size.w };
+        at.y -= 0.12 * size.w;
+    }
+    return null;
 }
 
 /// Each bed-laying operation's plates (plan 9) side by side, as seen from
@@ -1742,12 +1792,7 @@ fn drawPlates(area: dvui.Rect.Physical, plan: manufacture.Plan, parts: anytype) 
         at.y -= st.d;
         for (b.plates, 0..) |pl, n| {
             const x = at.x + @as(f64, @floatFromInt(n)) * (st.w + gap);
-            const r = doc.state.view.rect(area, .{ .x0 = x, .y0 = at.y, .x1 = x + st.w, .y1 = at.y + st.d });
-            var shadow = r;
-            shadow.x += 3 * px;
-            shadow.y += 3 * px;
-            shadow.fill(.all(6 * px), .{ .color = .{ .color = dvui.Color.black.opacity(0.18) } });
-            r.fill(.all(6 * px), .{ .color = .{ .color = .{ .r = 0x3a, .g = 0x3d, .b = 0x42, .a = 255 } } });
+            drawBed(area, .{ .x0 = x, .y0 = at.y, .x1 = x + st.w, .y1 = at.y + st.d }, true);
             canvas_tracks.guideBox(area, .{ .x0 = x + st.margin, .y0 = at.y + st.margin, .x1 = x + st.w - st.margin, .y1 = at.y + st.d - st.margin }, dvui.Color.white.opacity(0.25), px);
             for (pl.spots) |sp| {
                 const pc = b.pieces[sp.item];
