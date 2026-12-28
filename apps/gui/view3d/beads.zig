@@ -48,17 +48,22 @@ pub const Beads = struct {
             try move.append(a, @intCast(k));
         }
         before[p.count()] = @intCast(beads.items.len);
-        const boxes = try a.alloc([2][3]f32, (beads.items.len + run_len - 1) / run_len);
-        for (boxes, 0..) |*b, r| {
-            b.* = .{ @splat(std.math.inf(f32)), @splat(-std.math.inf(f32)) };
-            for (beads.items[r * run_len .. @min((r + 1) * run_len, beads.items.len)]) |x| for ([_][3]f32{ x.p0, x.p1 }) |q| for (0..3) |c| {
-                b[0][c] = @min(b[0][c], q[c] - x.size[0]);
-                b[1][c] = @max(b[1][c], q[c] + x.size[0]);
-            };
-        }
-        return .{ .beads = beads.items, .move = move.items, .before = before, .boxes = boxes };
+        return .{ .beads = beads.items, .move = move.items, .before = before, .boxes = try boxesOf(a, beads.items) };
     }
 };
+
+/// The box of each run of `beads`.
+pub fn boxesOf(a: std.mem.Allocator, beads: []const gpu.Bead) std.mem.Allocator.Error![]const [2][3]f32 {
+    const boxes = try a.alloc([2][3]f32, (beads.len + run_len - 1) / run_len);
+    for (boxes, 0..) |*b, r| {
+        b.* = .{ @splat(std.math.inf(f32)), @splat(-std.math.inf(f32)) };
+        for (beads[r * run_len .. @min((r + 1) * run_len, beads.len)]) |x| for ([_][3]f32{ x.p0, x.p1 }) |q| for (0..3) |c| {
+            b[0][c] = @min(b[0][c], q[c] - x.size[0]);
+            b[1][c] = @max(b[1][c], q[c] + x.size[0]);
+        };
+    }
+    return boxes;
+}
 
 /// What of them a view shows.
 pub const Shown = struct {

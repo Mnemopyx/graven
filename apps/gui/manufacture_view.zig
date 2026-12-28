@@ -14,6 +14,7 @@ const beds = @import("beds.zig");
 const props3d = @import("view3d/props.zig");
 const faces3d = @import("view3d/faces.zig");
 const programs = @import("programs.zig");
+const beads3d = @import("view3d/beads.zig");
 const mesh_jobs = @import("view3d/mesh_jobs.zig");
 const off_thread = @import("off_thread.zig");
 const laying = @import("laying.zig");
@@ -1476,12 +1477,15 @@ fn drawScene(v: u8, area: dvui.Rect.Physical, cam: camera3d.Cam3d, plan: manufac
     if (mesh.tris.len == 0) programs.addStock(&props, plan.id);
     const made = programs.made(v, plan.id);
     const ghosts: shade3d.Ghosts = if (built) |b| programs.ghosts(v, plan.id, mesh, b.owners) else .{};
+    const differ = programs.differences(v, plan.id, mesh, ghosts);
+    var laid: std.ArrayList(beads3d.Shown) = .empty;
+    for ([_]?beads3d.Shown{ made, differ }) |x| if (x) |b| laid.append(props.a, b) catch return;
     draw3d.drawMesh(v, area, cam, mesh, if (built) |b| b.owners else &.{}, .{
         // (Not over the print that hides the part they are of.)
         .hangs = if (built != null and plan_findings_shown and !(ghosts.runs.len > 0 and ghosts.alpha == 0)) built.?.hangs else &.{},
         .piece_hangs = if (built) |b| b.piece_hangs else &.{},
         .props = &props,
-        .beads = if (made) |x| &.{x} else &.{},
+        .beads = laid.items,
         .box = if (made != null) programs.bounds(plan.id) else null,
         .ghosts = ghosts,
     });

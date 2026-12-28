@@ -13,6 +13,7 @@ const docviews = @import("graven_ui").views;
 const i18n = @import("i18n.zig");
 const words = @import("words.zig");
 const programs = @import("programs.zig");
+const compared = @import("program_compare.zig");
 const title_bar = @import("title_bar.zig");
 const gcode = layout.gcode;
 const By = gcode.measures.By;
@@ -31,11 +32,14 @@ pub const Look = struct {
     pub const Design = enum {
         hidden,
         through,
+        /// Where the print and they differ (`program_compare.zig`).
+        differences,
 
         pub fn label(d: Design) []const u8 {
             return switch (d) {
                 .hidden => "Hidden",
                 .through => "See-through",
+                .differences => "Differences",
             };
         }
     };
@@ -103,7 +107,7 @@ pub fn colours(v: u8, r: *const programs.Read) ?struct { key: u64, colours: []co
     const by = look.colourBy(p.dialect);
     var h = std.hash.Wyhash.init(@intFromPtr(r.beads.beads.ptr));
     h.update(std.mem.asBytes(&r.beads.beads.len));
-    h.update(&.{ @backingInt(by), @intFromBool(look.travels) });
+    h.update(&.{ @backingInt(by), @intFromBool(look.travels), @intFromBool(look.design == .differences) });
     h.update(std.mem.asBytes(&look.hidden.bits.mask));
     h.update(std.mem.asBytes(&display.get()));
     if (display.profileInUse()) |x| h.update(x.name);
@@ -124,6 +128,10 @@ pub fn colours(v: u8, r: *const programs.Read) ?struct { key: u64, colours: []co
     var features: [std.enums.values(Feature).len][4]u8 = undefined;
     for (std.enums.values(Feature), &features) |f, *s| s.* = bytes(featureColour(f));
     const travel = bytes(travel_colour);
+    // Differences stand out from a print nearly grey.
+    if (look.design == .differences) for ([_][][4]u8{ &steps, &features }) |set| for (set) |*s| {
+        for (s[0..3]) |*x| x.* = @intCast((@as(u32, x.*) + 5 * 0xc4) / 6);
+    };
     for (c.colours, r.beads.move) |*out, k| {
         out.* = if (!gcode.measures.made(p, k))
             (if (look.travels) travel else @splat(0))
@@ -187,7 +195,7 @@ pub fn drawKey(v: u8, r: *const programs.Read) void {
     const p = r.program orelse return;
     const look = &looks[v];
     const by = look.colourBy(p.dialect);
-    var pane = dvui.box(@src(), .{ .dir = .vertical }, .{ .rect = .{ .x = 8, .y = key_top, .w = key_width - 8, .h = keyHeight(p, r, by) }, .background = true, .color_fill = .{ .color = app.colors.desk.opacity(0.9) }, .padding = .all(6), .corners = .all(4), .id_extra = title_bar.nameId("program.look", v) });
+    var pane = dvui.box(@src(), .{ .dir = .vertical }, .{ .rect = .{ .x = 8, .y = key_top, .w = key_width - 8, .h = keyHeight(p, r, by, look.design) }, .background = true, .color_fill = .{ .color = app.colors.desk.opacity(0.9) }, .padding = .all(6), .corners = .all(4), .id_extra = title_bar.nameId("program.look", v) });
     defer pane.deinit();
     covered[v][0] = pane.data().borderRectScale().r;
     {
@@ -225,17 +233,40 @@ pub fn drawKey(v: u8, r: *const programs.Read) void {
         var now: usize = @backingInt(look.design);
         app.listItem("program.look", "design");
         if (app.tdropdown(@src(), &names, .{ .choice = &now }, .{}, .{ .expand = .horizontal })) look.design = @fromBackingInt(@intCast(now));
+        if (look.design == .differences) differencesKey(v);
     }
+}
+
+/// How much of the print and of the design is without the other.
+fn differencesKey(v: u8) void {
+    const note: dvui.Options = .{ .padding = .all(2), .font = words.font(.note) };
+    const r = compared.report(v) orelse return words.text(@src(), "Comparing…", .{}, note);
+    for ([_]layout.print_compare.Side{ r.extra, r.missing }, [_]dvui.Color{ compared.extra_colour, compared.missing_colour }, [_][]const u8{ "Extra", "Missing" }, 0..) |side, colour, name, i| {
+        var line = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .min_size_content = .{ .h = row_height }, .max_size_content = .height(row_height), .id_extra = i });
+        defer line.deinit();
+        swatch(colour);
+        const o = note.override(.{ .gravity_y = 0.5 });
+        words.text(@src(), name, .{}, o);
+        if (side.volume < 0.01)
+            words.text(@src(), "none", .{}, o.override(.{ .gravity_x = 1 }))
+        else
+            words.label(@src(), "{d:.1} mm³, to {d:.1} mm", .{ side.volume, side.most }, o.override(.{ .gravity_x = 1 }));
+    }
+    if (@abs(r.higher) >= 0.05)
+        words.label(@src(), "{d:.2} mm {s} than designed", .{ @abs(r.higher), i18n.text(if (r.higher > 0) "taller" else "shorter") }, note)
+    else
+        words.label(@src(), "Over {d:.2} mm apart counts", .{layout.print_compare.tolerance}, note);
 }
 
 const row_height: f32 = 26;
 
-fn keyHeight(p: gcode.Program, r: *const programs.Read, by: By) f32 {
+fn keyHeight(p: gcode.Program, r: *const programs.Read, by: By, design: Look.Design) f32 {
     var rows: f32 = 1;
     if (by == .feature) {
         for (r.measures.feature) |s| rows += @floatFromInt(@intFromBool(s > 0));
     } else rows += @floatFromInt(scaleSteps(r, by));
     if (p.layers.len > 1) rows += 1;
+    if (design == .differences) rows += 3;
     return 12 + rows * row_height + 66 + (if (p.dialect.additive()) @as(f32, 72) else 0);
 }
 

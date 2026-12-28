@@ -30,6 +30,7 @@ const ribbon_tiles = @import("ribbon_tiles.zig");
 const ui = @import("graven_ui");
 const words = @import("words.zig");
 const look = @import("program_look.zig");
+const compared = @import("program_compare.zig");
 const beds = @import("beds.zig");
 const beads3d = @import("view3d/beads.zig");
 const props3d = @import("view3d/props.zig");
@@ -210,6 +211,7 @@ pub fn deinit() void {
     entries.deinit(doc.state.gpa);
     entries = .empty;
     look.deinit();
+    compared.deinit();
 }
 
 // Import ----------------------------------------------------------------------
@@ -496,9 +498,23 @@ pub fn ghosts(v: u8, plan_id: ObjectId, ms: occt3d.Mesh, owners: []const faces.O
         if (inside) runs.append(dvui.currentWindow().arena(), o.tris) catch break;
     }
     return .{ .runs = runs.items, .alpha = switch (look.looks[v].design) {
-        .hidden => 0,
+        .hidden, .differences => 0,
         .through => 90,
     } };
+}
+
+/// Where what plan `plan_id`'s program prints differs from the parts it is
+/// of (`g`, of `ms`), up to view `v`'s playhead, when the view shows that.
+pub fn differences(v: u8, plan_id: ObjectId, ms: occt3d.Mesh, g: shade3d.Ghosts) ?beads3d.Shown {
+    if (look.looks[v].design != .differences or g.runs.len == 0) return null;
+    const i = programOfPlan(plan_id) orelse return null;
+    const r = derived(i) orelse return null;
+    const p = r.program orelse return null;
+    if (centre_pending != null) return null;
+    const mp = doc.state.model.machine_programs.items[i].*;
+    const at = mp.at.in(layout.units.mm);
+    compared.ask(v, keyOf(mp), p, at, ms, g.runs);
+    return compared.shown(v, p.layer[under(v, r).move], look.looks[v].one_layer, at);
 }
 
 /// The bed plan `plan_id`'s program was made for, where its own origin puts
