@@ -83,6 +83,9 @@ pub const Hangs = struct {
     /// Those of it the other way up, seen from above, mm²; null: not
     /// worked out, as there are none this way.
     other_area: ?f64 = null,
+    /// What is found of each face and area finished otherwise than the rest
+    /// (its finish's `spots`, in their order).
+    found: []const layout.print_finish.Found = &.{},
 
     /// What is printed.
     pub const Of = union(enum) {
@@ -102,6 +105,12 @@ pub const Hangs = struct {
         /// Its copies on the plates.
         tiles: []const layout.model.TileId,
     };
+
+    /// Whether something of its finish has no effect.
+    pub fn losesFinish(h: Hangs) bool {
+        for (h.found) |f| if (f != .yes) return true;
+        return false;
+    }
 
     /// The part or generated object it is of.
     pub fn id(h: Hangs) ?ObjectId {
@@ -218,7 +227,7 @@ fn heightsOf(a: std.mem.Allocator, mesh: occt3d.Mesh, owners: []const faces.Owne
     return out.items;
 }
 
-/// Once a frame: a plan with overhangs flagged is worked out again when the
+/// Once a frame: a plan with overhangs or a lost finish flagged is worked out again when the
 /// document changes, in view or not, so a flag goes when it is mended.
 pub fn watchHangs() void {
     const m = &doc.state.model;
@@ -226,7 +235,7 @@ pub fn watchHangs() void {
         const src = sl.src orelse continue;
         if (src != .plan or sl.gen != doc.doc_generation or sl.rev == m.revision) continue;
         const flagged = for (sl.hangs) |h| {
-            if (h.places.len > 0) break true;
+            if (h.places.len > 0 or h.losesFinish()) break true;
         } else false;
         if (!flagged) continue;
         const k = m.planIndex(src.plan) orelse continue;
@@ -241,7 +250,7 @@ pub const Made = struct {
     stands: layout.fab.Standing,
     /// What a filament printer lays of it, and by which settings: the same
     /// body when nothing else works on it. Null: none does.
-    printed: ?struct { body: ?layout.fab.Body, limits: overhang.Limits },
+    printed: ?struct { body: ?layout.fab.Body, limits: overhang.Limits, found: []const layout.print_finish.Found },
 };
 
 /// Panel `pi` as plan `plan` makes it (`fab.madeBy`), or as its operations
@@ -265,9 +274,13 @@ pub fn planPart(a: std.mem.Allocator, m: *const layout.model.Model, placed: *con
             others = true;
         };
     }
+    const own = if (others) try fab.body(a, try stands.steps(a, try fab.madeBy(a, m, plan, ops, pi, placed, face_table)), try stands.rounds(a, try fab.madeRounds(a, m, plan, ops, pi))) else null;
+    const finish: manufacture.PrintFinish = if (plan.part(id)) |pt| pt.finish else .{};
     return .{ .body = body, .stands = stands, .printed = .{
-        .body = if (others) try fab.body(a, try stands.steps(a, try fab.madeBy(a, m, plan, ops, pi, placed, face_table)), try stands.rounds(a, try fab.madeRounds(a, m, plan, ops, pi))) else null,
+        .body = own,
         .limits = limits orelse .{},
+        // (As its file has it, `produce.printOf`.)
+        .found = if (finish.spots.len > 0) (try layout.print_finish.ofPart(a, m, pi, finish, (own orelse body).slabs, placed.map, stands)).found else &.{},
     } };
 }
 
@@ -319,7 +332,7 @@ const Build = struct {
         at: [2]f32,
         owner: faces.Owner,
         /// Where a plan prints it: by which settings, on which side.
-        printed: ?struct { limits: overhang.Limits, bed: manufacture.BedSide } = null,
+        printed: ?struct { limits: overhang.Limits, bed: manufacture.BedSide, finish: manufacture.PrintFinish } = null,
     };
 
     pub const name = "3D view";
@@ -445,6 +458,7 @@ const Build = struct {
             try appendMesh(a, stood, ex.at, &r.mesh);
             try r.owned(ex.owner, from, false);
             try findHangs(t, r, .{ .object = ex.owner.generated }, .{ .pos = r.mesh.pos, .tris = r.mesh.tris[from..] }, p.limits, stands, .{ ex.at[0], ex.at[1] });
+            if (p.finish.spots.len > 0) r.hangs.items[r.hangs.items.len - 1].found = try a.dupe(layout.print_finish.Found, (try layout.print_finish.ofMesh(g.s, p.finish, stood.pos, stood.tris, stands)).found);
         }
         const whose: ?ObjectId = switch (w.src) {
             .plan => |id| id,
@@ -524,6 +538,7 @@ const Build = struct {
             mesh = .{ .pos = own.pos, .tris = own.tris };
         }
         try findHangs(t, r, .{ .part = panel }, mesh, h.limits, h.stands, at);
+        r.hangs.items[r.hangs.items.len - 1].found = try r.arena.allocator().dupe(layout.print_finish.Found, h.found);
     }
 
     /// The same of the 3D pieces operation `k` of `plan` lays out on its
@@ -671,7 +686,7 @@ const Gather = struct {
     instances: std.ArrayList(RefInstance) = .empty,
 
     /// What to look over for overhangs of a part.
-    const Printed = struct { body: ?layout.fab.Body, limits: overhang.Limits, stands: layout.fab.Standing };
+    const Printed = struct { body: ?layout.fab.Body, limits: overhang.Limits, stands: layout.fab.Standing, found: []const layout.print_finish.Found };
 
     fn placed(g: *const Gather, pi: usize) *const layout.place.Placed {
         return &g.laid.placed.items[g.m.parentSlot(.{ .panel = pi })];
@@ -711,7 +726,7 @@ const Gather = struct {
         const pn = g.m.panels.items[pi].*;
         const by = g.beds.by(pn.id);
         const o: geom.Point = .{ .x = g.m.posOf(pn).x + by.x, .y = g.m.posOf(pn).y + by.y };
-        try g.parts.append(g.s, .{ .body = try g.simple(made.body), .offset = .{ o.x, o.y }, .owner = .{ .panel = pn.id }, .hangs = if (made.printed) |p| .{ .body = p.body, .limits = p.limits, .stands = made.stands } else null });
+        try g.parts.append(g.s, .{ .body = try g.simple(made.body), .offset = .{ o.x, o.y }, .owner = .{ .panel = pn.id }, .hangs = if (made.printed) |p| .{ .body = p.body, .limits = p.limits, .stands = made.stands, .found = p.found } else null });
         // Lying on its top, it carries nothing there.
         if (made.stands.over) return;
         // Its tiles' (their prototypes' solids for their sizes), each
@@ -1095,7 +1110,7 @@ fn start(src: MeshSource, tolerance: f64) !void {
                 var own: occt3d.Mesh = .{};
                 try appendMesh(a, gc.mesh, .{ 0, 0 }, &own);
                 const by = beds.by(g.id);
-                try extras.append(a, .{ .mesh = own, .at = .{ @floatCast(g.at.x + by.x), @floatCast(g.at.y + by.y) }, .owner = .{ .generated = g.id }, .printed = .{ .limits = limits, .bed = o.bed } });
+                try extras.append(a, .{ .mesh = own, .at = .{ @floatCast(g.at.x + by.x), @floatCast(g.at.y + by.y) }, .owner = .{ .generated = g.id }, .printed = .{ .limits = limits, .bed = o.bed, .finish = try o.finish.dupe(a) } });
             }
         },
         .space => |sid| if (m.spaceIndex(sid)) |si| {

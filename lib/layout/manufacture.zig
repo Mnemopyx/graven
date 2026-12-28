@@ -659,6 +659,11 @@ pub const Warning = struct {
         off_sheet,
         /// A sheet larger than the bed of the machine that takes it.
         sheet_too_big,
+        /// A face or area finished otherwise than the rest (`spot`, by name
+        /// in `layer`) that is no longer there.
+        finish_gone,
+        /// One that lies on the bed or faces down.
+        finish_down,
     },
     operation: ?usize = null,
     /// The panel it is about.
@@ -667,6 +672,8 @@ pub const Warning = struct {
     why: []const u8 = "",
     /// The passes it takes (few_passes).
     passes: u32 = 0,
+    /// Which of its finish's `spots` (finish_gone, finish_down).
+    spot: usize = 0,
     /// What is too big, and what it has to go in, mm.
     size: [3]f64 = @splat(0),
     room: [3]f64 = @splat(0),

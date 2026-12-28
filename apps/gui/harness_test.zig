@@ -972,6 +972,32 @@ test "a plan's finish: a whole part, a face clicked in 3D and a drawn area, in i
         try std.testing.expect(std.mem.indexOf(u8, bytes, s) != null);
     try r.run("file.save");
     try r.frames(3);
+    // Turned over, the circle lies on the bed, and that is said; its sketch
+    // moved off the part, it is gone. Each until it is mended.
+    const wait = struct {
+        fn for_(run: *Run, plan: M.ObjectId, kind: ?@FieldType(M.manufacture.Warning, "kind")) !void {
+            for (0..2000) |_| {
+                const ws = api.lostFinishes(plan);
+                if (if (kind) |k| ws.len == 1 and ws[0].kind == k else ws.len == 0) return;
+                try std.testing.io.sleep(.fromMilliseconds(5), .awake);
+                try run.frames(1);
+            }
+            return error.NotAsExpected;
+        }
+    }.for_;
+    try wait(&r, id, null);
+    const problems = api.problemCount();
+    try r.choose(try r.tagStarting("plan.part-bed."), "Its top");
+    try wait(&r, id, .finish_down);
+    try std.testing.expectEqual(problems + 1, api.problemCount());
+    try r.run("edit.undo");
+    try wait(&r, id, null);
+    try std.testing.expectEqual(problems, api.problemCount());
+    const on_top = m.sketches.items[area].support;
+    try api.act(.setSketchSupport, .{ area, .{} });
+    try wait(&r, id, .finish_gone);
+    try api.act(.setSketchSupport, .{ area, on_top });
+    try wait(&r, id, null);
     // Taken off again; the rest stay.
     try r.press(try std.fmt.bufPrint(&kb, "plan.finish-remove.{s}-face-1-front-side", .{key}));
     try std.testing.expectEqual(1, m.plans.items[0].parts[0].finish.spots.len);

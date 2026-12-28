@@ -297,7 +297,7 @@ pub fn planEditor(id: ObjectId) void {
     for (0..p.operations.len) |k| operationEditor(id, p, k, 200 + 100 * k) catch {};
 
     // What is worth a second look.
-    const ws = std.mem.concat(ar, manufacture.Warning, &.{ beds.findLimits(ar, p) catch &.{}, worthSaying(ar, p, manufacture.warnings(ar, m, p) catch &.{}) }) catch return;
+    const ws = std.mem.concat(ar, manufacture.Warning, &.{ beds.findLimits(ar, p) catch &.{}, finishes.findLost(ar, id) catch &.{}, worthSaying(ar, p, manufacture.warnings(ar, m, p) catch &.{}) }) catch return;
     app.headingAs("plan.warnings", "{s}", .{if (ws.len == 0) "No warnings" else "Warnings"}, 95);
     for (ws, 0..) |w, k| {
         var buf: [400]u8 = undefined;

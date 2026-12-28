@@ -191,6 +191,10 @@ pub const testing_api = struct {
         const b = (geom.TriMesh{ .pos = sl.mesh.pos }).bounds();
         return .{ b.lo, b.hi };
     }
+    /// The finishes of plan `id` that have no effect.
+    pub fn lostFinishes(id: layout.model.ObjectId) []const layout.model.manufacture.Warning {
+        return @import("finishes.zig").findLost(dvui.currentWindow().arena(), id) catch &.{};
+    }
     /// How many of its plan's operations view `v` shows done (null: all).
     pub fn planStep(v: u8) ?usize {
         return @import("sequence.zig").doneIn(v);

@@ -8525,6 +8525,8 @@ pub fn warningText(buf: []u8, w: manufacture.Warning) []const u8 {
         .too_tall => std.fmt.bufPrint(buf, "Operation {d}: {s} is {d:.0} mm tall; its printer builds {d:.0} mm.", .{ op, madeName(w.panel), w.size[2], w.room[2] }),
         .off_sheet => std.fmt.bufPrint(buf, "Operation {d}: {s} does not fit on a {d:.0} × {d:.0} mm sheet of {s}.", .{ op, madeName(w.panel), w.room[0], w.room[1], w.layer }),
         .sheet_too_big => std.fmt.bufPrint(buf, "Operation {d}: a {d:.0} × {d:.0} mm sheet of {s} is larger than its machine's {d:.0} × {d:.0} mm bed.", .{ op, w.size[0], w.size[1], w.layer, w.room[0], w.room[1] }),
+        .finish_gone => std.fmt.bufPrint(buf, "{s}: the finish of {s} has no effect, as that is no longer there.", .{ madeName(w.panel), w.layer }),
+        .finish_down => std.fmt.bufPrint(buf, "{s}: the finish of {s} has no effect, as that lies on the bed or faces it.", .{ madeName(w.panel), w.layer }),
     } catch "";
 }
 
@@ -14468,6 +14470,10 @@ const ProblemKind = enum {
     /// Something a plan makes is larger than its machine's bed, taller than
     /// it builds, or does not fit its sheet; or the sheet not the bed.
     past_limits,
+    /// A face or area a plan finishes otherwise than the rest is no longer
+    /// there; or it lies on the bed, which gives it its finish.
+    finish_gone,
+    finish_down,
     /// A part a plan prints from filament has places with nothing under
     /// them (`layout.overhang`); the second, where turning it over on the
     /// bed leaves less than half of that.
@@ -14519,6 +14525,8 @@ pub const Problem = struct {
     plan: ?ObjectId = null,
     operation: ?usize = null,
     need_passes: ?u32 = null,
+    /// Which of a finish's faces and areas it is about.
+    spot: ?usize = null,
     /// The track or placed figure whose drawn outline it is about.
     container: ?ObjectId = null,
     /// The work area (frame: index in `Model.spaces`) it is about.
@@ -14587,6 +14595,16 @@ fn fixes(kind: ProblemKind) []const Fix {
         },
         .past_limits => &.{
             .{ .label = "Show it on its bed", .run = manufacture_view.fixShowPlanTop },
+            .{ .label = "Choose the plan…", .run = manufacture_view.fixChoosePlan },
+        },
+        .finish_gone => &.{
+            .{ .label = "Finish it as the rest", .run = finishes.fixFinishAsRest },
+            .{ .label = "Show the plan in 3D", .run = manufacture_view.fixShowPlan3d },
+            .{ .label = "Choose the plan…", .run = manufacture_view.fixChoosePlan },
+        },
+        .finish_down => &.{
+            .{ .label = "Turn it over on the print bed", .run = manufacture_view.fixTurnOver },
+            .{ .label = "Finish it as the rest", .run = finishes.fixFinishAsRest },
             .{ .label = "Choose the plan…", .run = manufacture_view.fixChoosePlan },
         },
         .overhangs_bed => &.{
@@ -15206,6 +15224,12 @@ pub fn refreshProblems() void {
             var buf: [400]u8 = undefined;
             const text = std.fmt.allocPrint(a, "Plan “{s}”: {s}", .{ plan.name, warningText(&buf, w) }) catch continue;
             list.append(a, .{ .kind = .past_limits, .key = problemKey(.past_limits, &.{ @backingInt(plan.id), w.operation orelse 0, @backingInt(w.panel), @backingInt(w.kind) }, w.layer), .level = .warning, .text = text, .plan = plan.id, .operation = w.operation, .container = if (w.panel == .none) null else w.panel }) catch {};
+        }
+        for (finishes.findLost(a, plan.id) catch continue) |w| {
+            var buf: [400]u8 = undefined;
+            const kind: ProblemKind = if (w.kind == .finish_gone) .finish_gone else .finish_down;
+            const text = std.fmt.allocPrint(a, "Plan “{s}”: {s}", .{ plan.name, warningText(&buf, w) }) catch continue;
+            list.append(a, .{ .kind = kind, .key = problemKey(kind, &.{ @backingInt(plan.id), @backingInt(w.panel) }, w.layer), .level = .warning, .text = text, .plan = plan.id, .container = w.panel, .spot = w.spot }) catch {};
         }
     }
     overhangProblems(a, &list);

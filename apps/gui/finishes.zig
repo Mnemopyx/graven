@@ -149,7 +149,11 @@ fn thing(id: ObjectId, of: ObjectId, f: PrintFinish, n0: usize) void {
         const sn = n0 + 20 + 10 * i;
         const what = spotName(s, i);
         const full = words.fmt("{s} {s}", .{ name, what });
-        app.propText(what, "{s}", .{i18n.text(if (spotGone(of, s)) "no longer there" else "finished otherwise")}, sn);
+        app.propText(what, "{s}", .{i18n.text(switch (if (spotGone(of, s)) .gone else foundOf(id, of, f, i) orelse .yes) {
+            .gone => "no longer there",
+            .down => "on the bed",
+            .yes => "finished otherwise",
+        })}, sn);
         const kind: Kind = switch (s.where) {
             .area => .top,
             .face => |x| if (x.isSide()) .side else .top,
@@ -264,6 +268,40 @@ fn faceWords(f: print_finish.FacePoint) []const u8 {
     if (n[1] < -0.98) return i18n.text("front side");
     if (n[1] > 0.98) return i18n.text("back side");
     return words.fmt("side facing {d:.0}°", .{@mod(std.math.radiansToDegrees(std.math.atan2(n[1], n[0])) + 360, 360)});
+}
+
+/// What is found of spot `i` of `of`, as plan `id` was last worked out;
+/// null: not yet.
+fn foundOf(id: ObjectId, of: ObjectId, f: PrintFinish, i: usize) ?print_finish.Found {
+    const h = hangsOf(id, of) orelse return null;
+    // (One since added or taken away: it is being worked out again.)
+    return if (h.found.len == f.spots.len) h.found[i] else null;
+}
+
+/// The faces and areas of plan `id` finished otherwise than the rest to no
+/// effect: no longer there, or on the bed.
+pub fn findLost(a: std.mem.Allocator, id: ObjectId) ![]const manufacture.Warning {
+    const m = &doc.state.model;
+    var out: std.ArrayList(manufacture.Warning) = .empty;
+    var it: Spots = .{ .p = m.plans.items[m.planIndex(id) orelse return &.{}].* };
+    while (it.next()) |x| {
+        const f = finishOf(it.p, x.of) orelse continue;
+        if (!f.spots[x.i].look.isSet()) continue;
+        const found = foundOf(id, x.of, f, x.i) orelse continue;
+        if (found == .yes) continue;
+        try out.append(a, .{ .kind = if (found == .gone) .finish_gone else .finish_down, .panel = x.of, .layer = try a.dupe(u8, spotName(f.spots[x.i], x.i)), .spot = x.i });
+    }
+    return out.items;
+}
+
+/// Finishes a problem's face or area as the rest again.
+pub fn fixFinishAsRest(p: *const app.Problem) void {
+    const m = &doc.state.model;
+    const id = p.plan orelse return;
+    const of = p.container orelse return;
+    const f = finishOf(m.plans.items[m.planIndex(id) orelse return].*, of) orelse return;
+    const i = p.spot orelse return;
+    if (i < f.spots.len) set(id, of, withSpot(f, i, null), "remove");
 }
 
 /// Whether the sketch or panel a spot is of is gone. (A face is looked for
