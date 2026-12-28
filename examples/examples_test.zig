@@ -524,21 +524,29 @@ test "the HP-15C's keys stay where they are when the plate whose array they foll
 /// whose types lack them.
 const Older = struct {
     const gom = layout.space_list.gom;
-    const Was = struct { field: *gom.model.Field, name: []const u8 };
-    was: std.ArrayList(Was) = .empty,
+    /// The program's table, a constant: a copy stands in for it meanwhile.
+    table: *const gom.model.Table,
 
     /// One field in `n` of every struct saved: those `k` falls on. Not
     /// those in a type's own form for files, which its `fromFile` needs
     /// whole.
     fn hide(a: std.mem.Allocator, k: usize, n: usize) !Older {
-        var o: Older = .{};
+        const r = layout.space_list.registry();
+        const o: Older = .{ .table = r.base };
+        const copy = try a.create(gom.model.Table);
+        copy.* = r.base.*;
+        const infos = try a.dupe(gom.model.Info, copy.infos);
+        for (infos) |*inf| if (inf.type == .@"struct") {
+            inf.type.@"struct".fields = try a.dupe(gom.model.Field, inf.type.@"struct".fields);
+        };
+        copy.infos = infos;
+        r.base = copy;
         var forms: std.AutoHashMapUnmanaged(gom.TypeId, void) = .empty;
-        for (layout.space_list.registry().infos.items) |inf| if (inf.codec) |c| try within(a, c.file, &forms);
-        for (layout.space_list.registry().infos.items, 0..) |*inf, t| {
+        for (infos) |inf| if (inf.codec) |c| try within(a, c.file, &forms);
+        for (infos, 0..) |*inf, t| {
             if (inf.type != .@"struct" or inf.type.@"struct".list or forms.contains(@enumFromInt(t))) continue;
             for (@constCast(inf.type.@"struct".fields), 0..) |*f, i| {
                 if (f.notes.unsaved or (i + t) % n != k) continue;
-                try o.was.append(a, .{ .field = f, .name = f.name });
                 f.name = "(a newer Graven's)";
                 f.notes.unsaved = true;
             }
@@ -561,10 +569,7 @@ const Older = struct {
     }
 
     fn show(o: *const Older) void {
-        for (o.was.items) |w| {
-            w.field.name = w.name;
-            w.field.notes.unsaved = false;
-        }
+        layout.space_list.registry().base = o.table;
     }
 };
 

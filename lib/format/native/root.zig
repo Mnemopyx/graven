@@ -306,6 +306,8 @@ var value_lock: std.Io.Mutex = .init;
 
 /// `T`'s type in the space registry, defined from Zig's on first use.
 pub fn valueType(comptime T: type) Allocator.Error!space_list.gom.TypeId {
+    if (comptime space_list.S.find(T)) |t| return t;
+    // One the table lacks (the app's own: its views' layout).
     const r = space_list.registry();
     if (r.idOf(T)) |t| return t;
     const io = std.Io.Threaded.global_single_threaded.io();

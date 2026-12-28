@@ -506,20 +506,32 @@ const kind_names = @typeInfo(Kind).@"enum".field_names;
 /// document entry (20 Dec).
 pub const Document = ItemClass(model.DocumentRoot, "Document");
 
-pub const S = typed.Static(sheet_types ++ kind_classes ++ .{@import("sheet_react.zig").SlotLink} ++ item_classes ++ .{Document} ++ child_classes ++ retired_classes ++ .{@import("reactive.zig").Part});
+///
+/// After them, at compile time too, every other type read by its
+/// description: sketches' composites, the whole model (inspection, copies),
+/// and what is saved as a value (history's arguments, the recovery log's
+/// segments). The program holds the table, not what makes it.
+pub const S = typed.StaticWith(sheet_types ++ kind_classes ++ .{@import("sheet_react.zig").SlotLink} ++ item_classes ++ .{Document} ++ child_classes ++ retired_classes ++ .{@import("reactive.zig").Part}, described);
 const sheet_types = .{sheet_model.Formula};
+const composite_objects = @import("zparades_sketch").group.objects;
+const described = blk: {
+    const history = @import("history.zig");
+    var out: []const type = &.{};
+    for (composite_objects.classes) |C| out = out ++ &[_]type{C};
+    out = out ++ &[_]type{model.Model};
+    for (@typeInfo(history.Op).@"union".field_types) |A| out = out ++ &[_]type{A};
+    break :blk out ++ &[_]type{ history.Segment, history.Meta, []const model.sheet_block_.Edit };
+};
 
 /// Objects live in the model's arena, freed whole, so not tracked for
 /// escapes (they would outlast it in `live`).
-var registry_: typed.Registry = .{ .track = false };
+var registry_: typed.Registry = .{ .base = &S.table, .track = false };
 var registry_ready: bool = false;
-var model_type: TypeId = .none;
 
 /// The model's type in the registry (`registry()`): every type in it, so
 /// the model is read at run time by its type table.
 pub fn modelType() TypeId {
-    _ = registry();
-    return model_type;
+    return comptime S.find(model.Model).?;
 }
 var registry_lock: std.Io.Mutex = .init;
 
@@ -531,19 +543,12 @@ pub fn registry() *typed.Registry {
     registry_lock.lockUncancelable(io);
     defer registry_lock.unlock(io);
     if (!registry_ready) {
-        S.register(&registry_, std.heap.page_allocator) catch @panic("out of memory making the space types");
-        // Formulas are made in this registry from now on.
+        // Formulas and sketches' composite objects are made in it.
         sheet_model.gom_registry = &registry_;
-        // And sketches' composite objects (their types and parameters).
-        const composite_objects = @import("zparades_sketch").group.objects;
-        composite_objects.register(&registry_) catch @panic("out of memory making the composite types");
         composite_objects.registry = &registry_;
-        // The whole model's types too: what inspection walks at run time
-        // (the developer tools' inspector).
-        model_type = registry_.zigType(std.heap.page_allocator, model.Model) catch @panic("out of memory making the model's types");
         // Room for the classes only files have (`readObject`): added while
         // other threads read the table, which so stays where it is.
-        registry_.infos.ensureUnusedCapacity(std.heap.page_allocator, 8192) catch @panic("out of memory making the space types");
+        registry_.added.ensureUnusedCapacity(std.heap.page_allocator, 8192) catch @panic("out of memory making the space types");
         @atomicStore(bool, &registry_ready, true, .release);
     }
     return &registry_;

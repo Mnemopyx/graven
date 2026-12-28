@@ -1241,21 +1241,10 @@ pub const Types = gom.Static(.{Formula});
 /// it makes any, the sheet model's classes first in it), else the sheet
 /// model's own (its tests).
 pub var gom_registry: ?*gom.Registry = null;
-var own_registry: gom.Registry = .{ .track = false };
-var own_ready: bool = false;
-var own_lock: std.Io.Mutex = .init;
+var own_registry: gom.Registry = .{ .base = &Types.table, .track = false };
 
 pub fn registry() *gom.Registry {
-    if (gom_registry) |r| return r;
-    if (@atomicLoad(bool, &own_ready, .acquire)) return &own_registry;
-    const io = std.Io.Threaded.global_single_threaded.io();
-    own_lock.lockUncancelable(io);
-    defer own_lock.unlock(io);
-    if (!own_ready) {
-        Types.register(&own_registry, std.heap.page_allocator) catch @panic("out of memory making the sheet model's types");
-        @atomicStore(bool, &own_ready, true, .release);
-    }
-    return &own_registry;
+    return gom_registry orelse &own_registry;
 }
 
 /// A formula's reference in its text (`Cell.spans`): byte offset, length,

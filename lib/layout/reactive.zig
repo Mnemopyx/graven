@@ -408,7 +408,7 @@ pub const Reactive = struct {
     pub fn typeName(r: *const Reactive, id: ObjectId) []const u8 {
         const o = r.parts.get(id) orelse return "";
         const reg = space_list.registry();
-        return if (partOf(o).type == 0) "Document" else reg.infos.items[partOf(o).type].name;
+        return if (partOf(o).type == 0) "Document" else reg.get(@enumFromInt(partOf(o).type)).?.name;
     }
 
     /// `list` made references to the parts `ids` name, those there are;
@@ -504,7 +504,7 @@ const Looks = struct {
     fn of(l: *Looks, gpa: Allocator, r: *const Registry, t: TypeId) Allocator.Error!Kind {
         const i = t.index();
         if (i >= l.kinds.len) {
-            const more = try gpa.alloc(Kind, r.infos.items.len);
+            const more = try gpa.alloc(Kind, r.count());
             @memset(more, .unknown);
             @memcpy(more[0..l.kinds.len], l.kinds);
             gpa.free(l.kinds);
