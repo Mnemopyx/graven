@@ -83,6 +83,9 @@ removed=0
 for kind in o h; do
 	for d in "$cache/$kind"/*; do
 		name="$(basename "$d")"
+		# (The program that configures the build is not opened when its
+		# result is cached, but the next step asked for needs it.)
+		[ -e "$d/configurer" ] && continue
 		if ! grep -qx "$name" "$work/keep"; then
 			rm -rf "$d"
 			removed=$((removed + 1))

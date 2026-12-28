@@ -2977,6 +2977,24 @@ test "Delete sketch: a new drawing's sketch removed with its own space, its tab 
     try std.testing.expectEqual(1, m.sketches.items.len);
 }
 
+test "fab tile: a layer made from one kind of tile, chosen in the HP-15C keys' Fabrication layers" {
+    var r = try Run.start(@src());
+    defer r.stop();
+    api.openNamed("hp15c");
+    try r.frames(3);
+    const m = api.model();
+    const pi = for (m.panels.items, 0..) |p, i| {
+        if (std.mem.eql(u8, m.nameOf(p), "HP-15C keys")) break i;
+    } else return error.NoKeys;
+    try r.select("\"HP-15C keys\"");
+    try r.frames(2);
+    try r.choose("panel.fab.layer.2.tile", "g key");
+    const layers = &m.panels.items[pi].part.fab.layers;
+    try std.testing.expectEqual(layout.model.refId(layers.*[2].source.prototype), layout.model.refId(layers.*[1].source.prototype));
+    try r.choose("panel.fab.layer.1.from", "one kind of tile");
+    try std.testing.expect(layers.*[0].source == .prototype);
+}
+
 test "fab ink: a sketch panel's ink and solid fills are layers' sources, made in 3MF; chosen in its Fabrication layers" {
     var r = try Run.start(@src());
     defer r.stop();

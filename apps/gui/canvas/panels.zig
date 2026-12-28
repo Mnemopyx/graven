@@ -693,16 +693,18 @@ pub fn panelFab(pi: usize) !void {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n + 7 });
             defer row.deinit();
             app.propName("Tile");
-            const names = try ar.alloc([]const u8, m.prototypes.items.len);
-            var choice: ?usize = null;
-            for (m.prototypes.items, names, 0..) |pr, *nm, k| {
+            const names = try ar.alloc([]const u8, m.prototypes.items.len + 1);
+            // (The first: none, when its tile is gone.)
+            names[0] = "none";
+            var choice: usize = 0;
+            for (m.prototypes.items, names[1..], 1..) |pr, *nm, k| {
                 nm.* = m.nameOf(pr);
                 if (pr.id == layout.model.refId(l.source.prototype)) choice = k;
             }
-            if (app.tdropdown(@src(), names, .{ .choice_nullable = &choice }, .{}, .{ .expand = .horizontal })) if (choice) |k| {
-                l.source = .{ .prototype = m.protoRef(m.prototypes.items[k].id) };
+            if (app.tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal })) {
+                l.source = .{ .prototype = if (choice == 0) .{} else m.protoRef(m.prototypes.items[choice - 1].id) };
                 changed = true;
-            };
+            }
         }
         // Ink and fills: of every piece of line art, or of one by name (a
         // drawing's, a figure's).
