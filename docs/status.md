@@ -2015,3 +2015,15 @@ Mnemopyx: "I use Bambu Studio. We'll start with CLI integration for Bambu and Or
 - **Checked with PrusaSlicer 2.9.8** on Linux: the bracket, no differences; the HP-15C's plate in black and gold on a four-tool CORE One, the gold laid by the second tool, missing under 0.05 mm³; the same plate on a one-filament CORE One, with the warning. Graven's times are within 2.5 % of its own. PrusaSlicer 2.7.2 refuses a current printer's profile (its G-code uses names 2.7 lacks), and Graven says why; an older profile was not tried with it.
 - **Mended:** Graven stopped when a slicer (any of the three) failed, from reading its reason after it was freed.
 - **Not yet:** a plan's second bed and imposed beds; a filament profile for each color. OrcaSlicer 2.5 packs its own profiles, so of those only the ones last used can be named by the slicer's selection; the user's own are listed. Windows, macOS and Flatpak installations are looked for where they are known to be, but were not tried.
+
+## Six faults of styles mended (2026-12-28)
+
+Found by the review of the style types; its recommendations wait for Mnemopyx's answers.
+
+- A pen's copy, and a new pen made from the current one, keep the named color (`Model.copyStrokeStyle`).
+- A text style deleted in favor of one built on it: that one takes over its faces, rules and base (`Model.unbaseStyle`), where it came to be based on itself.
+- What uses a style is said in words, never by a model field's name.
+- A tile's text slot lists any number of styles (past 31 it said "none").
+- New styles, pens, fills and copies always get a name no other has.
+- Settings › Styles: its pen, fill and paragraph fields go by the names they have in Properties (`ink.*`, `fill.*`, `flow-style.*`), so they are in the registry.
+- **Found:** the GUI test "the Text style panel: …" passes alone and fails after others in a run of `-Dgui-filter=style`, as it did before these changes: something is left over from an earlier test. Not looked into.

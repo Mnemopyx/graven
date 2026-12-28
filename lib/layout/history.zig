@@ -64,7 +64,7 @@ pub const actions = [_][:0]const u8{
     "addBackFace",               "removePrototypeTable",  "addCanvasTable",       "setCanvasTable",        "removeCanvasTable",      "setPrototypeSketchOffset",
     "setPrototypeSketchCentred", "removePrototypeSketch", "setTileParam",         "addGrid",               "addArray",               "addShape",
     "setShapeParam",             "setPanelPromoted",      "setPanelWrap",         "addCaption",            "addSketchText",          "setTextInk",
-    "clearTextPen",              "setDialLabels",         "setDialOrientation",   "addStrokeStyle",        "setStrokeStyle",         "setConnectorStyle",
+    "clearTextPen",              "setDialLabels",         "setDialOrientation",   "addStrokeStyle",        "copyStrokeStyle",       "setStrokeStyle",         "setConnectorStyle",
     "setConnectorKind",          "setConnectorLevel",     "addConnection",        "setConnectorShape",     "setCurrentStroke",       "setInk",
     "addFillStyle",              "setFillStyle",          "setCurrentFill",       "setFill",               "addLinkedGrid",          "setGridShape",
     "moveGrid",                  "removeGrid",            "addStamp",             "setStamp",              "removeStamp",            "addInstance",

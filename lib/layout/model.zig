@@ -18184,6 +18184,15 @@ pub const Model = struct {
         return id;
     }
 
+    /// A copy of stroke style `id` named `name`, in the named colour it is
+    /// in. Returns its ID.
+    pub fn copyStrokeStyle(m: *Model, id: ObjectId, name: []const u8) Error!ObjectId {
+        const src = m.stroke_styles.items[m.strokeStyleIndex(id) orelse return error.NoSuchStyle].*;
+        const nid = try m.addStrokeStyle(name, src.stroke);
+        m.stroke_styles.items[m.strokeStyleIndex(nid).?].colour = src.colour;
+        return nid;
+    }
+
     /// Changes stroke style `id` (its name too): the ink in it follows.
     pub fn setStrokeStyle(m: *Model, id: ObjectId, name: []const u8, stroke: figure_.Stroke) Error!void {
         const i = m.strokeStyleIndex(id) orelse return error.NoSuchStyle;
@@ -18400,11 +18409,13 @@ pub const Model = struct {
 
     /// Removes style `id` (text, paragraph, pen or fill), its users moved
     /// onto style `to` of the same kind (the document's default; Mnemopyx,
-    /// 2026-12-15).
+    /// 2026-12-15). A text style that `to` builds on, itself or through
+    /// others, leaves what it sets to the one built on it.
     pub fn removeStyle(m: *Model, id: ObjectId, to: ObjectId) Error!void {
         if (id == to) return error.BadValue;
         if (m.styleIndex(id)) |i| {
             if (m.styleIndex(to) == null) return error.NoSuchStyle;
+            try m.unbaseStyle(id, to);
             _ = m.styles.orderedRemove(i);
         } else if (m.paraIndex(id)) |i| {
             if (m.paraIndex(to) == null) return error.NoSuchStyle;
@@ -18422,6 +18433,29 @@ pub const Model = struct {
         try m.syncSketchFigures(.none);
         for (m.panels.items, 0..) |pn, pi| if (refId(pn.fill) == to) try m.syncSketchPanelInk(pi);
         m.revision += 1;
+    }
+
+    /// Takes text style `id` out from under `from`, if `from` builds on
+    /// it: the style based on it there takes its base, and the faces and
+    /// rules it does not set itself. (Moved onto `from` as other users of
+    /// `id` are, it would be based on itself.)
+    fn unbaseStyle(m: *Model, id: StyleId, from: StyleId) Error!void {
+        var at = from;
+        var n: usize = 0;
+        while (refId(m.textStyle(at).base) != id) : (n += 1) {
+            at = refId(m.textStyle(at).base);
+            if (at == .none or m.styleIndex(at) == null or n > m.styles.items.len) return;
+        }
+        const st = m.textStyle(at);
+        const gone = m.textStyle(id);
+        for (gone.faces.items) |f| if (st.face(f.role) == null) try st.faces.append(m.a(), f);
+        for (gone.rules.items) |r| {
+            const own = for (st.rules.items) |x| {
+                if (x.kind == r.kind and x.param == r.param) break true;
+            } else false;
+            if (!own) try st.rules.append(m.a(), r);
+        }
+        st.base = gone.base;
     }
 
     /// A copy of text style `id` named `name`: its size, base, faces and
@@ -23465,6 +23499,23 @@ test "references to what is removed: a style's users moved to another, the rest 
     try m.removeStyle(a, b);
     try std.testing.expectEqual(@as(usize, 0), m.usesOfStyle(a).count);
     for (m.regionsIn(.{ .space = 0 })) |r| if (r.style.obj() != null) try std.testing.expectEqual(b, refId(r.style));
+    // A style built on the one that goes, taking its place: what it had
+    // from it is its own, and it is not based on itself.
+    const root = try m.addStyle("Root", .{ .cap_height = 2 });
+    const mid = try m.deriveStyle(root, "Mid");
+    const top = try m.deriveStyle(mid, "Top");
+    try m.setStyleFace(mid, "text", .{ .family = "Geist" });
+    try m.setStyleRule(mid, null, .ligatures, .{ .flag = true });
+    try m.removeStyle(mid, top);
+    try std.testing.expectEqual(root, refId(m.textStyle(top).base));
+    try std.testing.expectEqualStrings("Geist", m.textStyle(top).face("text").?.family);
+    try std.testing.expectEqual(@as(usize, 1), m.textStyle(top).rules.items.len);
+    try m.removeStyle(root, top);
+    try std.testing.expectEqual(ObjectId.none, refId(m.textStyle(top).base));
+    // A pen's copy is in the same named colour.
+    try m.setStrokeColourByName(other, "gold");
+    const copy = try m.copyStrokeStyle(other, "Other copy");
+    try std.testing.expect(refId(m.stroke_styles.items[m.strokeStyleIndex(copy).?].colour) != .none);
     // A plan printing a panel that goes no longer names it.
     const pi = try m.addPanel("plate", 100, 60);
     const plan = try m.addPlan(.{ .name = "Print", .operations = &.{.{ .name = "Print", .impose = .{ .panels = &.{m.refFor(Face, m.panels.items[pi].id)} } }} });

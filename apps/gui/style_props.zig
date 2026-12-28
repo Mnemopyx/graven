@@ -541,18 +541,17 @@ pub fn styleChoice(own: ?layout.model.StyleId, inherited: ?layout.model.StyleId,
     defer row.deinit();
     app.propName("Style");
     const styles = doc.state.model.styles.items;
-    if (styles.len == 0 or styles.len > 31) {
+    if (styles.len == 0) {
         words.text(@src(), "none", .{}, .{});
         return null;
     }
-    var bufs: [32][64]u8 = undefined;
-    var names: [32][]const u8 = undefined;
     const first: usize = if (inherited != null) 1 else 0;
-    if (inherited) |s| names[0] = std.fmt.bufPrint(&bufs[0], "Prototype's: {s}", .{if (doc.state.model.styleIndex(s)) |x| doc.state.model.nameOf(styles[x]) else "?"}) catch "Prototype's";
-    for (styles, 0..) |s, i| names[first + i] = std.fmt.bufPrint(&bufs[first + i], "{s}", .{doc.state.model.nameOf(s)}) catch "?";
+    const names = dvui.currentWindow().arena().alloc([]const u8, first + styles.len) catch return null;
+    if (inherited) |s| names[0] = words.fmt("Prototype's: {s}", .{if (doc.state.model.styleIndex(s)) |x| doc.state.model.nameOf(styles[x]) else "?"});
+    for (styles, names[first..]) |s, *nm| nm.* = doc.state.model.nameOf(s);
     var choice: usize = if (own) |s| first + (doc.state.model.styleIndex(s) orelse 0) else 0;
     const before = choice;
-    if (!app.tdropdown(@src(), names[0 .. first + styles.len], .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = n }) or choice == before) return null;
+    if (!app.tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = n }) or choice == before) return null;
     if (choice < first) return @as(?layout.model.StyleId, null);
     return @as(?layout.model.StyleId, styles[choice - first].id);
 }

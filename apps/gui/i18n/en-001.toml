@@ -39,6 +39,7 @@
 "sheets.filaments:tip" = "Open the 3D printing filaments extension: a starting list of filaments (name, material, colour, finish; gloss and metallic 0 to 1) added as your own sheet, what extensions offer to show their results in"
 
 [texts]
+"What inked line art is drawn with: width, color, caps, joins and dashes." = "What inked line art is drawn with: width, colour, caps, joins and dashes."
 " Color not kept ({d} span{s})." = " Colour not kept ({d} span{s})."
 " Some swatches were left out (CMYK, or no color)." = " Some swatches were left out (CMYK, or no colour)."
 "Add polar array: drag from its center out to its edge; {d} around, {d} rings · Esc cancels" = "Add polar array: drag from its centre out to its edge; {d} around, {d} rings · Esc cancels"
@@ -46,6 +47,7 @@
 "Check: cap height, depths, colors, size" = "Check: cap height, depths, colours, size"
 "Color" = "Colour"
 "Color by" = "Colour by"
+"Color from" = "Colour from"
 "Color name" = "Colour name"
 "Colors" = "Colours"
 "Constrain: click an edge, center line or origin line of what is to move · Esc cancels" = "Constrain: click an edge, centre line or origin line of what is to move · Esc cancels"

@@ -260,12 +260,11 @@ pub fn skStrokeAt(s: *const skl.Sketch) void {
 /// current.
 pub fn newStrokeStyle() void {
     const m = &doc.state.model;
-    var stroke: layout.figure.Stroke = .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .width = layout.model.measure.mm(0.3), .cap = .round, .join = .round };
-    if (m.currentStroke()) |id| stroke = m.stroke_styles.items[m.strokeStyleIndex(id).?].stroke;
+    const stroke: layout.figure.Stroke = .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .width = layout.model.measure.mm(0.3), .cap = .round, .join = .round };
     var buf: [32]u8 = undefined;
-    const name = std.fmt.bufPrint(&buf, "Pen {d}", .{m.stroke_styles.items.len + 1}) catch "Pen";
+    const name = m.freshName(&buf, .stroke_styles, "Pen");
     const key = app.mergeKey(.{ "new-stroke", m.revision });
-    const id = app.actM(key, .addStrokeStyle, .{ name, stroke }) catch return;
+    const id = (if (m.currentStroke()) |like| app.actM(key, .copyStrokeStyle, .{ like, name }) else app.actM(key, .addStrokeStyle, .{ name, stroke })) catch return;
     _ = app.actM(key, .setCurrentStroke, .{id}) catch {};
 }
 
@@ -316,7 +315,7 @@ pub fn newFillStyle() void {
     var st: layout.model.FillStyle = .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .pattern = .{ .hatch = .{} }, .cutout = true };
     if (m.currentFill()) |id| st = m.fill_styles.items[m.fillStyleIndex(id).?].*;
     var buf: [32]u8 = undefined;
-    const name = std.fmt.bufPrint(&buf, "Fill {d}", .{m.fill_styles.items.len + 1}) catch "Fill";
+    const name = m.freshName(&buf, .fill_styles, "Fill");
     const key = app.mergeKey(.{ "new-fill", m.revision });
     const id = app.actM(key, .addFillStyle, .{ name, st }) catch return;
     _ = app.actM(key, .setCurrentFill, .{id}) catch {};

@@ -43,7 +43,7 @@ pub const Kind = enum(u8) {
         return switch (k) {
             .text => "Faces, size and rules for text: what tracks, captions and cells are set in.",
             .paragraph => "Alignment, indents and spacing that paragraphs of flows take.",
-            .pen => "What inked line art is drawn with: width, colour, caps, joins and dashes.",
+            .pen => "What inked line art is drawn with: width, color, caps, joins and dashes.",
             .fill => "What sketch areas are filled with: solid, hatch or image, and what a fill means when made.",
         };
     }
@@ -202,6 +202,7 @@ fn editor(k: Kind, i: usize) void {
                 _ = app.actM(app.mergeKey(.{ "paragraph style name", ps.id }), .renameObject, .{ ps.id, name }) catch {};
                 return;
             }
+            _ = app.pushGroup("flow-style");
             if (style_props.paragraphFields(&ps, 0, null)) _ = app.act(.setParagraphStyle, .{ ps.id, ps }) catch {
                 app.tell("Those paragraph settings could not be used. ");
             };
@@ -212,6 +213,7 @@ fn editor(k: Kind, i: usize) void {
                 _ = app.actM(app.mergeKey(.{ "pen name", st.id }), .setStrokeStyle, .{ st.id, name, st.stroke }) catch {};
                 return;
             }
+            _ = app.pushGroup("ink");
             sketch_properties.strokeStyleFields(i);
         },
         .fill => {
@@ -220,6 +222,7 @@ fn editor(k: Kind, i: usize) void {
                 _ = app.actM(app.mergeKey(.{ "fill name", st.id }), .renameObject, .{ st.id, name }) catch {};
                 return;
             }
+            _ = app.pushGroup("fill");
             sketch_properties.fillStyleFields(i);
         },
     }
@@ -232,7 +235,7 @@ pub fn newStyle(k: Kind) void {
     var buf: [48]u8 = undefined;
     switch (k) {
         .text => {
-            const name = std.fmt.bufPrint(&buf, "Style {d}", .{m.styles.items.len + 1}) catch "Style";
+            const name = m.freshName(&buf, .styles, "Style");
             _ = app.act(.addStyle, .{ name, layout.model.StyleSize{ .cap_height = 3 } }) catch return;
         },
         .paragraph => {
@@ -252,16 +255,32 @@ pub fn duplicate(k: Kind) void {
     const i = chosen[@backingInt(k)];
     if (i >= count(k)) return;
     var buf: [160]u8 = undefined;
-    const name = std.fmt.bufPrint(&buf, "{s} copy", .{nameOf(k, i)}) catch "Copy";
+    const name = copyName(&buf, k, nameOf(k, i));
     switch (k) {
         .text => _ = app.act(.copyStyle, .{ m.styles.items[i].id, name }) catch return,
         .paragraph => _ = app.act(.copyParagraphStyle, .{ m.paragraph_styles.items[i].id, name }) catch return,
-        .pen => _ = app.act(.addStrokeStyle, .{ name, m.stroke_styles.items[i].stroke }) catch return,
+        .pen => _ = app.act(.copyStrokeStyle, .{ m.stroke_styles.items[i].id, name }) catch return,
         .fill => {
             _ = app.act(.addFillStyle, .{ name, m.fill_styles.items[i].* }) catch return;
         },
     }
     chosen[@backingInt(k)] = count(k) -| 1;
+}
+
+/// What a copy of the style named `of` is called: "Pen copy", then "Pen
+/// copy 2" and on, the first no other style of kind `k` has.
+fn copyName(buf: []u8, k: Kind, of: []const u8) []const u8 {
+    const m = &doc.state.model;
+    const c: layout.model.Model.Container = switch (k) {
+        .text => .styles,
+        .paragraph => .paragraph_styles,
+        .pen => .stroke_styles,
+        .fill => .fill_styles,
+    };
+    var name = std.fmt.bufPrint(buf, "{s} copy", .{of}) catch return "Copy";
+    var n: usize = 2;
+    while (m.nameTaken(c, name)) : (n += 1) name = std.fmt.bufPrint(buf, "{s} copy {d}", .{ of, n }) catch return "Copy";
+    return name;
 }
 
 fn idOf(k: Kind, i: usize) layout.model.ObjectId {
@@ -331,9 +350,16 @@ fn usedBy(k: Kind, i: usize) void {
     }
 }
 
-/// A model list's name as the interface says it.
+/// A model list's name as the interface says it. Every list that can hold
+/// a style's user is here; one that is not is said plainly, not by its
+/// field's name.
 fn listName(list: []const u8) []const u8 {
     const pairs = .{
+        .{ "connector_styles", "connector style" },
+        .{ "tiles", "tile" },              .{ "articles", "article" },
+        .{ "generators", "generated objects" }, .{ "cases", "case" },
+        .{ "flow_placements", "placed text" }, .{ "plans", "plan" },
+        .{ "blank_prototype", "blank tiles" }, .{ "bindings", "linked text" },
         .{ "styles", "text style" },       .{ "paragraph_styles", "paragraph style" },
         .{ "stroke_styles", "pen" },       .{ "fill_styles", "fill" },
         .{ "templates", "style template" }, .{ "flows", "flow" },
@@ -343,7 +369,7 @@ fn listName(list: []const u8) []const u8 {
         .{ "current_stroke", "new ink" },     .{ "panels", "panel" },
     };
     inline for (pairs) |pr| if (std.mem.eql(u8, list, pr[0])) return pr[1];
-    return list;
+    return "another object";
 }
 
 /// Style `i` of kind `k` deleted, its users moved to the default; one

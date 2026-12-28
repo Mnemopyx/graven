@@ -600,6 +600,28 @@ fn panelSvg(a: std.mem.Allocator, m: *layout.Model, name: []const u8, face: *lay
     return layout.output.panelSvg(a, &placed, &faces, .{});
 }
 
+test "styles: a tile's text slot takes any of forty" {
+    var r = try Run.start(@src());
+    defer r.stop();
+    api.openNamed("hp15c");
+    try r.frames(3);
+    const m = api.model();
+    var buf: [32]u8 = undefined;
+    while (m.styles.items.len < 40) _ = try api.act(.addStyle, .{ m.freshName(&buf, .styles, "Style"), .{ .cap_height = 2 } });
+    const last = m.styles.items[m.styles.items.len - 1];
+    const p = for (m.prototypes.items) |p| {
+        if (p.tracks.items.len > 0) break p;
+    } else return error.NoSlots;
+    // By ID: a text style has the prototype's name.
+    app_doc.state.context = .{ .prototype = p.id };
+    try r.frames(2);
+    var tag: [96]u8 = undefined;
+    const slot = try std.fmt.bufPrint(&tag, "prototype.slot.{s}.style", .{p.tracks.items[0].name});
+    for (slot) |*c| c.* = std.ascii.toLower(c.*);
+    try r.choose(slot, m.nameOf(last));
+    try std.testing.expectEqual(last.id, layout.model.refId(p.tracks.items[0].style));
+}
+
 test "a process profile added from the built-ins, edited, its limits overridden and given back" {
     var r = try Run.start(@src());
     defer r.stop();
