@@ -9,7 +9,8 @@
 //! where the files hold what differs from another. Where the slicer's own
 //! are JSON (Bambu Studio, OrcaSlicer before 2.5), `presets.zig` puts them
 //! together; OrcaSlicer 2.5 packs its own (`.opc`), and puts profiles in a
-//! settings folder together itself: it is given a small one.
+//! settings folder together itself: it is given a small one. PrusaSlicer's
+//! are INI files, put together by `ini.zig`.
 //!
 //! No document and no GUI. What waits for the program is the caller's
 //! (`command` gives what to run, `Outcome` reads what came of it).
@@ -19,24 +20,109 @@ const platform = @import("graven_platform");
 const Allocator = std.mem.Allocator;
 
 pub const presets = @import("presets.zig");
-pub const Presets = presets.Presets;
+pub const ini = @import("ini.zig");
+
+/// A slicer's profiles, as its settings folder has them.
+pub const Presets = union(enum) {
+    json: presets.Presets,
+    ini: ini.Presets,
+
+    pub const Error = presets.Error;
+
+    /// `f`'s, all of it in `a` (an arena).
+    pub fn read(io: std.Io, a: Allocator, f: Found) Error!Presets {
+        const name = f.slicer.folder();
+        return if (f.slicer == .prusa) .{ .ini = try .read(io, a, f.data, name) } else .{ .json = try .read(io, a, f.data, name) };
+    }
+
+    pub fn printers(p: *Presets) Error![]const []const u8 {
+        return switch (p.*) {
+            inline else => |*x| x.printers(),
+        };
+    }
+
+    pub fn processes(p: *Presets, printer: []const u8) Error![]const []const u8 {
+        return switch (p.*) {
+            inline else => |*x| x.processes(printer),
+        };
+    }
+
+    /// The filaments for `printer`, and where a filament says which, for
+    /// `process`.
+    pub fn filaments(p: *Presets, printer: []const u8, process: []const u8) Error![]const []const u8 {
+        return switch (p.*) {
+            .json => |*x| x.filaments(printer),
+            .ini => |*x| x.filaments(printer, process),
+        };
+    }
+
+    /// `wanted` with what it leaves open filled in: the slicer's own
+    /// selection, then the printer's defaults. What is still empty could not
+    /// be told.
+    pub fn choose(p: *Presets, wanted: Choice) Error!Choice {
+        return switch (p.*) {
+            inline else => |*x| x.choose(wanted),
+        };
+    }
+
+    /// Whether `name` can be sliced with.
+    pub fn may(p: *Presets, kind: presets.Kind, name: []const u8) bool {
+        return switch (p.*) {
+            inline else => |*x| x.may(kind, name),
+        };
+    }
+
+    /// The bed of `printer`, its low and high corners, mm; null: not known.
+    pub fn bed(p: *Presets, printer: []const u8) Error!?[2][2]f64 {
+        return switch (p.*) {
+            inline else => |*x| x.bed(printer),
+        };
+    }
+
+    /// How many filaments `printer` prints with at once; null: as many as
+    /// are asked for (a filament changer is not in its profile).
+    pub fn slots(p: *Presets, printer: []const u8) ?usize {
+        return switch (p.*) {
+            .json => null,
+            .ini => |*x| x.slots(printer),
+        };
+    }
+};
+
+/// The box round a bed's corners, "0x0", "250x210" …; null: not read.
+pub fn bedOf(corners: []const []const u8) ?[2][2]f64 {
+    if (corners.len == 0) return null;
+    var b: [2][2]f64 = .{ @splat(std.math.inf(f64)), @splat(-std.math.inf(f64)) };
+    for (corners) |x| {
+        var it = std.mem.splitScalar(u8, x, 'x');
+        for (0..2) |k| {
+            const q = std.fmt.parseFloat(f64, std.mem.trim(u8, it.next() orelse return null, " ")) catch return null;
+            b[0][k] = @min(b[0][k], q);
+            b[1][k] = @max(b[1][k], q);
+        }
+    }
+    return b;
+}
 
 pub const Slicer = enum(u8) {
     bambu,
     orca,
+    prusa,
 
     pub fn label(s: Slicer) []const u8 {
         return switch (s) {
             .bambu => "Bambu Studio",
             .orca => "OrcaSlicer",
+            .prusa => "PrusaSlicer",
         };
     }
 
-    /// Its folder among settings, and the name of its `.conf`.
+    /// Its folder among settings, and the name of its `.conf` or `.ini`.
     pub fn folder(s: Slicer) []const u8 {
         return switch (s) {
             .bambu => "BambuStudio",
             .orca => "OrcaSlicer",
+            .prusa => "PrusaSlicer",
         };
     }
 
@@ -55,6 +141,14 @@ pub const Slicer = enum(u8) {
                 .appimages = &.{ "OrcaSlicer", "Orca_Slicer", "orca-slicer" },
                 .windows = &.{"OrcaSlicer\\orca-slicer.exe"},
                 .macos = &.{"OrcaSlicer.app/Contents/MacOS/OrcaSlicer"},
+            },
+            .prusa => .{
+                .commands = &.{ "prusa-slicer", "PrusaSlicer" },
+                .flatpak = "com.prusa3d.PrusaSlicer",
+                .appimages = &.{"PrusaSlicer"},
+                // (The other one says nothing to who runs it.)
+                .windows = &.{"Prusa3D\\PrusaSlicer\\prusa-slicer-console.exe"},
+                .macos = &.{ "PrusaSlicer.app/Contents/MacOS/PrusaSlicer", "Original Prusa Drivers/PrusaSlicer.app/Contents/MacOS/PrusaSlicer" },
             },
         };
     }
@@ -105,12 +199,18 @@ pub fn putPlate(io: std.Io, a: Allocator, dir: []const u8, bytes: []const u8) !v
 /// The plate's name in the folder it is sliced in.
 pub const plate_name = "plate.3mf";
 /// The sliced file's: a 3MF that holds the G-code, as a printer takes it.
-pub const sliced_name = "sliced.gcode.3mf";
+const sliced_name = "sliced.gcode.3mf";
+/// PrusaSlicer's: the G-code.
+const sliced_text = "sliced.gcode";
 
 /// Writes what slicing with `choice` (none of it empty) needs into the
 /// folder `dir` (absolute), and gives the command that slices the plate
 /// there. A filament for each of `colours`, in order.
-pub fn command(io: std.Io, a: Allocator, f: Found, p: *Presets, choice: Choice, colours: []const [3]u8, dir: []const u8) ![]const []const u8 {
+pub fn command(io: std.Io, a: Allocator, f: Found, all: *Presets, choice: Choice, colours: []const [3]u8, dir: []const u8) ![]const []const u8 {
+    const p = switch (all.*) {
+        .json => |*x| x,
+        .ini => |*x| return commandIni(io, a, f, x, choice, colours, dir),
+    };
     const cwd = std.Io.Dir.cwd();
     const out = try std.fs.path.join(a, &.{ dir, "out" });
     try cwd.createDirPath(io, out);
@@ -173,6 +273,45 @@ pub fn command(io: std.Io, a: Allocator, f: Found, p: *Presets, choice: Choice, 
     return argv.items;
 }
 
+fn commandIni(io: std.Io, a: Allocator, f: Found, p: *const ini.Presets, choice: Choice, colours: []const [3]u8, dir: []const u8) ![]const []const u8 {
+    const cwd = std.Io.Dir.cwd();
+    const out = try std.fs.path.join(a, &.{ dir, "out" });
+    try cwd.createDirPath(io, out);
+    var argv: std.ArrayList([]const u8) = .empty;
+    try argv.appendSlice(a, f.app.argv);
+    if (f.app.flatpak) try argv.insert(a, argv.items.len - 1, try std.fmt.allocPrint(a, "--filesystem={s}", .{dir}));
+
+    var all = try p.whole(choice);
+    // As text, which we read; its printers take either.
+    try all.put(a, "binary_gcode", "0");
+    // (A colour for each of the printer's, the last again for the rest.)
+    var list: std.ArrayList(u8) = .empty;
+    if (colours.len > 0) for (0..p.slots(choice.printer)) |k| {
+        const c = colours[@min(k, colours.len - 1)];
+        try list.appendSlice(a, try std.fmt.allocPrint(a, "{s}#{X:0>2}{X:0>2}{X:0>2}", .{ if (k > 0) ";" else "", c[0], c[1], c[2] }));
+    };
+    for ([_][]const u8{ "filament_colour", "extruder_colour" }) |k| try all.put(a, k, list.items);
+    for ([_][2][]const u8{ .{ "printer_settings_id", choice.printer }, .{ "print_settings_id", choice.process } }) |x| try all.put(a, x[0], x[1]);
+    try all.put(a, "filament_settings_id", try std.fmt.allocPrint(a, "\"{s}\"", .{choice.filament}));
+    var text: std.Io.Writer.Allocating = .init(a);
+    for (all.keys(), all.values()) |k, v| try text.writer.print("{s} = {s}\n", .{ k, v });
+    const settings = try std.fs.path.join(a, &.{ dir, "settings.ini" });
+    try cwd.writeFile(io, .{ .sub_path = settings, .data = text.written() });
+    // (Nothing read from the user's own folder, nor written there.)
+    const own = try std.fs.path.join(a, &.{ dir, "settings" });
+    try cwd.createDirPath(io, own);
+    try argv.appendSlice(a, &.{
+        "--datadir",                                    own,
+        "--loglevel",                                   "1",
+        "--load",                                       settings,
+        // The parts stay where Graven stands them.
+        "--dont-arrange",                               "--export-gcode",
+        "--output",                                     try std.fs.path.join(a, &.{ out, sliced_text }),
+        try std.fs.path.join(a, &.{ dir, plate_name }),
+    });
+    return argv.items;
+}
+
 /// What came of a slicing in the folder `dir`.
 pub const Outcome = union(enum) {
     /// The sliced file's bytes.
@@ -184,13 +323,13 @@ pub const Outcome = union(enum) {
 /// `said`: what the program printed.
 pub fn outcome(io: std.Io, a: Allocator, dir: []const u8, ok: bool, said: []const u8) !Outcome {
     const cwd = std.Io.Dir.cwd();
-    const sliced = try std.fs.path.join(a, &.{ dir, "out", sliced_name });
-    if (ok) if (cwd.readFileAlloc(io, sliced, a, .limited(1 << 30))) |bytes| return .{ .sliced = bytes } else |err| switch (err) {
+    if (ok) for ([_][]const u8{ sliced_name, sliced_text }) |name| if (cwd.readFileAlloc(io, try std.fs.path.join(a, &.{ dir, "out", name }), a, .limited(1 << 30))) |bytes| return .{ .sliced = bytes } else |err| switch (err) {
         error.OutOfMemory, error.Canceled => |e| return e,
         else => {},
     };
     const result = cwd.readFileAlloc(io, try std.fs.path.join(a, &.{ dir, "out", "result.json" }), a, .limited(16 << 20)) catch "";
-    return .{ .failed = try reasonOf(a, result, said) };
+    // (Kept in `a`: `said` may be gone before it is read.)
+    return .{ .failed = try a.dupe(u8, try reasonOf(a, result, said)) };
 }
 
 /// Why a slicing failed: what its `result.json` says, else the last line
@@ -208,6 +347,9 @@ fn reasonOf(a: Allocator, result: []const u8, said: []const u8) ![]const u8 {
         if (l.len == 0 or std.mem.startsWith(u8, l, "run found error") or std.mem.indexOf(u8, l, "glfw") != null) continue;
         // A log line's time, thread, level and source.
         if (std.mem.lastIndexOf(u8, l, " run] ")) |k| l = l[k + " run] ".len ..];
+        if (std.mem.lastIndexOf(u8, l, "[error]")) |k| l = std.mem.trimStart(u8, l[k + "[error]".len ..], " ");
+        // (PrusaSlicer goes on to where in the G-code; the reason is here.)
+        if (std.mem.indexOf(u8, l, " failed due to ")) |k| return std.mem.trimEnd(u8, l[k + " failed due to ".len ..], ":");
         last = l;
     }
     return last;
@@ -223,10 +365,15 @@ test "why a slicing failed" {
         \\[2026-12-28 14:01:56.258289] [0x00007f9718700bc0] [error]   [BambuStudio.cpp:3451 run] process not compatible with printer.
         \\run found error, return -17, exit...
     ));
+    try eql("invalid custom G-code sections", try reasonOf(a, "",
+        \\90 => Exporting G-code to o.gcode
+        \\G-code export to o.gcode failed due to invalid custom G-code sections:
+        \\Parsing error at line 31: Not a variable name
+    ));
     try eql("", try reasonOf(a, "", ""));
 }
 
-// With a slicer to try: GRAVEN_TRY_SLICER=bambu (or orca), its program in
+// With a slicer to try: GRAVEN_TRY_SLICER=bambu (orca, prusa), its program in
 // GRAVEN_TRY_SLICER_PROGRAM when it is not installed, a 3MF in
 // GRAVEN_TRY_SLICER_PLATE.
 test "a plate sliced by the slicer here" {
@@ -241,9 +388,9 @@ test "a plate sliced by the slicer here" {
     const dir = buf[0..try tmp.dir.realPath(io, &buf)];
     try tmp.dir.writeFile(io, .{ .sub_path = plate_name, .data = try std.Io.Dir.cwd().readFileAlloc(io, platform.env("GRAVEN_TRY_SLICER_PLATE").?, a, .limited(1 << 30)) });
     const f = (try find(io, a, which, platform.env("GRAVEN_TRY_SLICER_PROGRAM"))).?;
-    var p: Presets = try .read(io, a, f.data, which.folder());
+    var p: Presets = try .read(io, a, f);
     const c = try p.choose(.{});
-    std.debug.print("{s}, {s}, {s}; {d} printers, {d} processes, {d} filaments\n", .{ c.printer, c.process, c.filament, (try p.printers()).len, (try p.processes(c.printer)).len, (try p.filaments(c.printer)).len });
+    std.debug.print("{s}, {s}, {s}; {d} printers, {d} processes, {d} filaments\n", .{ c.printer, c.process, c.filament, (try p.printers()).len, (try p.processes(c.printer)).len, (try p.filaments(c.printer, c.process)).len });
     const argv = try command(io, a, f, &p, c, &.{ .{ 255, 0, 0 }, .{ 0, 0, 255 } }, dir);
     const r = try std.process.run(a, io, .{ .argv = argv });
     switch (try outcome(io, a, dir, r.term.success(), try std.mem.concat(a, u8, &.{ r.stdout, r.stderr }))) {
@@ -256,5 +403,7 @@ test "a plate sliced by the slicer here" {
 }
 
 test {
+    _ = ini;
+    _ = @import("condition.zig");
     _ = presets;
 }

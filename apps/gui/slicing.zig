@@ -44,6 +44,7 @@ fn settingOf(s: slicer.Slicer) []const u8 {
     return switch (s) {
         .bambu => "slicers.bambu",
         .orca => "slicers.orca",
+        .prusa => "slicers.prusa",
     };
 }
 
@@ -78,6 +79,7 @@ const Asked = struct {
                 .any => null,
                 .bambu => .bambu,
                 .orca => .orca,
+                .prusa => .prusa,
             },
             .choice = .{ .printer = try a.dupe(u8, s.printer), .process = try a.dupe(u8, s.process), .filament = try a.dupe(u8, s.filament) },
             .programs = own,
@@ -139,7 +141,7 @@ const Looking = struct {
         for (slicers) |s| r.there.set(s, try slicer.find(io, a, s, w.asked.programs.get(s)) != null);
         if (try w.asked.find(io, a)) |f| {
             r.slicer = f.slicer;
-            if (slicer.Presets.read(io, a, f.data, f.slicer.folder())) |got| {
+            if (slicer.Presets.read(io, a, f)) |got| {
                 var p = got;
                 r.set_up = true;
                 r.printers = try p.printers();
@@ -149,12 +151,12 @@ const Looking = struct {
                 r.by_itself = .{
                     .printer = (try p.choose(.{})).printer,
                     .process = (try p.choose(.{ .printer = r.choice.printer })).process,
-                    .filament = (try p.choose(.{ .printer = r.choice.printer })).filament,
+                    .filament = (try p.choose(.{ .printer = r.choice.printer, .process = c.process })).filament,
                 };
                 try t.back();
                 r.processes = try p.processes(r.choice.printer);
                 try t.back();
-                r.filaments = try p.filaments(r.choice.printer);
+                r.filaments = try p.filaments(r.choice.printer, r.choice.process);
             } else |err| if (err != error.NotSetUp) return err;
         }
         try t.back();
@@ -257,6 +259,8 @@ const Work = struct {
             at: geom.Point,
             seconds: ?f64,
             square: bool,
+            /// Colours its printer has no filament for.
+            left: usize,
         },
     };
 
@@ -280,7 +284,7 @@ const Work = struct {
         try t.outside("reading the slicer's profiles");
         const f = try w.asked.find(io, a) orelse return .none_here;
         r.slicer = f.slicer;
-        var p = slicer.Presets.read(io, a, f.data, f.slicer.folder()) catch |err| switch (err) {
+        var p = slicer.Presets.read(io, a, f) catch |err| switch (err) {
             error.NotSetUp => return .not_set_up,
             else => |e| return e,
         };
@@ -299,13 +303,16 @@ const Work = struct {
         var plate: layout.produce.Plate = .{ .a = a };
         try w.fill(t, &plate, centre);
         if (plate.parts.items.len == 0) return .nothing_printed;
-        const colours = try a.alloc([3]u8, plate.colours.items.len);
-        for (colours, plate.colours.items) |*d, x| d.* = .{ x.color.r, x.color.g, x.color.b };
+        // A printer with fewer filaments than there are colours prints the
+        // rest in its first.
+        const most = p.slots(c.printer) orelse plate.colours.items.len;
+        const colours = try a.alloc([3]u8, @min(most, plate.colours.items.len));
+        for (colours, plate.colours.items[0..colours.len]) |*d, x| d.* = .{ x.color.r, x.color.g, x.color.b };
 
         try t.outside("handing the plate to the slicer");
         const dir = try slicer.makeFolder(io, a);
         defer slicer.clear(io, dir);
-        try slicer.putPlate(io, a, dir, try plate.threeMf("Graven"));
+        try slicer.putPlate(io, a, dir, try plate.threeMf("Graven", if (f.slicer == .prusa) .ranges else .parts, most));
         const argv = slicer.command(io, a, f, &p, c, colours, dir) catch |err| switch (err) {
             error.NoProfile => return .{ .gone = r.choice.process },
             else => |e| return e,
@@ -331,6 +338,7 @@ const Work = struct {
             .at = .{ .x = w.middle.x - centre.x + made.nozzle[0], .y = w.middle.y - centre.y + made.nozzle[1] },
             .seconds = made.slicer_seconds,
             .square = plate.square,
+            .left = plate.colours.items.len - colours.len,
         } };
     }
 
@@ -475,7 +483,7 @@ pub fn takeSliced() void {
 fn give(r: *const Work.Result) void {
     const with = if (r.slicer) |s| s.label() else "";
     switch (r.got) {
-        .none_here => app.sayFmt(.warning, "No slicer was found here: install Bambu Studio or OrcaSlicer, or say where it is in the plan's Properties. ", .{}),
+        .none_here => app.sayFmt(.warning, "No slicer was found here: install Bambu Studio, OrcaSlicer or PrusaSlicer, or say where it is in the plan's Properties. ", .{}),
         .not_set_up => app.sayFmt(.warning, "{s} has no settings yet: start it once and choose your printer. ", .{with}),
         .nothing_chosen => |what| app.sayFmt(.warning, "Choose {s} for {s} in the plan's Properties: it has none selected. ", .{ i18n.text(what), with }),
         .gone => |which| app.sayFmt(.warning, "{s} has no profile called {s} any more: choose another in the plan's Properties. ", .{ with, which }),
@@ -488,7 +496,9 @@ fn give(r: *const Work.Result) void {
         .sliced => |x| {
             programs.takeSliced(r.plan, .{ .bytes = x.bytes, .dialect = x.dialect, .at = x.at }) catch |err| return app.sayFmt(.warning, "The sliced program could not be added ({s}). ", .{@errorName(err)});
             const secs = @as(f64, @floatFromInt(r.ns)) / 1e9;
-            if (x.square)
+            if (x.left > 0)
+                app.sayFmt(.warning, "Sliced by {s} in {d:.1} s, but {s} prints with fewer filaments than there are colors: {d} of them will be printed in the first. ", .{ with, secs, r.choice.printer, x.left })
+            else if (x.square)
                 app.sayFmt(.warning, "Sliced by {s} in {d:.1} s, but some rounded edges were left square. ", .{ with, secs })
             else if (x.seconds) |s|
                 app.sayFmt(.info, "Sliced by {s} in {d:.1} s for {s}: {d} min to print. ", .{ with, secs, r.choice.printer, @as(u64, @intFromFloat(@ceil(s / 60))) })
@@ -523,6 +533,7 @@ pub fn section(id: ObjectId, p: manufacture.Plan) void {
     const s = r.slicer orelse switch (p.slicing.slicer) {
         .any, .bambu => slicer.Slicer.bambu,
         .orca => .orca,
+        .prusa => .prusa,
     };
     if (r.slicer == null or named.get(s) != null) {
         const now = named.get(s) orelse "";

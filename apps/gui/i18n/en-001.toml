@@ -96,3 +96,4 @@
 "That is not a color: a name, or #rrggbb. " = "That is not a colour: a name, or #rrggbb. "
 "color names" = "colour names"
 "Gray" = "Grey"
+"Sliced by {s} in {d:.1} s, but {s} prints with fewer filaments than there are colors: {d} of them will be printed in the first. " = "Sliced by {s} in {d:.1} s, but {s} prints with fewer filaments than there are colours: {d} of them will be printed in the first. "

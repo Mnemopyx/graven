@@ -291,16 +291,9 @@ pub const Presets = struct {
     pub fn bed(p: *Presets, printer: []const u8) Error!?[2][2]f64 {
         const v = try p.setting(.machine, printer, "printable_area") orelse return null;
         if (v != .array or v.array.items.len == 0) return null;
-        var b: [2][2]f64 = .{ @splat(std.math.inf(f64)), @splat(-std.math.inf(f64)) };
-        for (v.array.items) |x| {
-            var it = std.mem.splitScalar(u8, if (x == .string) x.string else return null, 'x');
-            for (0..2) |k| {
-                const q = std.fmt.parseFloat(f64, it.next() orelse return null) catch return null;
-                b[0][k] = @min(b[0][k], q);
-                b[1][k] = @max(b[1][k], q);
-            }
-        }
-        return b;
+        const corners = try p.a.alloc([]const u8, v.array.items.len);
+        for (corners, v.array.items) |*c, x| c.* = if (x == .string) x.string else return null;
+        return slicer.bedOf(corners);
     }
 
     /// Profile `name` whole, as the command line takes it: with all it

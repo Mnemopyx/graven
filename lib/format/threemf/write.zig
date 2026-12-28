@@ -687,11 +687,73 @@ pub fn packageNamedMeta(a: Allocator, name: []const u8, ps: []const Part, piece_
     });
 }
 
+/// How a slicer is told which filament each mesh is printed in.
+pub const Reads = enum {
+    /// Bambu Studio and OrcaSlicer: by the mesh.
+    parts,
+    /// PrusaSlicer: by the triangles, counted through a piece's meshes.
+    ranges,
+};
+
+fn filamentOf(p: Part, colours: []const []const u8) usize {
+    for (colours, 1..) |c, n| if (std.mem.eql(u8, c, p.colour)) return n;
+    return 1;
+}
+
+/// `packageFilaments` for PrusaSlicer (`Metadata/Slic3r_PE_model.config`),
+/// which makes an object of its own of every mesh, a component too: so each
+/// piece is one mesh here, and each of its parts a run of its triangles.
+fn packageRanges(a: Allocator, name: []const u8, ps: []const Part, piece_names: []const []const u8, colours: []const []const u8) ![]u8 {
+    var out: std.Io.Writer.Allocating = .init(a);
+    const w = &out.writer;
+    try w.writeAll("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<config>\n");
+    var count: u32 = 0;
+    for (ps) |p| count = @max(count, p.piece + 1);
+    const whole = try a.alloc(Part, count);
+    for (0..count) |k| {
+        const title = if (k < piece_names.len) piece_names[k] else name;
+        // (Numbered as `modelXml` numbers the meshes.)
+        try w.print("<object id=\"{d}\" instances_count=\"1\">\n<metadata type=\"object\" key=\"name\" value=\"", .{k + 2});
+        try xmlText(w, title);
+        try w.writeAll("\"/>\n");
+        const one = &whole[k];
+        one.* = .{ .name = title, .colour = "", .color = .hex("#000000"), .mesh = undefined, .piece = @intCast(k) };
+        var vertices: std.ArrayList([3]f64) = .empty;
+        var triangles: std.ArrayList([3]u32) = .empty;
+        for (ps) |p| if (p.piece == k) {
+            if (vertices.items.len == 0) {
+                one.colour = p.colour;
+                one.color = p.color;
+            }
+            const base: u32 = @intCast(vertices.items.len);
+            try vertices.appendSlice(a, p.mesh.vertices);
+            for (p.mesh.triangles) |t| try triangles.append(a, .{ t[0] + base, t[1] + base, t[2] + base });
+        };
+        one.mesh = .{ .vertices = vertices.items, .triangles = triangles.items };
+        var from: usize = 0;
+        for (ps) |p| if (p.piece == k and p.mesh.triangles.len > 0) {
+            try w.print("<volume firstid=\"{d}\" lastid=\"{d}\">\n<metadata type=\"volume\" key=\"name\" value=\"", .{ from, from + p.mesh.triangles.len - 1 });
+            try xmlText(w, p.name);
+            try w.print("\"/>\n<metadata type=\"volume\" key=\"volume_type\" value=\"ModelPart\"/>\n<metadata type=\"volume\" key=\"extruder\" value=\"{d}\"/>\n</volume>\n", .{filamentOf(p, colours)});
+            from += p.mesh.triangles.len;
+        };
+        try w.writeAll("</object>\n");
+    }
+    try w.writeAll("</config>\n");
+    return zip.write(a, &.{
+        .{ .name = "[Content_Types].xml", .data = content_types, .deflate = false },
+        .{ .name = "_rels/.rels", .data = rels, .deflate = false },
+        .{ .name = "3D/3dmodel.model", .data = try modelXml(a, name, whole, piece_names, .{}), .deflate = false },
+        .{ .name = "Metadata/Slic3r_PE_model.config", .data = out.written(), .deflate = false },
+    });
+}
+
 /// The same for a slicer's command line: with `Metadata/model_settings.config`,
 /// where Bambu Studio and OrcaSlicer read which filament each mesh is
 /// printed in (they pass over 3MF's own colours there): the `n`th colour, in
 /// the order of `colours`, by the `n`th filament.
-pub fn packageFilaments(a: Allocator, name: []const u8, ps: []const Part, piece_names: []const []const u8, colours: []const []const u8) ![]u8 {
+pub fn packageFilaments(a: Allocator, name: []const u8, ps: []const Part, piece_names: []const []const u8, colours: []const []const u8, for_: Reads) ![]u8 {
+    if (for_ == .ranges) return packageRanges(a, name, ps, piece_names, colours);
     var out: std.Io.Writer.Allocating = .init(a);
     const w = &out.writer;
     try w.writeAll("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<config>\n");
@@ -703,9 +765,7 @@ pub fn packageFilaments(a: Allocator, name: []const u8, ps: []const Part, piece_
         try xmlText(w, if (k < piece_names.len) piece_names[k] else name);
         try w.writeAll("\"/>\n<metadata key=\"extruder\" value=\"1\"/>\n");
         for (ps, 0..) |p, i| if (p.piece == k) {
-            const n = for (colours, 1..) |c, n| {
-                if (std.mem.eql(u8, c, p.colour)) break n;
-            } else 1;
+            const n = filamentOf(p, colours);
             try w.print("<part id=\"{d}\" subtype=\"normal_part\">\n<metadata key=\"name\" value=\"", .{i + 2});
             try xmlText(w, p.name);
             try w.print("\"/>\n<metadata key=\"extruder\" value=\"{d}\"/>\n</part>\n", .{n});
@@ -874,6 +934,21 @@ test "a region with a round hole as a closed prism: watertight, outward, its vol
 }
 
 
+
+test "colours as runs of one mesh, for PrusaSlicer" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const m: Mesh = .{ .vertices = &.{ .{ 0, 0, 0 }, .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } }, .triangles = &.{ .{ 0, 2, 1 }, .{ 0, 1, 3 }, .{ 1, 2, 3 }, .{ 0, 3, 2 } } };
+    const pkg = try packageFilaments(a, "Bed", &.{
+        .{ .name = "black", .colour = "black", .color = .hex("#000000"), .mesh = m },
+        .{ .name = "gold", .colour = "gold", .color = .hex("#c8961e"), .mesh = m },
+    }, &.{"Plate"}, &.{ "black", "gold" }, .ranges);
+    try testing.expectEqual(1, std.mem.count(u8, pkg, "<mesh>"));
+    try testing.expect(std.mem.indexOf(u8, pkg, "v1=\"4\" v2=\"6\" v3=\"5\"") != null);
+    try testing.expect(std.mem.indexOf(u8, pkg, "<object id=\"2\" instances_count") != null);
+    try testing.expect(std.mem.indexOf(u8, pkg, "<volume firstid=\"4\" lastid=\"7\">") != null);
+}
 
 test "holes along one line (glyphs on a baseline): faces split there, the mesh closed" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);

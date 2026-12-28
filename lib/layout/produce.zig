@@ -184,10 +184,13 @@ pub const Plate = struct {
         for (0..count) |k| try pl.names.append(pl.a, if (count == 1) name else try std.fmt.allocPrint(pl.a, "{s} {d}", .{ name, k + 1 }));
     }
 
-    pub fn threeMf(pl: *Plate, name: []const u8) ![]u8 {
-        const colours = try pl.a.alloc([]const u8, pl.colours.items.len);
-        for (colours, pl.colours.items) |*d, c| d.* = c.name;
-        return threemf.packageFilaments(pl.a, name, pl.parts.items, pl.names.items, colours);
+    /// `most`: how many filaments its printer takes (a colour past them is
+    /// printed in the first).
+    pub fn threeMf(pl: *Plate, name: []const u8, for_: threemf.Reads, most: usize) ![]u8 {
+        const own = pl.colours.items[0..@min(pl.colours.items.len, most)];
+        const colours = try pl.a.alloc([]const u8, own.len);
+        for (colours, own) |*d, c| d.* = c.name;
+        return threemf.packageFilaments(pl.a, name, pl.parts.items, pl.names.items, colours, for_);
     }
 };
 
@@ -1217,7 +1220,7 @@ test "a generated object as 3MF stands on the side it is printed on" {
         try pl.addObject(o, .{ .x = 200, .y = 50 });
         try std.testing.expectEqual(1, pl.colours.items.len);
         try std.testing.expectEqual(1, pl.parts.items[1].piece);
-        const on = (try @import("meshfile.zig").read3mf(a, try pl.threeMf("Bed"))).bounds();
+        const on = (try @import("meshfile.zig").read3mf(a, try pl.threeMf("Bed", .parts, 16))).bounds();
         try std.testing.expectApproxEqAbs(101, on.lo[0], 1e-4);
         try std.testing.expectApproxEqAbs(211, on.hi[0], 1e-4);
         try std.testing.expectApproxEqAbs(52, on.lo[1], 1e-4);

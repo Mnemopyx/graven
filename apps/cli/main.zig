@@ -557,7 +557,7 @@ fn gcodeShow(init: std.process.Init, path: []const u8) !void {
     if (p.producer.len > 0) try w.print(", from {s}", .{p.producer});
     try w.print("\n", .{});
     for (std.enums.values(gcode.Kind), 0..) |k, i| try w.print("  {s}: {d}\n", .{ @tagName(k), counts[i] });
-    try w.print("  layers: {d}; tools used: {b}\n", .{ p.layers.len, p.tools_used });
+    try w.print("  layers: {d}; tools used: {d}\n", .{ p.layers.len, @popCount(p.tools_used) });
     try w.print("  made within x {d:.2}..{d:.2}, y {d:.2}..{d:.2}, z {d:.2}..{d:.2} mm\n", .{ b[0][0], b[1][0], b[0][1], b[1][1], b[0][2], b[1][2] });
     const secs = if (ends.len > 0) ends[ends.len - 1] else 0;
     try w.print("  Graven's time: {d:.0} s ({d}h {d}m)", .{ secs, @as(u64, @intFromFloat(secs / 3600)), @as(u64, @intFromFloat(@mod(secs, 3600) / 60)) });

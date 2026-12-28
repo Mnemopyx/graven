@@ -37,6 +37,7 @@ pub const Meta = write.Meta;
 pub const packageMeta = write.packageMeta;
 pub const packageNamedMeta = write.packageNamedMeta;
 pub const packageFilaments = write.packageFilaments;
+pub const Reads = write.Reads;
 
 test {
     _ = write;

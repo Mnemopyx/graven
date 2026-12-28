@@ -559,7 +559,7 @@ pub const Slicing = struct {
     process: []const u8 = "",
     filament: []const u8 = "",
 
-    pub const Slicer = enum { any, bambu, orca };
+    pub const Slicer = enum { any, bambu, orca, prusa };
 };
 
 pub const Plan = struct {

@@ -388,6 +388,10 @@ const Reader = struct {
     layer_: std.ArrayList(u32) = .empty,
     line_: std.ArrayList(u32) = .empty,
     layers: std.ArrayList(f32) = .empty,
+    /// Something but a purge was laid in the last layer.
+    layer_made: bool = false,
+    /// Between `;FLUSH_START` and `;FLUSH_END`.
+    flushing: bool = false,
 
     // The machine's state.
     at: [3]f64 = .{ 0, 0, 0 },
@@ -511,9 +515,17 @@ const Reader = struct {
         };
     }
 
+    /// What is being laid.
+    fn laying(r: *const Reader) Feature {
+        return if (r.flushing) .purge else r.feature;
+    }
+
     fn comment(r: *Reader, c: []const u8) void {
         if (valueAfter(c, "TYPE:")) |v| r.feature = .of(v);
         if (valueAfter(c, "FEATURE:")) |v| r.feature = .of(v);
+        // A change of filament or tool, whatever was being laid.
+        if (valueAfter(c, "FLUSH_START") != null) r.flushing = true;
+        if (valueAfter(c, "FLUSH_END") != null) r.flushing = false;
         if (valueAfter(c, "WIDTH:")) |v| r.width = std.fmt.parseFloat(f32, v) catch null;
         if (valueAfter(c, "HEIGHT:")) |v| r.height = std.fmt.parseFloat(f32, v) catch null;
         // Orca and Bambu write `; LINE_WIDTH: 0.45` and `; LAYER_HEIGHT: 0.2`.
@@ -577,10 +589,13 @@ const Reader = struct {
             const s = k;
             while (k < l.len and l[k] != ' ' and l[k] != '\t' and !std.ascii.isAlphabetic(l[k])) k += 1;
             const text = l[s..k];
-            // M117 and M118 carry a message, not numbers.
+            // Some carry words, not numbers, and lay nothing: messages, files,
+            // the firmware and printer a file is for (M115, M862), the
+            // name of what is printed (M486).
             const value = std.fmt.parseFloat(f64, text) catch blk: {
-                if (count > 0 and words[0].letter == 'M' and (words[0].value == 117 or words[0].value == 118 or words[0].value == 23 or words[0].value == 28 or words[0].value == 30 or words[0].value == 32 or words[0].value == 1002 or words[0].value == 1003)) return;
-                if (text.len == 0 and letter != 'G' and letter != 'M') break :blk 0;
+                if (count > 0 and words[0].letter == 'M') for ([_]f64{ 23, 28, 30, 32, 115, 117, 118, 486, 862, 1002, 1003 }) |m| if (@floor(words[0].value) == m) return;
+                // (A flag alone; Prusa's G29 has one called G.)
+                if (text.len == 0 and (letter != 'G' and letter != 'M' or count > 0 and words[0].value == 29)) break :blk 0;
                 return r.fail(n, l[s - 1 .. @min(l.len, k)], .bad_number);
             };
             if (count == words.len) return r.fail(n, l[0..@min(l.len, 8)], .bad_number);
@@ -634,6 +649,7 @@ const Reader = struct {
                     300, 301, 340, 380, 381, 382, 383, 384, 420 => {},
                     310, 320, 330, 350 => {}, // probes, delta calibration, tramming
                     600 => {},
+                    120, 270, 4270, 7500 => {}, // Prusa's: nozzle wiped, parked, tools calibrated
                     900 => r.absolute = true,
                     910 => r.absolute = false,
                     920 => {
@@ -662,6 +678,8 @@ const Reader = struct {
                 r.tool = t;
                 r.tools_used |= @as(u32, 1) << @intCast(t);
             },
+            // Prusa's: the tool parked.
+            'P' => if (r.dialect != .marlin) return r.fail(n, first.text, .unknown_command),
             'X', 'Y', 'Z', 'F', 'S', 'E', 'I', 'J' => {
                 // A parameter-only line: GRBL continues its modal motion;
                 // a lone F or S sets them.
@@ -721,6 +739,8 @@ const Reader = struct {
                     9190, 9280, 9500, 9600, 9690,  9700,  9710,  9720,  9730, 9740, 9750, 9760, 9810, 9820,
                     9830, 9910, 9970, 9980, 10020, 10030, 10060, 10070, 1000, 1080, 1130, 1160, 3600, 4500,
                     4510, 9820, 9220, 9230, 6800,  2010,  9810,  1920,  1550, 1490, 5100,
+                    // Prusa's: what is loaded, watched and calibrated.
+                    770,  1420, 2170, 4030, 5730,  5740,  5910,  7020,  7080,
                 };
                 for (known) |k| if (k == mi) return;
                 // Prusa's M862.x checks.
@@ -828,8 +848,21 @@ const Reader = struct {
             const layer_z: f32 = @floatCast(to[2]);
             if (r.layers.items.len == 0 or @abs(r.layers.items[r.layers.items.len - 1] - layer_z) > 1e-4) {
                 // A new layer at each new z extruded at (z hops travel).
-                try r.layers.append(r.a, layer_z);
+                // One purged in alone, above what is laid next, was none: a
+                // Prusa cleans its nozzle in the air, before the first
+                // layer and at each change of tool.
+                const L = r.layers.items;
+                if (L.len > 0 and !r.layer_made and layer_z < L[L.len - 1]) {
+                    if (L.len > 1 and @abs(L[L.len - 2] - layer_z) <= 1e-4) {
+                        // Back in the layer it left.
+                        _ = r.layers.pop();
+                        var k = r.layer_.items.len;
+                        while (k > 0 and r.layer_.items[k - 1] == L.len - 1) : (k -= 1) r.layer_.items[k - 1] -= 1;
+                    } else L[L.len - 1] = layer_z;
+                } else try r.layers.append(r.a, layer_z);
+                r.layer_made = false;
             }
+            if (r.laying() != .purge) r.layer_made = true;
             const h: f32 = r.height orelse blk: {
                 const L = r.layers.items;
                 break :blk if (L.len >= 2) @max(0.05, L[L.len - 1] - L[L.len - 2]) else @max(0.05, layer_z);
@@ -854,7 +887,7 @@ const Reader = struct {
         try r.width_.append(r.a, width);
         try r.accel_.append(r.a, @floatCast(r.accel));
         try r.tool_.append(r.a, r.tool);
-        try r.feature_.append(r.a, r.feature);
+        try r.feature_.append(r.a, r.laying());
         try r.layer_.append(r.a, @intCast(@max(1, r.layers.items.len) - 1));
         try r.line_.append(r.a, n);
     }
@@ -869,7 +902,7 @@ const Reader = struct {
         try r.width_.append(r.a, 0);
         try r.accel_.append(r.a, @floatCast(r.accel));
         try r.tool_.append(r.a, r.tool);
-        try r.feature_.append(r.a, r.feature);
+        try r.feature_.append(r.a, r.laying());
         try r.layer_.append(r.a, @intCast(@max(1, r.layers.items.len) - 1));
         try r.line_.append(r.a, n);
     }
@@ -886,7 +919,7 @@ const Reader = struct {
         try r.width_.append(r.a, 0);
         try r.accel_.append(r.a, @floatCast(r.accel));
         try r.tool_.append(r.a, r.tool);
-        try r.feature_.append(r.a, r.feature);
+        try r.feature_.append(r.a, r.laying());
         try r.layer_.append(r.a, @intCast(@max(1, r.layers.items.len) - 1));
         try r.line_.append(r.a, if (r.line_.items.len > 0) r.line_.items[r.line_.items.len - 1] else 0);
     }
@@ -1122,4 +1155,41 @@ test "durations" {
 
 test {
     _ = plan;
+}
+
+test "Prusa's checks carry words, and lay nothing" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const text =
+        \\; generated by PrusaSlicer 2.9.8
+        \\M862.3 P "COREONEINDX" ; printer model check
+        \\M862.6 P"Input shaper" ; FW feature check
+        \\M115 U7.0.1+16905
+        \\T0 S1 L2 D0
+        \\G427 R2 P3
+        \\G29 G ; absorb heat
+        \\;TYPE:Custom
+        \\G0 X5 Z1
+        \\G1 X6 E1 ; the nozzle cleaned in the air
+        \\M574 S0 V35 T225 F6.76977
+        \\M486 S0
+        \\M486 APlate, left
+        \\M83
+        \\;TYPE:Perimeter
+        \\G1 X10 Y10 Z0.2 F6000
+        \\G1 X20 E1
+        \\G1 X5 Z1.2
+        \\;FLUSH_START
+        \\G1 X6 E1
+        \\;FLUSH_END
+        \\G1 X10 Y12 Z0.2
+        \\G1 X20 E1
+        \\G1 Z0.4
+        \\G1 X10 E1
+        \\P0 S1
+    ;
+    var d: Diag = .{};
+    const p = try read(arena.allocator(), text, .{ .dialect = .marlin }, &d);
+    try std.testing.expectEqualSlices(f32, &.{ 0.2, 0.4 }, p.layers);
+    try std.testing.expectEqualSlices(u32, &.{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 }, p.layer);
 }
