@@ -268,7 +268,7 @@ fn scalarOf(t: TypeId) bool {
     if (t == t_id or isString(t)) return true;
     if (listItem(t) != null or sliceItem(t) != null or derefKind(t) != .none) return false;
     return switch (info(t).type) {
-        .void, .bool, .int, .float, .@"enum", .pointer, .@"opaque", .ref, .namespace, .interface, .signature, .function => true,
+        .void, .bool, .int, .float, .@"enum", .pointer, .@"opaque", .ref, .namespace, .interface, .@"fn", .function => true,
         .optional => |o| isScalar(o.child),
         .array => |a| a.len <= 4 and isScalar(a.child) or isByte(a.child),
         .@"struct" => |s| blk: {
@@ -277,7 +277,7 @@ fn scalarOf(t: TypeId) bool {
             break :blk true;
         },
         .@"union" => |u| blk: {
-            if (u.tag == .none) break :blk true;
+            if (u.tag_type == .none) break :blk true;
             for (u.fields) |f| if (!isScalar(f.type)) break :blk false;
             break :blk true;
         },
@@ -905,8 +905,8 @@ fn value(v: Val, w: *std.Io.Writer) void {
         .none => {},
     }
     switch (info(v.t).type) {
-        .float => |bits| {
-            const f: f64 = if (bits == 32) @as(*const f32, @ptrCast(@alignCast(v.p))).* else if (bits == 64) @as(*const f64, @ptrCast(@alignCast(v.p))).* else std.math.nan(f64);
+        .float => |fl| {
+            const f: f64 = if (fl.bits == 32) @as(*const f32, @ptrCast(@alignCast(v.p))).* else if (fl.bits == 64) @as(*const f64, @ptrCast(@alignCast(v.p))).* else std.math.nan(f64);
             if (f == @trunc(f) and @abs(f) < 1e15) w.print("{d}", .{f}) catch {} else w.print("{d:.6}", .{f}) catch {};
         },
         .@"enum" => {
@@ -945,7 +945,7 @@ fn value(v: Val, w: *std.Io.Writer) void {
             if (s.fields.len == 0) w.writeAll("{}") catch {};
         },
         .@"union" => |u| {
-            if (u.tag == .none) return w.writeAll("(untagged)") catch {};
+            if (u.tag_type == .none) return w.writeAll("(untagged)") catch {};
             const af = activeField(v) orelse return;
             w.print(".{s}", .{af.name}) catch {};
             if (info(af.v.t).type != .void) {
@@ -1048,7 +1048,7 @@ fn props(host: Host, v_: Val, p: *Path) void {
             if (id != 0) referencedBy(id);
         },
         .@"union" => |u| {
-            if (u.tag == .none) return dvui.labelNoFmt(@src(), "(untagged union)", .{}, .{});
+            if (u.tag_type == .none) return dvui.labelNoFmt(@src(), "(untagged union)", .{}, .{});
             heading("Variant");
             if (activeField(v)) |af| fieldRow(host, af.v, af.name, p, 0);
         },

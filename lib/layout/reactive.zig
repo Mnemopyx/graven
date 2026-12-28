@@ -522,7 +522,7 @@ const Looks = struct {
         if (inf.codec != null or t == r.idOf(ObjectId)) return .inside;
         switch (inf.type) {
             .void, .bool, .int, .float, .@"enum" => return .bytes,
-            .array => |a| return if (!a.sentinel and try l.of(gpa, r, a.child) == .bytes) .bytes else .inside,
+            .array => |a| return if (!a.has_sentinel and try l.of(gpa, r, a.child) == .bytes) .bytes else .inside,
             .@"struct" => |st| {
                 for (st.fields) |f| if (std.mem.eql(u8, f.name, "id") and f.type == r.idOf(ObjectId)) {
                     inline for (inlined) |T| if (r.idOf(T) == t) return .inside;
