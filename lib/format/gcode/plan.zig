@@ -23,6 +23,8 @@ pub const Corner = union(enum) {
         return switch (d) {
             .marlin => .{ .junction_deviation = 0.013 },
             .klipper => .{ .square_corner_velocity = 5 },
+            // (Its jerk, as its profiles give it.)
+            .bambu => .{ .square_corner_velocity = 9 },
             .grbl => .{ .junction_deviation = 0.01 },
         };
     }
@@ -42,6 +44,7 @@ pub fn defaultAccel(d: Dialect) f64 {
     return switch (d) {
         .marlin => 1500,
         .klipper => 3000,
+        .bambu => 10000,
         .grbl => 1000,
     };
 }

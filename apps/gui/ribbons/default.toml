@@ -55,7 +55,7 @@ flow = [
 plan = [
     "plan.add-an-operation", "|",
     "plan.checks.check-this-plan", "plan.checks.clear-results", "|",
-    "plan.write-files-for-this-plan", "|",
+    "plan.slice", "plan.stop-slicing", "plan.write-files-for-this-plan", "|",
     "plan.step-back", "plan.step-on", "|",
     "+playback",
 ]
@@ -516,6 +516,14 @@ icon = "flow_make_independent"
 
 [tile."flow.remove"]
 icon = "delete_prototype"
+
+[tile."plan.slice"]
+entypo = "layers"
+state = "plan.slice"
+
+[tile."plan.stop-slicing"]
+entypo = "controller_stop"
+state = "plan.stop-slicing"
 
 [tile."plan.write-files-for-this-plan"]
 entypo = "save"

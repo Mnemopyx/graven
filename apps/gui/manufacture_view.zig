@@ -20,6 +20,7 @@ const mesh_jobs = @import("view3d/mesh_jobs.zig");
 const off_thread = @import("off_thread.zig");
 const laying = @import("laying.zig");
 const plan_files = @import("plan_files.zig");
+const slicing = @import("slicing.zig");
 const sheet_view = @import("sheet/root.zig");
 const words = @import("words.zig");
 const geom = layout.geom;
@@ -221,6 +222,7 @@ pub fn planEditor(id: ObjectId) void {
         n.tolerance = v;
         app.actM(app.mergeKey(.{ "plan tolerance", id }), .setPlan, .{ id, n }) catch {};
     }
+    if (slicing.canSlice(p)) slicing.section(id, p);
     planChecksSection(id);
     overhangsSection(id, p);
 
@@ -1094,17 +1096,7 @@ fn postPlanFiles(id: ObjectId) !void {
     var objects: std.ArrayList(layout.produce.PrintedMesh) = .empty;
     for (plan.operations, 0..) |op, k| {
         if (if (m.profileById(layout.model.refId(op.process))) |pr| pr.kind() != .fdm else true) continue;
-        for (op.objects) |o| {
-            const g = m.generatedPtr(layout.model.refId(o.object)) orelse continue;
-            const name = try a.dupe(u8, m.nameOf(g));
-            const gc = gen_objects.genCache(g.*) orelse {
-                app.sayFmt(.warning, "{s} could not be made: its extension is missing or failed. ", .{name});
-                continue;
-            };
-            const colour = try a.dupe(layout.model.FabColour, gc.mesh.colour);
-            for (colour, gc.mesh.colour, 0..) |*d, c, i| d.name = if (i > 0 and gc.mesh.colour[i - 1].name.ptr == c.name.ptr) colour[i - 1].name else try a.dupe(u8, c.name);
-            try objects.append(a, .{ .name = name, .op = k, .bed = o.bed, .colour = colour, .mesh = .{ .pos = try a.dupe([3]f32, gc.mesh.pos), .tris = try a.dupe([3]u32, gc.mesh.tris) } });
-        }
+        for (op.objects) |o| if (try printedObject(a, k, o)) |x| try objects.append(a, x);
     }
     try writing.ensureUnusedCapacity(gpa, 1);
     // Asked again while it writes that plan alone: the last asked is meant.
@@ -1116,6 +1108,21 @@ fn postPlanFiles(id: ObjectId) !void {
     _ = try files_lane.?.post(work);
     writing.appendAssumeCapacity(id);
     app.sayFmt(.info, "Writing {s}'s files to {s}. ", .{ plan.name, dir });
+}
+
+/// Generated object `o`, as operation `k` prints it: a copy in `a`; null
+/// when it is gone, or cannot be made (said so).
+pub fn printedObject(a: std.mem.Allocator, k: usize, o: manufacture.PrintedObject) !?layout.produce.PrintedMesh {
+    const m = &doc.state.model;
+    const g = m.generatedPtr(layout.model.refId(o.object)) orelse return null;
+    const name = try a.dupe(u8, m.nameOf(g));
+    const gc = gen_objects.genCache(g.*) orelse {
+        app.sayFmt(.warning, "{s} could not be made: its extension is missing or failed. ", .{name});
+        return null;
+    };
+    const colour = try a.dupe(layout.model.FabColour, gc.mesh.colour);
+    for (colour, gc.mesh.colour, 0..) |*d, c, i| d.name = if (i > 0 and gc.mesh.colour[i - 1].name.ptr == c.name.ptr) colour[i - 1].name else try a.dupe(u8, c.name);
+    return .{ .name = name, .op = k, .bed = o.bed, .colour = colour, .mesh = .{ .pos = try a.dupe([3]f32, gc.mesh.pos), .tris = try a.dupe([3]u32, gc.mesh.tris) } };
 }
 
 /// Panel `id` written at `path` as 3MF, on the same lane.
@@ -1615,7 +1622,7 @@ fn hangsText(hangs: []const mesh_jobs.Hangs) ?[]const u8 {
 }
 
 /// Whether plan `p` prints anything from filament.
-fn printsFilament(p: manufacture.Plan) bool {
+pub fn printsFilament(p: manufacture.Plan) bool {
     const m = &doc.state.model;
     for (p.operations) |op| if (m.profileById(layout.model.refId(op.process))) |pr| {
         if (pr.kind() == .fdm and (op.targets.len > 0 or op.bed != null or op.objects.len > 0)) return true;

@@ -10850,6 +10850,7 @@ pub const Model = struct {
         }
         c.operations = ops;
         c.stock = try m.a().dupe(manufacture.Stock, x.stock);
+        inline for (.{ "printer", "process", "filament" }) |f| @field(c.slicing, f) = try m.a().dupe(u8, @field(x.slicing, f));
         return c;
     }
 

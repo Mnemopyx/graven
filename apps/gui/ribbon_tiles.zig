@@ -39,6 +39,7 @@ const sketch_ribbon = @import("sketch/ribbon.zig");
 const sheet_ribbon = @import("sheet/ribbon.zig");
 const programs = @import("programs.zig");
 const sequence = @import("sequence.zig");
+const slicing = @import("slicing.zig");
 
 /// What a tile shows now.
 pub const State = struct {
@@ -203,7 +204,7 @@ fn resolve(a: std.mem.Allocator, t: *const ui.Tile) !Resolved {
 
 /// The state query named `name`: Graven's own, by area.
 fn stateNamed(name: []const u8) ?StateFn {
-    return canvas_ribbon.states.get(name) orelse sketch_ribbon.states.get(name) orelse sheet_ribbon.states.get(name) orelse programs.states.get(name) orelse sequence.states.get(name);
+    return canvas_ribbon.states.get(name) orelse sketch_ribbon.states.get(name) orelse sheet_ribbon.states.get(name) orelse programs.states.get(name) orelse sequence.states.get(name) orelse slicing.states.get(name);
 }
 
 fn actionNamed(name: []const u8) ?keymap.ActionId {

@@ -260,3 +260,43 @@ test "a lane with threads does as many at a time" {
     try testing.expect(!lane.busy());
     lane.deinit();
 }
+
+/// Runs `argv` and gives what it said.
+const Runs = struct {
+    argv: []const []const u8,
+    started: *std.Io.Semaphore,
+
+    pub const name = "another program";
+    pub const Result = struct { ok: bool, n: usize };
+
+    pub fn run(w: *Runs, t: *jobs.Task) !Result {
+        w.started.post(io);
+        const r = try t.program(testing.allocator, "waiting for it", w.argv, null);
+        defer testing.allocator.free(r.said);
+        return .{ .ok = r.ok, .n = r.said.len };
+    }
+
+    pub fn deinit(_: *Runs) void {}
+
+    pub fn drop(_: *Result) void {}
+};
+
+test "another program is run to its end, or ended when the job is told to stop" {
+    if (@import("builtin").os.tag == .windows) return error.SkipZigTest;
+    var host: jobs.Host = .{ .gpa = testing.allocator, .io = io, .wake = noWake };
+    defer host.deinit();
+    var started: std.Io.Semaphore = .{};
+    var lane: jobs.Lane(Runs) = .init(&host);
+    for ([_][]const u8{ "echo abc; echo de >&2", "echo abcdef; exit 3" }, [_]bool{ true, false }) |script, ok| {
+        _ = try lane.post(.{ .argv = &.{ "/bin/sh", "-c", script }, .started = &started });
+        const d = waitTake(&lane);
+        try testing.expectEqual(Runs.Result{ .ok = ok, .n = 7 }, try d.result);
+        started.waitUncancelable(io);
+    }
+    // (A minute, were it waited for.)
+    const from = std.Io.Clock.awake.now(io);
+    _ = try lane.post(.{ .argv = &.{ "/bin/sleep", "60" }, .started = &started });
+    started.waitUncancelable(io);
+    lane.deinit();
+    try testing.expect(from.durationTo(std.Io.Clock.awake.now(io)).toMilliseconds() < 10_000);
+}

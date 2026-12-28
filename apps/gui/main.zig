@@ -125,6 +125,7 @@ const sketch_tools = @import("sketch/tools.zig");
 const part_design = @import("view3d/part_design.zig");
 const refs3d = @import("refs3d.zig");
 pub const programs = @import("programs.zig");
+pub const slicing = @import("slicing.zig");
 const beds = @import("beds.zig");
 const sequence = @import("sequence.zig");
 const figure_props = @import("figure_props.zig");
@@ -1994,6 +1995,7 @@ fn deinit(_: *dvui.Window) void {
     mesh_jobs.deinit();
     shade3d.deinit();
     programs.deinit();
+    slicing.deinit();
     motd.deinit();
     desktop.deinit();
     if (doc.atlas) |*a| a.deinit();
@@ -2697,6 +2699,7 @@ fn frame() !dvui.App.Result {
     // A plan made a moment ago (Make as a PCB): checked once laid out.
     manufacture_view.runPendingChecks();
     manufacture_view.takeWritten();
+    slicing.takeSliced();
     // GRAVEN_PLAN_WRITE=1: the last plan's files written, once its panels
     // are laid out (the status says where).
     if (!env_plan_write_done and platform.env("GRAVEN_PLAN_WRITE") != null and env_sheet_frames < 20) redraw.ask();
@@ -5065,6 +5068,7 @@ fn loadPrefs() void {
         sketch_run.escape_does = e;
     };
     following.load(&ps);
+    slicing.load(&ps);
     if (ps.get("files.recovery_seconds")) |v| if (v == .integer) {
         recovery_log.every_seconds = @intCast(std.math.clamp(v.integer, 0, 600));
     };
@@ -11755,7 +11759,7 @@ const handlers_sketch = [_]ButtonHandler{
 };
 
 /// The buttons' effects (an unknown action fails the build), by area.
-const button_handlers = handlers_shell ++ flow_view.edit.handlers ++ handlers_sketch ++ canvas_handlers.handlers_canvas ++ sheet_view.handlers_sheet ++ manufacture_view.handlers_manufacture ++ programs.handlers ++ sequence.handlers ++ settings_view.handlers;
+const button_handlers = handlers_shell ++ flow_view.edit.handlers ++ handlers_sketch ++ canvas_handlers.handlers_canvas ++ sheet_view.handlers_sheet ++ manufacture_view.handlers_manufacture ++ programs.handlers ++ sequence.handlers ++ slicing.handlers ++ settings_view.handlers;
 
 /// The context panel (a grid's or an instance's too), if any.
 pub fn contextPanel() ?usize {

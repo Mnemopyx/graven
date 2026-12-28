@@ -549,6 +549,19 @@ pub const MarkScheme = struct {
     clear: f64 = 5,
 };
 
+/// How a plan's filament prints are sliced (Mnemopyx, 2026-12-28: "I use
+/// Bambu Studio. We'll start with CLI integration for Bambu and Orca"):
+/// which slicer, and its profiles by the names it gives them. They are the
+/// slicer's, not the document's; empty: those it has selected.
+pub const Slicing = struct {
+    slicer: Slicer = .any,
+    printer: []const u8 = "",
+    process: []const u8 = "",
+    filament: []const u8 = "",
+
+    pub const Slicer = enum { any, bambu, orca };
+};
+
 pub const Plan = struct {
     id: ObjectId = .none,
     name: []const u8,
@@ -563,6 +576,7 @@ pub const Plan = struct {
     /// How large the sheets of its materials are; a material not here: not
     /// said.
     stock: []const Stock = &.{},
+    slicing: Slicing = .{},
 
     /// The sheet of material `material`; null: not said.
     pub fn stockOf(p: Plan, material: ObjectId) ?Stock {

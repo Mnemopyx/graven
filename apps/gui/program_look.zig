@@ -69,6 +69,7 @@ fn featureColour(f: Feature) dvui.Color {
         .bridge => .{ .r = 0x4f, .g = 0x9e, .b = 0xe8 },
         .support => .{ .r = 0x3c, .g = 0xb3, .b = 0x6c },
         .skirt => .{ .r = 0x2f, .g = 0xb5, .b = 0xa8 },
+        .purge => .{ .r = 0x8a, .g = 0x7c, .b = 0x6a },
         .other => .{ .r = 0xc8, .g = 0xc8, .b = 0xc8 },
         .none => .{ .r = 0xe0, .g = 0x9a, .b = 0x3c },
     };

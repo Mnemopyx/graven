@@ -306,6 +306,14 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .link_libc = true,
     });
+    // Slicers (Bambu Studio, OrcaSlicer) found, the user's profiles read
+    // from them, and a plate sliced by their command line.
+    const slicer = b.addModule("graven_slicer", .{
+        .root_source_file = b.path("lib/slicer/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "graven_platform", .module = platform }},
+    });
     b.step("castle", "Build castle: AssemblyScript at a prompt, compiled, or served to editors (zig-out/bin/castle)")
         .dependOn(&b.addInstallArtifact(castle_dep.artifact("castle"), .{}).step);
 
@@ -437,6 +445,7 @@ pub fn build(b: *std.Build) void {
                         .{ .name = "graven_keys", .module = keys },
                         .{ .name = "graven_ui", .module = ui_mod },
                         .{ .name = "graven_jobs", .module = jobs },
+                        .{ .name = "graven_slicer", .module = slicer },
                         .{ .name = "graven_tools", .module = tools },
                         .{ .name = "graven_core", .module = core },
                     },
@@ -486,6 +495,7 @@ pub fn build(b: *std.Build) void {
                     .{ .name = "graven_keys", .module = keys },
                     .{ .name = "graven_ui", .module = ui_mod },
                     .{ .name = "graven_jobs", .module = jobs },
+                    .{ .name = "graven_slicer", .module = slicer },
                     .{ .name = "graven_tools", .module = tools },
                     .{ .name = "graven_core", .module = core },
                 },
@@ -523,7 +533,7 @@ pub fn build(b: *std.Build) void {
     const test_filter = b.option([]const u8, "test-filter", "Run only the library tests whose names contain this");
     const filters: []const []const u8 = if (test_filter) |f| b.dupeStrings(&.{f}) else &.{};
     // (zparades' own tests are in its repository.)
-    for ([_]*std.Build.Module{ geom, font, core, colour, sheet, ui_mod, format, format_mods.csv, format_mods.rtf, format_mods.toml, format_mods.svg, format_mods.stl, format_mods.threemf, format_mods.gerber, format_mods.native, format_mods.zip, format_mods.xlsx, format_mods.image, format_mods.gcode, layout, config, fontsearch, richtext, fonts_local, fonts_folders, glyphic, platform }) |mod| {
+    for ([_]*std.Build.Module{ geom, font, core, colour, sheet, ui_mod, format, format_mods.csv, format_mods.rtf, format_mods.toml, format_mods.svg, format_mods.stl, format_mods.threemf, format_mods.gerber, format_mods.native, format_mods.zip, format_mods.xlsx, format_mods.image, format_mods.gcode, layout, config, fontsearch, richtext, fonts_local, fonts_folders, glyphic, platform, slicer }) |mod| {
         test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .filters = filters, .root_module = mod })).step);
     }
     // Jobs: lanes, that nothing else starts threads (it reads the sources,

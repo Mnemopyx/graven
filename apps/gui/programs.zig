@@ -404,10 +404,42 @@ pub var plays: [docviews.max_views]Play = @splat(.{});
 /// Views fitted to their programs (when the plan has nothing built).
 pub var fitted: [docviews.max_views]bool = @splat(false);
 
-/// The first of plan `plan_id`'s programs (the one its view plays).
+/// The last of plan `plan_id`'s programs (the one its view plays).
 pub fn programOfPlan(plan_id: ObjectId) ?usize {
-    for (doc.state.model.machine_programs.items, 0..) |mp, k| if (refId(mp.plan) == plan_id) return k;
+    const all = doc.state.model.machine_programs.items;
+    var k = all.len;
+    while (k > 0) {
+        k -= 1;
+        if (refId(all[k].plan) == plan_id) return k;
+    }
     return null;
+}
+
+/// What a slicer run from here made (`slicing.zig`), its origin in the plan.
+pub const Sliced = struct { bytes: []const u8, dialect: gcode.Dialect, at: geom.Point };
+
+/// `s` as plan `plan_id`'s program, in place of the one sliced before (it
+/// has no file of its own), and shown in the plan's 3D view.
+pub fn takeSliced(plan_id: ObjectId, s: Sliced) !void {
+    const m = &doc.state.model;
+    const plan = m.plans.items[m.planIndex(plan_id) orelse return error.NoPlan].*;
+    const key = app.mergeKey(.{ "sliced", plan_id, m.revision });
+    const i = for (m.machine_programs.items, 0..) |mp, k| {
+        if (refId(mp.plan) == plan_id and mp.path.len == 0) break k;
+    } else new: {
+        var nb: [64]u8 = undefined;
+        var nbuf: [64]u8 = undefined;
+        const name = std.fmt.bufPrint(&nb, "{s} sliced", .{plan.name[0..@min(plan.name.len, 40)]}) catch "Sliced";
+        break :new try app.actM(key, .addMachineProgram, .{ identifier(&nbuf, name), "", s.bytes, s.dialect, plan_id });
+    };
+    var mp = m.machine_programs.items[i].*;
+    mp.data = s.bytes;
+    mp.sha256 = "";
+    mp.dialect = s.dialect;
+    mp.at = .of(.{ s.at.x, s.at.y, 0 }, layout.units.mm);
+    try app.actM(key, .setMachineProgram, .{ mp.id, mp });
+    if (centre_pending == mp.id) centre_pending = null;
+    showIn3d(plan_id);
 }
 
 /// The bounds of plan `plan_id`'s programs where they sit, mm.
@@ -765,9 +797,9 @@ pub fn properties(i: usize) void {
         next.name = v;
         changed = true;
     }
-    app.propText("File", "{s}", .{mp.path}, 2);
+    app.propText("File", "{s}", .{if (mp.path.len > 0) mp.path else i18n.text("none: sliced from its plan")}, 2);
     {
-        const names = [_][]const u8{ gcode.Dialect.marlin.label(), gcode.Dialect.klipper.label(), gcode.Dialect.grbl.label() };
+        const names = [_][]const u8{ gcode.Dialect.marlin.label(), gcode.Dialect.klipper.label(), gcode.Dialect.grbl.label(), gcode.Dialect.bambu.label() };
         if (app.choiceRow("Dialect", &names, @backingInt(mp.dialect), 3)) |k| {
             next.dialect = @fromBackingInt(@intCast(k));
             changed = true;

@@ -105,6 +105,7 @@ pub fn panel3mf(a: Allocator, m: *const model.Model, panel: usize, placed: *cons
 /// outlines, their heights and colours, and what its files say of it. Its
 /// 3MF and STEP need nothing else.
 pub const Print = struct {
+    panel: model.ObjectId = .none,
     /// The part's full name.
     name: []const u8,
     /// Its files' name without an extension (".3mf", ".step").
@@ -143,6 +144,53 @@ pub const Print = struct {
     }
 };
 
+/// What one bed prints, put together for a slicer (`threemf.packageFilaments`):
+/// its parts and generated objects, each where it stands.
+pub const Plate = struct {
+    a: Allocator,
+    parts: std.ArrayList(threemf.Part) = .empty,
+    names: std.ArrayList([]const u8) = .empty,
+    /// Its colours, by name, in the order met: a filament each.
+    colours: std.ArrayList(model.FabColour) = .empty,
+    square: bool = false,
+
+    /// Print `p`, its part's frame at `at` on the bed, mm.
+    pub fn addPrint(pl: *Plate, p: Print, at: geom.Point, rounder: ?Rounder) !void {
+        const ms = try meshes(pl.a, p.steps orelse return error.NoSteps, p.rounds, p.stair, p.tolerance, .bottom, rounder);
+        pl.square = pl.square or ms.square;
+        try pl.add(p.name, ms.parts, at);
+    }
+
+    /// Generated object `o`, its frame at `at`.
+    pub fn addObject(pl: *Plate, o: PrintedMesh, at: geom.Point) !void {
+        try pl.add(o.name, try objectParts(pl.a, o), at);
+    }
+
+    fn add(pl: *Plate, name: []const u8, ps: []const threemf.Part, at: geom.Point) !void {
+        const first: u32 = @intCast(pl.names.items.len);
+        var count: u32 = 0;
+        for (ps) |p| {
+            count = @max(count, p.piece + 1);
+            const vs = try pl.a.alloc([3]f64, p.mesh.vertices.len);
+            for (vs, p.mesh.vertices) |*d, v| d.* = .{ v[0] + at.x, v[1] + at.y, v[2] };
+            var q = p;
+            q.mesh.vertices = vs;
+            q.piece = first + p.piece;
+            try pl.parts.append(pl.a, q);
+            for (pl.colours.items) |c| {
+                if (std.mem.eql(u8, c.name, p.colour)) break;
+            } else try pl.colours.append(pl.a, .{ .name = p.colour, .color = p.color });
+        }
+        for (0..count) |k| try pl.names.append(pl.a, if (count == 1) name else try std.fmt.allocPrint(pl.a, "{s} {d}", .{ name, k + 1 }));
+    }
+
+    pub fn threeMf(pl: *Plate, name: []const u8) ![]u8 {
+        const colours = try pl.a.alloc([]const u8, pl.colours.items.len);
+        for (colours, pl.colours.items) |*d, c| d.* = c.name;
+        return threemf.packageFilaments(pl.a, name, pl.parts.items, pl.names.items, colours);
+    }
+};
+
 /// Which of plan `mp`'s operations print part `panel`; null when none does.
 pub fn printing(a: Allocator, m: *const model.Model, mp: manufacture.Plan, panel: model.ObjectId) Allocator.Error!?[]const bool {
     const on = try a.alloc(bool, mp.operations.len);
@@ -166,6 +214,7 @@ fn printOf(a: Allocator, m: *const model.Model, mp: manufacture.Plan, panel: usi
     const stands: ?fab.Standing = fab.standing(a, m, mp, on, panel, placed, faces) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory else null;
     const made: ?[]const fab.Step = fab.madeBy(a, m, mp, on, panel, placed, faces) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory else null;
     return .{
+        .panel = pn.id,
         .name = m.nameOf(pn),
         .stem = try safe(a, m.nameOf(pn)),
         // (As it stands on the bed.)
@@ -346,10 +395,10 @@ pub fn boardParts(a: Allocator, pn: model.Face, wrap: f64, map: ?geom.Affine) Al
     const x1 = pn.wMm() + w;
     const y1 = pn.hMm() + w;
     const outline = try a.dupe(geom.Point, &.{
-        .{ .x = x0 + k, .y = y0 },         .{ .x = x1 - k, .y = y0 },
-        .{ .x = x1, .y = y0 + k },         .{ .x = x1, .y = y1 - k },
-        .{ .x = x1 - k, .y = y1 },         .{ .x = x0 + k, .y = y1 },
-        .{ .x = x0, .y = y1 - k },         .{ .x = x0, .y = y0 + k },
+        .{ .x = x0 + k, .y = y0 }, .{ .x = x1 - k, .y = y0 },
+        .{ .x = x1, .y = y0 + k }, .{ .x = x1, .y = y1 - k },
+        .{ .x = x1 - k, .y = y1 }, .{ .x = x0 + k, .y = y1 },
+        .{ .x = x0, .y = y1 - k }, .{ .x = x0, .y = y0 + k },
     });
     var page: geom.Box = .{ .x0 = x0, .y0 = y0, .x1 = x1, .y1 = y1 };
     if (map) |mx| {
@@ -1101,6 +1150,15 @@ pub const PrintedMesh = struct {
 
 /// `o` as 3MF, standing as it is printed, a mesh a colour.
 pub fn objectFile(a: Allocator, o: PrintedMesh, meta: threemf.Meta) !File {
+    return .{
+        .name = try std.fmt.allocPrint(a, "{d} {s}.3mf", .{ o.op + 1, try safe(a, o.name) }),
+        .data = try threemf.packageMeta(a, o.name, try objectParts(a, o), meta),
+        .op = o.op,
+    };
+}
+
+/// `o`'s meshes, one a colour, standing as it is printed.
+fn objectParts(a: Allocator, o: PrintedMesh) ![]const threemf.Part {
     const pos = try fab.Standing.ofMesh(o.mesh.pos, o.bed).points(a, o.mesh.pos);
     var colours: std.ArrayList(model.FabColour) = .empty;
     var tris: std.ArrayList(std.ArrayList(u32)) = .empty;
@@ -1125,11 +1183,7 @@ pub fn objectFile(a: Allocator, o: PrintedMesh, meta: threemf.Meta) !File {
         }
         p.* = .{ .name = o.name, .colour = c.name, .color = c.color, .mesh = try threemf.weld(a, xyz, own, 1e-4) };
     }
-    return .{
-        .name = try std.fmt.allocPrint(a, "{d} {s}.3mf", .{ o.op + 1, try safe(a, o.name) }),
-        .data = try threemf.packageMeta(a, o.name, parts, meta),
-        .op = o.op,
-    };
+    return parts;
 }
 
 test "a generated object as 3MF stands on the side it is printed on" {
@@ -1157,6 +1211,16 @@ test "a generated object as 3MF stands on the side it is printed on" {
             if (@abs(p[0] - tip[0]) + @abs(p[1] - tip[1]) + @abs(p[2] - tip[2]) < 1e-3) break true;
         } else false;
         try std.testing.expect(there);
+        // The same on a plate, where it is put.
+        var pl: Plate = .{ .a = a };
+        try pl.addObject(o, .{ .x = 100, .y = 50 });
+        try pl.addObject(o, .{ .x = 200, .y = 50 });
+        try std.testing.expectEqual(1, pl.colours.items.len);
+        try std.testing.expectEqual(1, pl.parts.items[1].piece);
+        const on = (try @import("meshfile.zig").read3mf(a, try pl.threeMf("Bed"))).bounds();
+        try std.testing.expectApproxEqAbs(101, on.lo[0], 1e-4);
+        try std.testing.expectApproxEqAbs(211, on.hi[0], 1e-4);
+        try std.testing.expectApproxEqAbs(52, on.lo[1], 1e-4);
         // Still wound outwards.
         const vs = try a.alloc([3]f64, back.pos.len);
         for (vs, back.pos) |*d, p| d.* = .{ p[0], p[1], p[2] };

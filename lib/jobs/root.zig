@@ -167,6 +167,38 @@ pub const Task = struct {
         try t.check();
     }
 
+    /// What another program said, and how it ended.
+    pub const Ran = struct { ok: bool, said: []const u8 };
+
+    /// Runs another program to its end and gives what it said (its output,
+    /// then its errors, each its last `said_max` bytes, in `a`). Told to
+    /// stop, it ends the program and does not wait for it. No drain.
+    pub fn program(t: *Task, a: Allocator, comptime waiting: [:0]const u8, argv: []const []const u8, cwd: ?[]const u8) !Ran {
+        const gpa = t.host.gpa;
+        const io = t.host.io;
+        const said_max = 16 << 10;
+        try t.at(waiting);
+        var child = try std.process.spawn(io, .{ .argv = argv, .cwd = if (cwd) |c| .{ .path = c } else .inherit, .stdin = .ignore, .stdout = .pipe, .stderr = .pipe, .create_no_window = true });
+        defer child.kill(io);
+        var buffer: std.Io.File.MultiReader.Buffer(2) = undefined;
+        var both: std.Io.File.MultiReader = undefined;
+        both.init(gpa, io, buffer.toStreams(), &.{ child.stdout.?, child.stderr.? });
+        defer both.deinit();
+        while (true) {
+            both.fill(64, .{ .duration = .{ .clock = .awake, .raw = .fromMilliseconds(100) } }) catch |err| switch (err) {
+                error.EndOfStream => break,
+                error.Timeout => {},
+                else => |e| return e,
+            };
+            try t.back();
+        }
+        const term = try child.wait(io);
+        try t.back();
+        const out = both.reader(0).buffered();
+        const err = both.reader(1).buffered();
+        return .{ .ok = term.success(), .said = try std.mem.concat(a, u8, &.{ out[out.len -| said_max..], err[err.len -| said_max..] }) };
+    }
+
     /// `asked` for a library's own hook (zparades' `Stop`:
     /// `.{ .ctx = task, .asked = jobs.Task.hook }`).
     pub fn hook(ctx: *anyopaque) bool {

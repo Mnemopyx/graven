@@ -193,6 +193,93 @@ pub fn workFolder(a: Allocator) ![]u8 {
     return appFile(a, .state, "work");
 }
 
+/// Another application Graven works with, as each system names it.
+pub const App = struct {
+    /// Its commands, on a path like Linux's.
+    commands: []const []const u8,
+    /// Its Flatpak's id.
+    flatpak: []const u8,
+    /// What its AppImages' names begin with.
+    appimages: []const []const u8,
+    /// Its executables under a Program Files folder.
+    windows: []const []const u8,
+    /// Its executables under an Applications folder.
+    macos: []const []const u8,
+};
+
+pub const FoundApp = struct {
+    /// What starts it, its own arguments to follow.
+    argv: []const []const u8,
+    /// The folder its settings' folder is in.
+    config: []const u8,
+    /// It runs in a sandbox that sees only folders it is given (`argv`
+    /// is `flatpak`'s, the id last).
+    flatpak: bool = false,
+};
+
+/// `app` on this machine: installed the system's way, else as a Flatpak,
+/// else as an AppImage where people keep them; null when it is not there.
+/// `chosen`: the program the user named instead.
+pub fn findApp(io: std.Io, a: Allocator, app: App, chosen: ?[]const u8) !?FoundApp {
+    const cwd = std.Io.Dir.cwd();
+    const there = struct {
+        fn f(i: std.Io, path: []const u8) bool {
+            std.Io.Dir.cwd().access(i, path, .{}) catch return false;
+            return true;
+        }
+    }.f;
+    const config = try othersConfig(a);
+    if (chosen) |c| return if (there(io, c)) .{ .argv = try a.dupe([]const u8, &.{c}), .config = config } else null;
+    if (is_windows) {
+        for ([_][*:0]const u8{ "ProgramFiles", "ProgramW6432", "ProgramFiles(x86)", "LOCALAPPDATA" }) |v| for (app.windows) |w| {
+            const path = try std.fs.path.join(a, &.{ env(v) orelse continue, w });
+            if (there(io, path)) return .{ .argv = try a.dupe([]const u8, &.{path}), .config = config };
+        };
+        return null;
+    }
+    const h = home() orelse "";
+    if (is_macos) {
+        for ([_][]const u8{ "/", h }) |root| for (app.macos) |x| {
+            const path = try std.fs.path.join(a, &.{ root, "Applications", x });
+            if (there(io, path)) return .{ .argv = try a.dupe([]const u8, &.{path}), .config = config };
+        };
+        return null;
+    }
+    var dirs = std.mem.tokenizeScalar(u8, env("PATH") orelse "", ':');
+    while (dirs.next()) |d| for (app.commands) |c| {
+        const path = try std.fs.path.join(a, &.{ d, c });
+        if (there(io, path)) return .{ .argv = try a.dupe([]const u8, &.{path}), .config = config };
+    };
+    for ([_][]const u8{ "/var/lib/flatpak", try std.fs.path.join(a, &.{ h, ".local/share/flatpak" }) }) |root| {
+        if (!there(io, try std.fs.path.join(a, &.{ root, "app", app.flatpak, "current" }))) continue;
+        return .{
+            .argv = try a.dupe([]const u8, &.{ "flatpak", "run", "--die-with-parent", app.flatpak }),
+            .config = try std.fs.path.join(a, &.{ h, ".var/app", app.flatpak, "config" }),
+            .flatpak = true,
+        };
+    }
+    for ([_][]const u8{ "Applications", "AppImages", ".local/bin", "bin", "Downloads", "Desktop" }) |d| {
+        const path = try std.fs.path.join(a, &.{ h, d });
+        var dir = cwd.openDir(io, path, .{ .iterate = true }) catch continue;
+        defer dir.close(io);
+        var it = dir.iterate();
+        while (it.next(io) catch null) |e| {
+            if (!std.ascii.endsWithIgnoreCase(e.name, ".appimage")) continue;
+            for (app.appimages) |x| if (std.ascii.startsWithIgnoreCase(e.name, x))
+                return .{ .argv = try a.dupe([]const u8, &.{try std.fs.path.join(a, &.{ path, e.name })}), .config = config };
+        }
+    }
+    return null;
+}
+
+/// Where other applications keep their folders of settings.
+pub fn othersConfig(a: Allocator) ![]const u8 {
+    if (is_windows) return a.dupe(u8, env("APPDATA") orelse return error.NoHome);
+    if (is_macos) return std.fs.path.join(a, &.{ home() orelse return error.NoHome, "Library", "Application Support" });
+    if (env("XDG_CONFIG_HOME")) |x| return a.dupe(u8, x);
+    return std.fs.path.join(a, &.{ home() orelse return error.NoHome, ".config" });
+}
+
 /// What kind of storage a folder is on.
 pub const Storage = enum {
     /// A disk of this machine's.

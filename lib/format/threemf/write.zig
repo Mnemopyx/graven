@@ -687,6 +687,40 @@ pub fn packageNamedMeta(a: Allocator, name: []const u8, ps: []const Part, piece_
     });
 }
 
+/// The same for a slicer's command line: with `Metadata/model_settings.config`,
+/// where Bambu Studio and OrcaSlicer read which filament each mesh is
+/// printed in (they pass over 3MF's own colours there): the `n`th colour, in
+/// the order of `colours`, by the `n`th filament.
+pub fn packageFilaments(a: Allocator, name: []const u8, ps: []const Part, piece_names: []const []const u8, colours: []const []const u8) ![]u8 {
+    var out: std.Io.Writer.Allocating = .init(a);
+    const w = &out.writer;
+    try w.writeAll("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<config>\n");
+    var count: u32 = 0;
+    for (ps) |p| count = @max(count, p.piece + 1);
+    for (0..count) |k| {
+        // (Numbered as `modelXml` numbers them.)
+        try w.print("<object id=\"{d}\">\n<metadata key=\"name\" value=\"", .{ps.len + 2 + k});
+        try xmlText(w, if (k < piece_names.len) piece_names[k] else name);
+        try w.writeAll("\"/>\n<metadata key=\"extruder\" value=\"1\"/>\n");
+        for (ps, 0..) |p, i| if (p.piece == k) {
+            const n = for (colours, 1..) |c, n| {
+                if (std.mem.eql(u8, c, p.colour)) break n;
+            } else 1;
+            try w.print("<part id=\"{d}\" subtype=\"normal_part\">\n<metadata key=\"name\" value=\"", .{i + 2});
+            try xmlText(w, p.name);
+            try w.print("\"/>\n<metadata key=\"extruder\" value=\"{d}\"/>\n</part>\n", .{n});
+        };
+        try w.writeAll("</object>\n");
+    }
+    try w.writeAll("</config>\n");
+    return zip.write(a, &.{
+        .{ .name = "[Content_Types].xml", .data = content_types, .deflate = false },
+        .{ .name = "_rels/.rels", .data = rels, .deflate = false },
+        .{ .name = "3D/3dmodel.model", .data = try modelXml(a, name, ps, piece_names, .{}), .deflate = false },
+        .{ .name = "Metadata/model_settings.config", .data = out.written(), .deflate = false },
+    });
+}
+
 const content_types =
     \\<?xml version="1.0" encoding="UTF-8"?>
     \\<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>

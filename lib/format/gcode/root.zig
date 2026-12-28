@@ -1,6 +1,6 @@
 //! G-code: machine programs read for simulated manufacturing (Mnemopyx,
 //! 2026-12-20; plan "G-code import and simulated manufacturing"). An FDM
-//! printer's program (Marlin, Klipper, and the slicers writing for them:
+//! printer's program (Marlin, Klipper, Bambu Lab's, and the slicers writing for them:
 //! PrusaSlicer, OrcaSlicer, Bambu Studio, Cura) or a laser's (GRBL 1.1,
 //! as LightBurn writes it) becomes the moves it makes: flat arrays, one
 //! row a move, with what each move does (travels, extrudes, burns), its
@@ -28,7 +28,7 @@ pub const measures = @import("measures.zig");
 pub const info: core.FormatInfo = .{
     .id = "gcode",
     .name = "G-code",
-    .description = "Machine programs for FDM printers (Marlin, Klipper) and lasers (GRBL), read as moves to simulate; never written.",
+    .description = "Machine programs for FDM printers (Marlin, Klipper, Bambu Lab) and lasers (GRBL), read as moves to simulate; never written.",
     .extensions = &.{ ".gcode", ".gco", ".g", ".nc", ".gc" },
     .media_type = "text/x-gcode",
     .reads = true,
@@ -40,12 +40,15 @@ pub const Dialect = enum(u8) {
     marlin,
     klipper,
     grbl,
+    /// Marlin's moves, and Bambu Lab's own commands for its printers.
+    bambu,
 
     pub fn label(d: Dialect) []const u8 {
         return switch (d) {
-            .marlin => "Marlin (and Prusa, Bambu)",
+            .marlin => "Marlin (and Prusa)",
             .klipper => "Klipper",
             .grbl => "GRBL (lasers)",
+            .bambu => "Bambu Lab",
         };
     }
 
@@ -82,6 +85,9 @@ pub const Feature = enum(u8) {
     bridge,
     support,
     skirt,
+    /// Laid beside what is made to get the nozzle ready: the printer's own
+    /// start (Bambu Lab's purge line), a prime or wipe tower.
+    purge,
     other,
 
     pub fn label(f: Feature) []const u8 {
@@ -96,6 +102,7 @@ pub const Feature = enum(u8) {
             .bridge => "Bridge",
             .support => "Support",
             .skirt => "Skirt and brim",
+            .purge => "Purge",
             .other => "Other",
         };
     }
@@ -109,6 +116,7 @@ pub const Feature = enum(u8) {
                 return false;
             }
         };
+        if (S.has(n, "custom") or S.has(n, "tower")) return .purge;
         if (S.has(n, "support")) return .support;
         if (S.has(n, "skirt") or S.has(n, "brim")) return .skirt;
         if (S.has(n, "bridge")) return .bridge;
@@ -151,6 +159,9 @@ pub const Program = struct {
     slicer_seconds: ?f64 = null,
     /// The bed it was made for, when it says.
     bed: ?Bed = null,
+    /// Where its first tool lays from where the moves say, mm: the slicer
+    /// took this off them (`extruder_offset`; Bambu Lab's printers: 0, 2).
+    nozzle: [2]f32 = .{ 0, 0 },
     /// Which slicer or program wrote it, when it says.
     producer: []const u8 = "",
     /// The square corner velocity / junction deviation the firmware
@@ -165,14 +176,14 @@ pub const Program = struct {
         return p.kind.len;
     }
 
-    /// The bounds of the moves that make something (extrude, burn), else
-    /// of all; `.{min, max}`.
+    /// The bounds of the moves that make something (extrude but for a purge,
+    /// burn), else of all; `.{min, max}`.
     pub fn bounds(p: Program) [2][3]f32 {
         var lo: [3]f32 = @splat(std.math.inf(f32));
         var hi: [3]f32 = @splat(-std.math.inf(f32));
         var any = false;
         for (p.kind, 0..) |k, i| {
-            if (k != .extrude and k != .burn) continue;
+            if (k != .extrude and k != .burn or p.feature[i] == .purge) continue;
             any = true;
             for (0..3) |c| {
                 lo[c] = @min(lo[c], p.pos[i][c], p.pos[i + 1][c]);
@@ -278,6 +289,7 @@ pub fn detect(text: []const u8) Dialect {
         }
     }.f;
     if (has(text, "gcode_flavor = klipper") or has(text, ";FLAVOR:Klipper") or has(text, "SET_VELOCITY_LIMIT") or has(text, "EXCLUDE_OBJECT_DEFINE")) return .klipper;
+    if (has(text, "M1002 gcode_claim_action") or has(text, "printer_model = Bambu Lab")) return .bambu;
     if (has(text, "LightBurn") or has(text, "GRBL") or has(text, "Grbl")) return .grbl;
     // A laser program turns a spindle (laser) on and never extrudes.
     var lasers = false;
@@ -352,6 +364,7 @@ pub fn read(a: Allocator, text: []const u8, options: Options, diag: *Diag) Error
         .layers = r.layers.items,
         .slicer_seconds = r.slicer_seconds,
         .bed = r.bed,
+        .nozzle = r.nozzle,
         .producer = r.producer,
         .corner = r.corner,
         .lines = n,
@@ -401,6 +414,7 @@ const Reader = struct {
     corner: plan.Corner = .{ .junction_deviation = 0.013 },
     slicer_seconds: ?f64 = null,
     bed: ?Bed = null,
+    nozzle: [2]f32 = .{ 0, 0 },
     producer: []const u8 = "",
 
     /// Settings stated anywhere in the file (slicers write theirs at the
@@ -416,6 +430,9 @@ const Reader = struct {
             if (valueAfter(c, "TIME:")) |v| r.slicer_seconds = std.fmt.parseFloat(f64, v) catch r.slicer_seconds;
             if (valueAfter(c, "estimated printing time (normal mode) =")) |v| r.slicer_seconds = durationOf(v) orelse r.slicer_seconds;
             if (std.mem.indexOf(u8, c, "total estimated time:")) |at| r.slicer_seconds = durationOf(c[at + "total estimated time:".len ..]) orelse r.slicer_seconds;
+            if (valueAfter(c, "extruder_offset =")) |v| if (cornerOf(v[0 .. std.mem.indexOfScalar(u8, v, ',') orelse v.len])) |q| {
+                r.nozzle = q;
+            };
             for ([_][]const u8{ "bed_shape =", "printable_area =" }) |k_| if (valueAfter(c, k_)) |v| if (bedOf(v)) |b| {
                 r.bed = .{ .lo = b.lo, .hi = b.hi, .high = if (r.bed) |was| was.high else 0 };
             };
@@ -450,6 +467,7 @@ const Reader = struct {
         }
         if (std.mem.indexOfScalar(u8, l, '*')) |k| l = std.mem.trimEnd(u8, l[0..k], " \t");
         if (l.len == 0) return;
+        if (r.dialect == .bambu and bambuOnly(l)) return;
         // GRBL's system commands ($H, $X, $J=…) and status queries.
         if (l[0] == '$' or l[0] == '?' or l[0] == '~' or l[0] == '!') {
             if (r.dialect == .grbl) return;
@@ -462,6 +480,35 @@ const Reader = struct {
         // or T word, then its parameters. GRBL also allows parameter-only
         // lines (a modal G1 continuing).
         try r.command(l, n);
+    }
+
+    /// Whether `l` is one of Bambu Lab's own commands, none of which lays
+    /// anything: what its printers report, check and calibrate, its filament
+    /// changer's steps (`T255` and the like among them), wiping. They come
+    /// with words that are not numbers ("M620 S0A"), so they are known by
+    /// their first alone. The commands are those of the start, end and
+    /// change G-code in Bambu Studio 2.9's own profiles.
+    fn bambuOnly(l: []const u8) bool {
+        if (std.mem.startsWith(u8, l, "SYNC ")) return true;
+        var k: usize = 1;
+        while (k < l.len and std.ascii.isDigit(l[k])) k += 1;
+        const code = std.fmt.parseInt(u32, l[1..k], 10) catch return false;
+        const variant = k < l.len and l[k] == '.';
+        const ms = [_]u32{
+            142,  145,  211,  290,  480, 481, 562,  620,  621,  622,  623,  624,  625,  628,  629,  630,  639,  640,  641,
+            650,  651,  710,  900,  901, 960, 963,  964,  969,  970,  971,  972,  973,  974,  975,  976,  977,  980,  981,
+            982,  983,  984,  985,  991, 993, 1001, 1002, 1003, 1004, 1006, 1007, 1009, 1010, 1012, 1015, 1026, 1028, 1030,
+            1040, 9711, 9714, 9833,
+        };
+        const gs = [_]u32{ 29, 34, 37, 39, 130, 150, 151, 380, 381, 383, 387, 389, 390, 392, 2814, 3811 };
+        return switch (l[0]) {
+            // (M73.2, M201.2 and M204.2 set what M73, M201 and M204 do not.)
+            'M' => variant and (code == 73 or code == 201 or code == 204) or std.mem.indexOfScalar(u32, &ms, code) != null,
+            'G' => variant and code == 28 or std.mem.indexOfScalar(u32, &gs, code) != null,
+            // The filaments that are not one: none, the external spool.
+            'T' => code > 31,
+            else => false,
+        };
     }
 
     fn comment(r: *Reader, c: []const u8) void {
@@ -662,19 +709,18 @@ const Reader = struct {
             else => {
                 // Known with no effect on the made geometry.
                 const known = [_]i32{
-                    0,     10,    20,    300,   60,   70,   80,   90,   170,  180,  840,  1040, 1050,
-                    1060,  1070,  1090,  1100,  1140, 1150, 1170, 1180, 1190, 1200, 1210, 1260, 1270,
-                    1400,  1410,  1490,  1500,  1550, 1630, 1640, 1900, 1910, 2000, 2100, 2110, 2120,
-                    2180,  2200,  2210,  2300,  2400, 2500, 2800, 2900, 3000, 3010, 3020, 3030, 3040,
-                    3500,  3510,  3550,  3800,  4000, 4050, 4060, 4070, 4100, 4120, 4130, 4200, 4210,
-                    4280,  4860,  5000,  5010,  5020, 5030, 5040, 5400, 5550, 5690, 5720, 5730, 5750,
-                    5930,  6000,  6010,  6020,  6030, 6040, 6200, 6210, 6220, 6230, 6240, 6250, 6300,
-                    6400,  6500,  6510,  7010,  8500, 8510, 8600, 8610, 8620, 8621, 8622, 8623, 8624,
-                    8625,  8626,  8627,  8628,  8629, 8700, 8710, 8760, 8770, 8780, 8900, 9000, 9010,
-                    9060,  9070,  9120,  9130,  9140, 9150, 9160, 9170, 9190, 9280, 9500, 9600, 9690,
-                    9700,  9710,  9720,  9730,  9740, 9750, 9760, 9810, 9820, 9830, 9910, 9970, 9980,
-                    10020, 10030, 10060, 10070, 1000, 1080, 1130, 1160, 3600, 4500, 4510, 9820, 9220,
-                    9230,  6800,  2010,  9810,  1920, 1550, 1490, 5100,
+                    0,    10,   20,   300,  60,    70,    80,    90,    170,  180,  730,  840,  1040, 1050,
+                    1060, 1070, 1090, 1100, 1140,  1150,  1170,  1180,  1190, 1200, 1210, 1260, 1270, 1400,
+                    1410, 1490, 1500, 1550, 1630,  1640,  1900,  1910,  2000, 2100, 2110, 2120, 2180, 2200,
+                    2210, 2300, 2400, 2500, 2800,  2900,  3000,  3010,  3020, 3030, 3040, 3500, 3510, 3550,
+                    3800, 4000, 4050, 4060, 4070,  4100,  4120,  4130,  4200, 4210, 4280, 4860, 5000, 5010,
+                    5020, 5030, 5040, 5400, 5550,  5690,  5720,  5730,  5750, 5930, 6000, 6010, 6020, 6030,
+                    6040, 6200, 6210, 6220, 6230,  6240,  6250,  6300,  6400, 6500, 6510, 7010, 8500, 8510,
+                    8600, 8610, 8620, 8621, 8622,  8623,  8624,  8625,  8626, 8627, 8628, 8629, 8700, 8710,
+                    8760, 8770, 8780, 8900, 9000,  9010,  9060,  9070,  9120, 9130, 9140, 9150, 9160, 9170,
+                    9190, 9280, 9500, 9600, 9690,  9700,  9710,  9720,  9730, 9740, 9750, 9760, 9810, 9820,
+                    9830, 9910, 9970, 9980, 10020, 10030, 10060, 10070, 1000, 1080, 1130, 1160, 3600, 4500,
+                    4510, 9820, 9220, 9230, 6800,  2010,  9810,  1920,  1550, 1490, 5100,
                 };
                 for (known) |k| if (k == mi) return;
                 // Prusa's M862.x checks.
@@ -1001,19 +1047,65 @@ test "Klipper: extended commands known, velocity limits followed" {
 }
 
 /// A bed's box from its outline, "0x0,220x0,220x220,0x220".
+/// "128x2.5": 128, 2.5.
+fn cornerOf(text: []const u8) ?[2]f32 {
+    const t = std.mem.trim(u8, text, " ");
+    const cut = std.mem.indexOfScalar(u8, t, 'x') orelse return null;
+    return .{ std.fmt.parseFloat(f32, t[0..cut]) catch return null, std.fmt.parseFloat(f32, t[cut + 1 ..]) catch return null };
+}
+
 fn bedOf(text: []const u8) ?Bed {
     var b: Bed = .{ .lo = @splat(std.math.inf(f32)), .hi = @splat(-std.math.inf(f32)) };
     var it = std.mem.splitScalar(u8, text, ',');
     while (it.next()) |corner| {
-        const t = std.mem.trim(u8, corner, " ");
-        const cut = std.mem.indexOfScalar(u8, t, 'x') orelse return null;
-        const q = [2]f32{ std.fmt.parseFloat(f32, t[0..cut]) catch return null, std.fmt.parseFloat(f32, t[cut + 1 ..]) catch return null };
+        const q = cornerOf(corner) orelse return null;
         for (0..2) |k| {
             b.lo[k] = @min(b.lo[k], q[k]);
             b.hi[k] = @max(b.hi[k], q[k]);
         }
     }
     return if (b.hi[0] > b.lo[0] and b.hi[1] > b.lo[1]) b else null;
+}
+
+test "Bambu Lab's own commands are passed over, its moves followed" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const text =
+        \\; BambuStudio 02.09.02.65
+        \\M73.2 R1.0
+        \\M1002 gcode_claim_action : 2
+        \\G29.1 Z0
+        \\M620 S0A
+        \\T0
+        \\G150.3
+        \\T1000
+        \\M621 S0A
+        \\M622 J1
+        \\G380 S2 Z30 F300
+        \\M623
+        \\; extruder_offset = 0x2,1x3
+        \\M83
+        \\; FEATURE: Custom
+        \\G1 X10 Y10 Z0.2 F6000
+        \\G1 X20 E1
+        \\; FEATURE: Outer wall
+        \\M620 S255
+        \\T255
+        \\M621 S255
+        \\G1 X30 E1
+    ;
+    var d: Diag = .{};
+    try std.testing.expectEqual(Dialect.bambu, detect(text));
+    const p = try read(arena.allocator(), text, .{}, &d);
+    try std.testing.expectEqual(3, p.count());
+    try std.testing.expectEqual([2]f32{ 0, 2 }, p.nozzle);
+    // (The purge is no part of what is made.)
+    try std.testing.expectEqual(@as(f32, 20), p.bounds()[0][0]);
+    try std.testing.expectEqual(1, p.tools_used);
+    try std.testing.expectEqual(@as(f32, 0.2), p.pos[3][2]);
+    try std.testing.expectError(error.Unsupported, read(arena.allocator(), "M83\nM1999\n", .{ .dialect = .bambu }, &d));
+    // Another maker's printer knows none of them.
+    try std.testing.expectError(error.Unsupported, read(arena.allocator(), text, .{ .dialect = .marlin }, &d));
 }
 
 test "a slicer's bed" {

@@ -66,7 +66,7 @@ pub const Print = struct {
 
     /// Whether move `k` makes some of the part itself.
     fn makes(p: Print, k: usize) bool {
-        return p.kind[k] == .extrude and p.feature[k] != .skirt and p.feature[k] != .support;
+        return p.kind[k] == .extrude and p.feature[k] != .skirt and p.feature[k] != .support and p.feature[k] != .purge;
     }
 };
 

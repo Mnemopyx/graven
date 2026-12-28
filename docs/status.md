@@ -1997,3 +1997,14 @@ Mnemopyx: "For FDM, let's recognize unsupported overhangs in 3D geometry and red
 - **Found by it:** the Gridfinity extensions' stacking lip has a flat underside 1.4 mm wider than the wall, printed on air; a 45° slope under it would print (not checked against the published drawings). Not changed.
 - **Mended on the way:** Write files (and the plan's other buttons) did nothing when a plan's view was in front but the plan was not what was chosen (`manufacture_view.contextPlan`).
 - **Not yet:** a part stands on its top or its bottom, not on a side. The command line does not report overhangs (it has no OCCT).
+
+## Slicing a plan with the slicer installed here (2026-12-28)
+
+Mnemopyx: "I use Bambu Studio. We'll start with CLI integration for Bambu and Orca, then add Prusa."
+
+- **Slice** (a plan's Properties, Slicing; its ribbon): the plan's bed goes to Bambu Studio or OrcaSlicer, run in the background from its command line with the user's own profiles, and its G-code comes back as the plan's program: played, timed and compared with the design like an imported one. Slicing again replaces it; Stop slicing ends the slicer. The code is `lib/slicer` (finding it, its profiles, its command line) and `apps/gui/slicing.zig` (the lane, Properties).
+- **Profiles**: what is selected in the slicer, unless the plan names a printer, print settings or filament (`manufacture.Plan.slicing`). A printer the user made follows the one it is made from. Nothing of the slicer's settings is written to. Where it is not found, Its program takes a path (kept on this computer, not in the document).
+- **Where parts stand**: as in Graven, the plan's bed middle on the slicer's. Each color is a filament of its own, in its color, all of the one filament profile.
+- **G-code**: Bambu Lab's own commands are read (dialect `bambu`: known ones passed over, others still refused). Its printers' nozzle offset (`extruder_offset`, 2 mm) is allowed for, and a purge line is a feature of its own (Purge), left out of differences and of where a program is centred.
+- **Checked** on Linux with Bambu Studio 2.9.2 and OrcaSlicer 2.5.5, the bracket on a P1S: no differences from the design in either; two colors in both (test "a plate sliced by the slicer here", with `GRAVEN_TRY_SLICER` set).
+- **Not yet:** a plan's second bed and imposed beds; a filament profile for each color; PrusaSlicer. OrcaSlicer 2.5 packs its own profiles, so of those only the ones last used can be named by the slicer's selection; the user's own are listed. Windows, macOS and Flatpak installations are looked for where they are known to be, but were not tried.

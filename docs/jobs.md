@@ -24,6 +24,7 @@ Mnemopyx, 2026-12-23:
 2. A job works from its own copies. It touches no global the event thread changes. A whole document is copied with `native.Copy`: `take` on the event thread, `open` in the job; `again` where several jobs start from the same one (see "Copying the document").
 3. A result nobody wants any more is dropped by the lane. `cancel` when the document or the question changes.
 4. `deinit` is the one call that waits, at the end of the program.
+5. Another program (a slicer) is run with `t.program(…)`: it gives what the program said, and ends it when the job is told to stop.
 
 ## Order of the work
 
