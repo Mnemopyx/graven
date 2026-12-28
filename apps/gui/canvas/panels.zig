@@ -617,7 +617,8 @@ pub fn panelFab(pi: usize) !void {
     defer app.popGroup(saved_group);
     const Fab = layout.model.Fab;
     const FabLayer = layout.model.FabLayer;
-    const fab: Fab = doc.state.model.panels.items[pi].part.fab;
+    const m = &doc.state.model;
+    const fab: Fab = m.panels.items[pi].part.fab;
     const ar = dvui.currentWindow().arena();
     var next = fab;
     const layers = try ar.dupe(FabLayer, fab.layers);
@@ -672,20 +673,36 @@ pub fn panelFab(pi: usize) !void {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n + 2 });
             defer row.deinit();
             app.propName("From");
-            const kinds = [_][]const u8{ "the outline", "holes and cutouts", "grid parts", "text", "line art's ink", "line art's fills", "a sketch on a face", "holes at a sketch's points" };
+            const kinds = [_][]const u8{ "the outline", "holes and cutouts", "grid parts", "text", "line art's ink", "line art's fills", "a sketch on a face", "holes at a sketch's points", "one kind of tile" };
             var choice: usize = @backingInt(std.meta.activeTag(l.source));
             // A sketch is chosen by drawing it on the face (N), not here.
-            if (app.tdropdown(@src(), &kinds, .{ .choice = &choice }, .{}, .{ .expand = .horizontal }) and choice != @backingInt(std.meta.activeTag(l.source)) and choice < 6) {
+            if (app.tdropdown(@src(), &kinds, .{ .choice = &choice }, .{}, .{ .expand = .horizontal }) and choice != @backingInt(std.meta.activeTag(l.source)) and choice != 6 and choice != 7) {
                 l.source = switch (choice) {
                     0 => .edge,
                     1 => .cutouts,
                     2 => .parts,
                     3 => .{ .text = "" },
                     4 => .{ .ink = "" },
-                    else => .{ .fills = "" },
+                    5 => .{ .fills = "" },
+                    else => .{ .prototype = if (m.prototypes.items.len > 0) m.protoRef(m.prototypes.items[0].id) else .{} },
                 };
                 changed = true;
             }
+        }
+        if (l.source == .prototype) {
+            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n + 7 });
+            defer row.deinit();
+            app.propName("Tile");
+            const names = try ar.alloc([]const u8, m.prototypes.items.len);
+            var choice: ?usize = null;
+            for (m.prototypes.items, names, 0..) |pr, *nm, k| {
+                nm.* = m.nameOf(pr);
+                if (pr.id == layout.model.refId(l.source.prototype)) choice = k;
+            }
+            if (app.tdropdown(@src(), names, .{ .choice_nullable = &choice }, .{}, .{ .expand = .horizontal })) if (choice) |k| {
+                l.source = .{ .prototype = m.protoRef(m.prototypes.items[k].id) };
+                changed = true;
+            };
         }
         // Ink and fills: of every piece of line art, or of one by name (a
         // drawing's, a figure's).

@@ -4171,6 +4171,10 @@ pub const FabSource = union(enum) {
     /// Holes at a sketch's points: always cut away, whatever the layer's
     /// `op` says, from the face it starts from, `depth` deep.
     holes: FabHoles,
+    /// Its grid parts made as this tile prototype, each its own outline:
+    /// some of `parts`, to be of another colour or depth (a gold key among
+    /// black ones).
+    prototype: space_list_.RefOf(TilePrototype),
 };
 
 /// Holes, all alike, their options divided as FreeCAD's Part Design has

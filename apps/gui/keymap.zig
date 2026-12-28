@@ -1005,6 +1005,8 @@ pub const binds = [_]B{
     .{ .mode = "sketch", .chord = "x", .action = "sketch.end.discard" },
     .{ .mode = "sketch", .chord = "w", .action = "sketch.show.ink-only" },
     .{ .mode = "sketch", .chord = "f", .action = "sketch.fill" },
+    // The stroke tool, S being FreeCAD's symmetric (Mnemopyx told, 2026-12-28).
+    .{ .mode = "sketch", .chord = "shift+s", .action = "sketch.stroke-tool" },
     // Filled with tiles.
     .{ .mode = "sketch", .chord = "shift+f", .action = "sketch.tool.*", .arg = @backingInt(SkTool.tessellate) },
     // Add caption: B (N is FreeCAD's perpendicular).
@@ -1018,8 +1020,7 @@ pub const binds = [_]B{
 
 /// The sketch's constraint keys, FreeCAD's Sketcher defaults (the owner,
 /// 2026-12-03): single keys for the common ones, K then a key for the
-/// rest (FreeCAD's K D, K R, K L …). The stroke tool, K before, has no
-/// key until keys for the drawing modes are chosen (the owner, 2026-12-03).
+/// rest (FreeCAD's K D, K R, K L …).
 const constraint_keys = [_]B{
     .{ .mode = "sketch", .chord = "c", .action = "sketch.constraint.coincident" },
     .{ .mode = "sketch", .chord = "o", .action = "sketch.constraint.point-on" },

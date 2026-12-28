@@ -105,9 +105,17 @@ test "the HP-15C: 39 keys and holes at 11.43 mm, ENTER over two rows, gold legen
     try testing.expectApproxEqAbs(11.43, (z.x0 + z.x1) / 2 - (a.x0 + a.x1) / 2, 1e-9);
     const enter = m.instanceBox(.{ .panel = keys }, 0, m.instanceAt(.{ .panel = keys }, 0, caps, 5, 3).?).?;
     try testing.expectApproxEqAbs(7.0 + 12.7, enter.height(), 1e-9);
-    // Plate: black, holes cut, gold inlaid; keys: black, white and blue.
-    try testing.expectEqual(3, m.panels.items[plate].part.fab.layers.len);
-    try testing.expectEqual(3, m.panels.items[keys].part.fab.layers.len);
+    // Plate: black, holes cut, gold inlaid (the CLEAR bracket too); keys:
+    // black, f gold and g blue, white and blue legends, f and g's dark.
+    try testing.expectEqual(4, m.panels.items[plate].part.fab.layers.len);
+    try testing.expectEqualStrings("CLEAR bracket", m.panels.items[plate].part.fab.layers[3].source.ink);
+    const kl = m.panels.items[keys].part.fab.layers;
+    try testing.expectEqual(6, kl.len);
+    for ([_]u32{ 1, 2 }, [_][]const u8{ "gold", "blue" }) |col, colour| {
+        const t = kg.instances.items[m.instanceAt(.{ .panel = keys }, 0, caps, col, 3).?].tile;
+        try testing.expectEqual(m.prototypeOf(layout.model.refId(t)).id, layout.model.refId(kl[col].source.prototype));
+        try testing.expectEqualStrings(colour, kl[col].op.add.name);
+    }
     // The gold layer takes every label on the plate: the f legends and CLEAR.
     try testing.expectEqualStrings("", m.panels.items[plate].part.fab.layers[2].source.text);
     // Both made with the one 0.2 mm FDM profile the file keeps.
@@ -208,7 +216,7 @@ test "the HP-15C opens with its fabrication as a plan: both panels, of PLA, one 
     const plan = m.activePlan().?.*;
     try testing.expectEqual(2, plan.parts.len);
     try testing.expectEqual(1, plan.operations.len);
-    try testing.expectEqual(6, plan.operations[0].targets.len);
+    try testing.expectEqual(10, plan.operations[0].targets.len);
     const mat = m.materials.items[m.materialIndex(layout.model.refId(plan.parts[0].material)).?].material;
     try testing.expectEqualStrings("PLA", mat.name);
     const plate = try panelNamed(m, "HP-15C plate");
@@ -286,7 +294,7 @@ test "an aluminium plate waterjet cut, then engraved: unsuited and doubtful orde
         .parts = &.{.{ .panel = m.refFor(layout.model.Face, plate_id), .material = m.refFor(layout.model.manufacture.DocMaterial, alu) }},
         .operations = &.{
             .{ .name = "Cut", .process = m.refFor(layout.model.Process, jet), .targets = &.{ .{ .panel = m.refFor(layout.model.Face, plate_id), .layer = "Plate" }, .{ .panel = m.refFor(layout.model.Face, plate_id), .layer = "Key holes" } } },
-            .{ .name = "Engrave", .process = m.refFor(layout.model.Process, engraver), .targets = &.{.{ .panel = m.refFor(layout.model.Face, plate_id), .layer = "Gold legends", .colour = bare }} },
+            .{ .name = "Engrave", .process = m.refFor(layout.model.Process, engraver), .targets = &.{ .{ .panel = m.refFor(layout.model.Face, plate_id), .layer = "Gold legends", .colour = bare }, .{ .panel = m.refFor(layout.model.Face, plate_id), .layer = "CLEAR bracket", .colour = bare } } },
             .{ .name = "Trim", .process = m.refFor(layout.model.Process, laser), .targets = &.{.{ .panel = m.refFor(layout.model.Face, plate_id), .layer = "Plate" }} },
         },
     });

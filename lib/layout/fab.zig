@@ -625,7 +625,7 @@ pub fn edgeOf(a: Allocator, m: *const model.Model, panel: usize, placed: *const 
 fn within(a: Allocator, m: *const model.Model, panel: usize, placed: *const place.Placed, src: model.FabSource, pieces: []const geom.Region) ![]const geom.Region {
     switch (src) {
         .edge, .cutouts, .sketch, .holes => return pieces,
-        .text, .ink, .fills, .parts => {},
+        .text, .ink, .fills, .parts, .prototype => {},
     }
     if (pieces.len == 0) return pieces;
     return geom.boolean.clip(a, pieces, try edgeOf(a, m, panel, placed));
@@ -655,6 +655,9 @@ fn source(a: Allocator, m: *const model.Model, panel: usize, placed: *const plac
             for (placed.tiles) |t| if (t.grid == .hole) for (t.shapes) |sh| try out.append(a, sh.outline);
         },
         .parts => for (placed.tiles) |t| if (t.grid == .part) {
+            if (largest(t.shapes)) |sh| try out.append(a, sh.outline);
+        },
+        .prototype => |r| for (placed.tiles) |t| if (t.grid == .part and m.tileConst(t.id).protoId() == refId(r)) {
             if (largest(t.shapes)) |sh| try out.append(a, sh.outline);
         },
         .text => |track| {
