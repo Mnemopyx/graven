@@ -91,6 +91,7 @@ const faces3d = @import("view3d/faces.zig");
 const ref_planes = @import("view3d/ref_planes.zig");
 const shade3d = @import("view3d/shade3d.zig");
 const test_api = @import("test_api.zig");
+const finishes = @import("finishes.zig");
 const gen_objects = @import("gen_objects.zig");
 const placed_models = @import("placed_models.zig");
 const sheet_view = @import("sheet/root.zig");
@@ -394,6 +395,8 @@ pub const Context = union(enum) {
     face: faces3d.FaceRef,
     /// A reference plane of a space, in 3D (`view3d/ref_planes.zig`).
     ref_plane: ObjectId,
+    /// A face of what a plan prints, in its 3D view (`finishes.zig`).
+    plan_face: finishes.PlanFace,
     /// A grid on a panel.
     grid: struct { parent: Parent, index: usize },
     /// A table set straight on a workspace or panel (plan 4).
@@ -464,6 +467,7 @@ pub const Context = union(enum) {
             .placed_model => "Placed 3D model",
             .face => "Face",
             .ref_plane => "Reference plane",
+            .plan_face => "Printed face",
             .guide => "Construction line",
             .sketch => "Sketch inset",
             .sketches => "Sketches",
@@ -4970,6 +4974,7 @@ fn contextValid(c: Context) bool {
             .plane, .sheet => true,
         },
         .ref_plane => |id| m.refPlanePtr(id) != null,
+        .plan_face => |f| f.there(),
         .grid => |g| m.hasParent(g.parent) and g.index < m.gridsIn(g.parent).len,
         .table => |t| m.hasParent(t.parent) and for (m.tablesIn(t.parent)) |ct| {
             if (ct.id == t.id) break true;
@@ -6426,7 +6431,7 @@ fn inContextOf(ctx: Context, pi: Parent, t: layout.place.PlacedTile) bool {
         .flow => |id| if (doc.state.model.trackFlow(pi, t.region)) |f| f.id == id else false,
         // A sheet's keys: those of its rows.
         .sheet => |id| sheet_view.sheetCovers(id, t.id),
-        .file, .worksheet, .space, .panel, .art, .group, .selection, .view, .layer, .image, .unhandled, .guide, .sketch, .sketches, .sketch_def, .prototypes, .flows, .sheets, .styles, .style, .templates, .template, .processes, .process, .plans, .plan, .materials, .material, .figures, .figure_def, .image_files, .image_file, .references3d, .reference3d, .machine_program, .generated, .placed_model, .face, .ref_plane, .figure_place, .constraints, .constraint, .table, .extensions, .extension, .canvases, .definitions => false,
+        .file, .worksheet, .space, .panel, .art, .group, .selection, .view, .layer, .image, .unhandled, .guide, .sketch, .sketches, .sketch_def, .prototypes, .flows, .sheets, .styles, .style, .templates, .template, .processes, .process, .plans, .plan, .materials, .material, .figures, .figure_def, .image_files, .image_file, .references3d, .reference3d, .machine_program, .generated, .placed_model, .face, .ref_plane, .plan_face, .figure_place, .constraints, .constraint, .table, .extensions, .extension, .canvases, .definitions => false,
     };
 }
 
@@ -11759,7 +11764,7 @@ const handlers_sketch = [_]ButtonHandler{
 };
 
 /// The buttons' effects (an unknown action fails the build), by area.
-const button_handlers = handlers_shell ++ flow_view.edit.handlers ++ handlers_sketch ++ canvas_handlers.handlers_canvas ++ sheet_view.handlers_sheet ++ manufacture_view.handlers_manufacture ++ programs.handlers ++ sequence.handlers ++ slicing.handlers ++ settings_view.handlers;
+const button_handlers = handlers_shell ++ flow_view.edit.handlers ++ handlers_sketch ++ canvas_handlers.handlers_canvas ++ sheet_view.handlers_sheet ++ manufacture_view.handlers_manufacture ++ programs.handlers ++ sequence.handlers ++ slicing.handlers ++ finishes.handlers_finish ++ settings_view.handlers;
 
 /// The context panel (a grid's or an instance's too), if any.
 pub fn contextPanel() ?usize {
@@ -12415,10 +12420,11 @@ pub fn propFont(name: []const u8, n: usize) !void {
 
 fn properties() !void {
     if (activeKind() == .sheet) return sheet_view.sheetViewProperties();
-    // A manufacturing view: its plan, unless the plans or materials are
+    // A manufacturing view: its plan, unless a face of what it prints was
+    // clicked there, or the plans or materials are
     // what was chosen in the Browser.
     if (activeKind() == .manufacture) switch (doc.state.context) {
-        .plans, .plan, .materials, .material => {},
+        .plans, .plan, .plan_face, .materials, .material => {},
         else => return manufacture_view.planEditor(@fromBackingInt(@intCast(vl.views[vl.active].target))),
     };
     if (doc.sketch_edit != null) return sketch_properties.sketchModeProperties();
@@ -12634,6 +12640,7 @@ fn properties() !void {
         .placed_model => |id| placed_models.properties(id),
         .face => |f| faces3d.faceProperties(f),
         .ref_plane => |id| ref_planes.properties(id),
+        .plan_face => |f| finishes.faceProperties(f),
         .grid => |g| try canvas_grids.gridProperties(g.parent, g.index),
         .prototypes => propText("Prototypes", "{d}", .{doc.state.model.prototypes.items.len}, 1),
         .prototype => |id| {

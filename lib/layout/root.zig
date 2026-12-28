@@ -53,6 +53,7 @@ pub const fab = @import("fab.zig");
 pub const workarea = @import("workarea.zig");
 pub const check = @import("check.zig");
 pub const overhang = @import("overhang.zig");
+pub const print_finish = @import("print_finish.zig");
 pub const print_compare = @import("print_compare.zig");
 pub const sheet_cut = @import("sheet_cut.zig");
 pub const threemf = @import("graven_format_threemf");

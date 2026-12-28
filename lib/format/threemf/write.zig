@@ -16,6 +16,8 @@ const std = @import("std");
 const zip = @import("graven_format_zip");
 
 const fab = @import("graven_layout").fab;
+const print_finish = @import("graven_layout").print_finish;
+pub const finish = @import("finish.zig");
 const art = @import("graven_layout").art;
 const geom = @import("graven_geom");
 const Allocator = std.mem.Allocator;
@@ -404,6 +406,10 @@ pub const Part = struct {
     mesh: Mesh,
     /// The piece of the part it belongs to (`pieces`), from 0.
     piece: u32 = 0,
+    /// Which of its triangles are marked fuzzy; empty: none.
+    fuzzy: []const bool = &.{},
+    /// Not printed: where the slicer goes by these settings instead.
+    modifier: ?print_finish.Look = null,
 };
 
 /// How a part's meshes are grouped.
@@ -678,7 +684,7 @@ pub fn packageNamed(a: Allocator, name: []const u8, ps: []const Part, piece_name
 }
 
 pub fn packageNamedMeta(a: Allocator, name: []const u8, ps: []const Part, piece_names: []const []const u8, meta: Meta) ![]u8 {
-    const model_xml = try modelXml(a, name, ps, piece_names, meta);
+    const model_xml = try modelXml(a, name, ps, piece_names, meta, null);
     // (Stored: deflating a large mesh takes longer than making it.)
     return zip.write(a, &.{
         .{ .name = "[Content_Types].xml", .data = content_types, .deflate = false },
@@ -703,7 +709,7 @@ fn filamentOf(p: Part, colours: []const []const u8) usize {
 /// `packageFilaments` for PrusaSlicer (`Metadata/Slic3r_PE_model.config`),
 /// which makes an object of its own of every mesh, a component too: so each
 /// piece is one mesh here, and each of its parts a run of its triangles.
-fn packageRanges(a: Allocator, name: []const u8, ps: []const Part, piece_names: []const []const u8, colours: []const []const u8) ![]u8 {
+fn packageRanges(a: Allocator, name: []const u8, ps: []const Part, piece_names: []const []const u8, colours: []const []const u8, wholes: []const finish.Whole, meta: Meta) ![]u8 {
     var out: std.Io.Writer.Allocating = .init(a);
     const w = &out.writer;
     try w.writeAll("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<config>\n");
@@ -716,11 +722,16 @@ fn packageRanges(a: Allocator, name: []const u8, ps: []const Part, piece_names: 
         try w.print("<object id=\"{d}\" instances_count=\"1\">\n<metadata type=\"object\" key=\"name\" value=\"", .{k + 2});
         try xmlText(w, title);
         try w.writeAll("\"/>\n");
+        if (k < wholes.len) try finish.object(w, .ranges, wholes[k]);
         const one = &whole[k];
         one.* = .{ .name = title, .colour = "", .color = .hex("#000000"), .mesh = undefined, .piece = @intCast(k) };
         var vertices: std.ArrayList([3]f64) = .empty;
         var triangles: std.ArrayList([3]u32) = .empty;
+        var fuzzy: std.ArrayList(bool) = .empty;
+        var any = false;
         for (ps) |p| if (p.piece == k) {
+            any = any or p.fuzzy.len > 0;
+            if (p.fuzzy.len > 0) try fuzzy.appendSlice(a, p.fuzzy) else try fuzzy.appendNTimes(a, false, p.mesh.triangles.len);
             if (vertices.items.len == 0) {
                 one.colour = p.colour;
                 one.color = p.color;
@@ -730,11 +741,14 @@ fn packageRanges(a: Allocator, name: []const u8, ps: []const Part, piece_names: 
             for (p.mesh.triangles) |t| try triangles.append(a, .{ t[0] + base, t[1] + base, t[2] + base });
         };
         one.mesh = .{ .vertices = vertices.items, .triangles = triangles.items };
+        if (any) one.fuzzy = fuzzy.items;
         var from: usize = 0;
         for (ps) |p| if (p.piece == k and p.mesh.triangles.len > 0) {
             try w.print("<volume firstid=\"{d}\" lastid=\"{d}\">\n<metadata type=\"volume\" key=\"name\" value=\"", .{ from, from + p.mesh.triangles.len - 1 });
             try xmlText(w, p.name);
-            try w.print("\"/>\n<metadata type=\"volume\" key=\"volume_type\" value=\"ModelPart\"/>\n<metadata type=\"volume\" key=\"extruder\" value=\"{d}\"/>\n</volume>\n", .{filamentOf(p, colours)});
+            try w.print("\"/>\n<metadata type=\"volume\" key=\"volume_type\" value=\"{s}\"/>\n", .{if (p.modifier != null) "ParameterModifier" else "ModelPart"});
+            if (p.modifier) |l| try finish.look(w, .ranges, "volume", l) else try w.print("<metadata type=\"volume\" key=\"extruder\" value=\"{d}\"/>\n", .{filamentOf(p, colours)});
+            try w.writeAll("</volume>\n");
             from += p.mesh.triangles.len;
         };
         try w.writeAll("</object>\n");
@@ -743,7 +757,7 @@ fn packageRanges(a: Allocator, name: []const u8, ps: []const Part, piece_names: 
     return zip.write(a, &.{
         .{ .name = "[Content_Types].xml", .data = content_types, .deflate = false },
         .{ .name = "_rels/.rels", .data = rels, .deflate = false },
-        .{ .name = "3D/3dmodel.model", .data = try modelXml(a, name, whole, piece_names, .{}), .deflate = false },
+        .{ .name = "3D/3dmodel.model", .data = try modelXml(a, name, whole, piece_names, meta, .ranges), .deflate = false },
         .{ .name = "Metadata/Slic3r_PE_model.config", .data = out.written(), .deflate = false },
     });
 }
@@ -751,9 +765,10 @@ fn packageRanges(a: Allocator, name: []const u8, ps: []const Part, piece_names: 
 /// The same for a slicer's command line: with `Metadata/model_settings.config`,
 /// where Bambu Studio and OrcaSlicer read which filament each mesh is
 /// printed in (they pass over 3MF's own colours there): the `n`th colour, in
-/// the order of `colours`, by the `n`th filament.
-pub fn packageFilaments(a: Allocator, name: []const u8, ps: []const Part, piece_names: []const []const u8, colours: []const []const u8, for_: Reads) ![]u8 {
-    if (for_ == .ranges) return packageRanges(a, name, ps, piece_names, colours);
+/// the order of `colours`, by the `n`th filament. `wholes`: each piece's
+/// finish, where it has one.
+pub fn packageFilaments(a: Allocator, name: []const u8, ps: []const Part, piece_names: []const []const u8, colours: []const []const u8, wholes: []const finish.Whole, meta: Meta, for_: Reads) ![]u8 {
+    if (for_ == .ranges) return packageRanges(a, name, ps, piece_names, colours, wholes, meta);
     var out: std.Io.Writer.Allocating = .init(a);
     const w = &out.writer;
     try w.writeAll("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<config>\n");
@@ -764,11 +779,13 @@ pub fn packageFilaments(a: Allocator, name: []const u8, ps: []const Part, piece_
         try w.print("<object id=\"{d}\">\n<metadata key=\"name\" value=\"", .{ps.len + 2 + k});
         try xmlText(w, if (k < piece_names.len) piece_names[k] else name);
         try w.writeAll("\"/>\n<metadata key=\"extruder\" value=\"1\"/>\n");
+        if (k < wholes.len) try finish.object(w, .parts, wholes[k]);
         for (ps, 0..) |p, i| if (p.piece == k) {
-            const n = filamentOf(p, colours);
-            try w.print("<part id=\"{d}\" subtype=\"normal_part\">\n<metadata key=\"name\" value=\"", .{i + 2});
+            try w.print("<part id=\"{d}\" subtype=\"{s}\">\n<metadata key=\"name\" value=\"", .{ i + 2, if (p.modifier != null) "modifier_part" else "normal_part" });
             try xmlText(w, p.name);
-            try w.print("\"/>\n<metadata key=\"extruder\" value=\"{d}\"/>\n</part>\n", .{n});
+            try w.writeAll("\"/>\n");
+            if (p.modifier) |l| try finish.look(w, .parts, "part", l) else try w.print("<metadata key=\"extruder\" value=\"{d}\"/>\n", .{filamentOf(p, colours)});
+            try w.writeAll("</part>\n");
         };
         try w.writeAll("</object>\n");
     }
@@ -776,7 +793,7 @@ pub fn packageFilaments(a: Allocator, name: []const u8, ps: []const Part, piece_
     return zip.write(a, &.{
         .{ .name = "[Content_Types].xml", .data = content_types, .deflate = false },
         .{ .name = "_rels/.rels", .data = rels, .deflate = false },
-        .{ .name = "3D/3dmodel.model", .data = try modelXml(a, name, ps, piece_names, .{}), .deflate = false },
+        .{ .name = "3D/3dmodel.model", .data = try modelXml(a, name, ps, piece_names, meta, .parts), .deflate = false },
         .{ .name = "Metadata/model_settings.config", .data = out.written(), .deflate = false },
     });
 }
@@ -793,15 +810,26 @@ const rels =
     \\
 ;
 
-fn modelXml(a: Allocator, name: []const u8, ps: []const Part, piece_names: []const []const u8, meta: Meta) ![]u8 {
+/// `for_`: the slicer whose marks for fuzzy triangles it carries.
+fn modelXml(a: Allocator, name: []const u8, ps: []const Part, piece_names: []const []const u8, meta: Meta, for_: ?Reads) ![]u8 {
+    // A triangle marked whole, in the slicers' code for how one is divided.
+    const mark: []const u8 = if (for_) |f| switch (f) {
+        .parts => " paint_fuzzy_skin=\"4\"",
+        .ranges => " slic3rpe:fuzzy_skin=\"4\"",
+    } else "";
+    const marks = for (ps) |p| {
+        if (p.fuzzy.len > 0) break true;
+    } else false;
     var out: std.Io.Writer.Allocating = .init(a);
     const w = &out.writer;
     try w.writeAll(
         \\<?xml version="1.0" encoding="UTF-8"?>
-        \\<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
-        \\<metadata name="Application">Graven</metadata>
-        \\
+        \\<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
     );
+    if (marks and for_ == .ranges) {
+        try w.writeAll(" xmlns:slic3rpe=\"http://schemas.slic3r.org/3mf/2017/06\">\n<metadata name=\"slic3rpe:FuzzySkinPaintingVersion\">1</metadata>\n");
+    } else try w.writeAll(">\n");
+    try w.writeAll("<metadata name=\"Application\">Graven</metadata>\n");
     inline for (.{ .{ "Title", "title" }, .{ "Designer", "designer" }, .{ "Description", "description" }, .{ "Copyright", "copyright" }, .{ "LicenseTerms", "license_terms" }, .{ "CreationDate", "creation_date" }, .{ "ModificationDate", "modification_date" } }) |f| {
         const v = @field(meta, f[1]);
         if (v.len > 0) {
@@ -834,7 +862,7 @@ fn modelXml(a: Allocator, name: []const u8, ps: []const Part, piece_names: []con
         try w.writeAll("\"><mesh><vertices>\n");
         for (p.mesh.vertices) |v| try w.print("<vertex x=\"{d:.6}\" y=\"{d:.6}\" z=\"{d:.6}\"/>\n", .{ v[0], v[1], v[2] });
         try w.writeAll("</vertices><triangles>\n");
-        for (p.mesh.triangles) |t| try w.print("<triangle v1=\"{d}\" v2=\"{d}\" v3=\"{d}\"/>\n", .{ t[0], t[1], t[2] });
+        for (p.mesh.triangles, 0..) |t, n| try w.print("<triangle v1=\"{d}\" v2=\"{d}\" v3=\"{d}\"{s}/>\n", .{ t[0], t[1], t[2], if (n < p.fuzzy.len and p.fuzzy[n]) mark else "" });
         try w.writeAll("</triangles></mesh></object>\n");
     }
     var count: u32 = 0;
@@ -943,7 +971,7 @@ test "colours as runs of one mesh, for PrusaSlicer" {
     const pkg = try packageFilaments(a, "Bed", &.{
         .{ .name = "black", .colour = "black", .color = .hex("#000000"), .mesh = m },
         .{ .name = "gold", .colour = "gold", .color = .hex("#c8961e"), .mesh = m },
-    }, &.{"Plate"}, &.{ "black", "gold" }, .ranges);
+    }, &.{"Plate"}, &.{ "black", "gold" }, &.{}, .{}, .ranges);
     try testing.expectEqual(1, std.mem.count(u8, pkg, "<mesh>"));
     try testing.expect(std.mem.indexOf(u8, pkg, "v1=\"4\" v2=\"6\" v3=\"5\"") != null);
     try testing.expect(std.mem.indexOf(u8, pkg, "<object id=\"2\" instances_count") != null);

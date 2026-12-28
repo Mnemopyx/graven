@@ -892,6 +892,92 @@ test "a manufacturing plan made in the GUI: parts of materials, operations in or
     _ = try std.Io.Dir.cwd().statFile(io, P.at(&pb, ex, "Plan1/HP-15C plate.3mf"), .{});
 }
 
+test "a plan's finish: a whole part, a face clicked in 3D and a drawn area, in its 3MF, saved, and taken back" {
+    var r = try Run.start(@src());
+    defer r.stop();
+    const io = std.testing.io;
+    const M = layout.model;
+    const mm = M.measure.mm;
+    const dir = scratch ++ "/finishes";
+    std.Io.Dir.cwd().deleteTree(io, dir) catch {};
+    try r.key(.m, .none);
+    try r.key(.c, .none);
+    try r.frames(2);
+    try saveAs(&r, dir ++ "/part.gnf");
+    // A plate with a hole, and a circle drawn on its top.
+    const outline = try api.act(.newSketch, .{});
+    _ = try api.act(.editSketch, .{ outline, .{ .round_rect = .{ .variant = .corners, .b = .{ .x0 = 0, .y0 = 0, .x1 = 60, .y1 = 36 }, .r = 6 } } });
+    _ = try api.act(.insertSketchPanel, .{ 0, outline, .{ .x = 0, .y = 0 } });
+    const m = api.model();
+    const holes = try api.act(.newSketch, .{});
+    _ = try api.act(.editSketch, .{ holes, .{ .circle = .{ .c = .{ .x = 47, .y = 18 }, .r = 6 } } });
+    const area = try api.act(.addSketchSpace, .{"Badge"});
+    _ = try api.act(.editSketch, .{ area, .{ .circle = .{ .c = .{ .x = 21, .y = 18 }, .r = 11 } } });
+    const grey: M.FabOp = .{ .add = .{ .name = "grey", .color = .hex("#8a8f98") } };
+    const layers = [_]M.FabLayer{
+        .{ .name = "Pad", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = mm(8), .op = grey },
+        .{ .name = "Hole", .source = .{ .sketch = m.refFor(M.SketchItem, m.sketches.items[holes].id) }, .op = .subtract },
+    };
+    try api.act(.setPanelFab, .{ 0, M.Fab{ .thickness = M.lengthMm(8), .layers = &layers } });
+    const pid = m.panels.items[0].id;
+    try api.act(.setSketchSupport, .{ area, M.SketchSupport{ .panel = m.refFor(M.Face, pid), .face = .{ .top = true } } });
+    try r.frames(2);
+    try r.run("file.new-plan");
+    try r.frames(3);
+    const id = m.plans.items[0].id;
+    const name = try layout.produce.safe(std.testing.allocator, m.nameOf(m.panels.items[0]));
+    defer std.testing.allocator.free(name);
+    const b = for (0..2000) |_| {
+        if (api.planBox(id)) |x| break x;
+        try io.sleep(.fromMilliseconds(5), .awake);
+        try r.frames(1);
+    } else return error.NotBuilt;
+    // The whole of it, by its operation's rows.
+    var kb: [96]u8 = undefined;
+    const part = try r.tagStarting("plan.finish-sides.");
+    const key = try std.testing.allocator.dupe(u8, part["plan.finish-sides.".len..]);
+    defer std.testing.allocator.free(key);
+    try r.choose(part, "Fuzzy");
+    try r.choose(try std.fmt.bufPrint(&kb, "plan.finish-fuzz.{s}", .{key}), "Its own");
+    try r.field(try std.fmt.bufPrint(&kb, "plan.finish-fuzz-depth.{s}", .{key}), "0.4");
+    try std.testing.expectEqual(.fuzzy, m.plans.items[0].parts[0].finish.look.sides);
+    // The front, clicked: smooth.
+    const front = [3]f64{ b[0][0] + 30, b[0][1], 4 };
+    api.turn3d(0.35, 1.0);
+    try r.frames(2);
+    _ = try dvui.currentWindow().addEventMouseMotion(.{ .pt = api.toScreen3d(front) });
+    try r.frames(1);
+    try r.clickAt(api.toScreen3d(front));
+    try r.choose(try std.fmt.bufPrint(&kb, "plan.finish-sides.{s}", .{key}), "Smooth");
+    try std.testing.expectEqual(1, m.plans.items[0].parts[0].finish.spots.len);
+    try std.testing.expectApproxEqAbs(@as(f64, -1), m.plans.items[0].parts[0].finish.spots[0].where.face.normal[1], 1e-6);
+    // Clicked again it is the same one.
+    try r.clickAt(api.toScreen3d(.{ front[0] - 10, front[1], 6 }));
+    try r.choose(try std.fmt.bufPrint(&kb, "plan.finish-sides.{s}", .{key}), "Fuzzy");
+    try std.testing.expectEqual(1, m.plans.items[0].parts[0].finish.spots.len);
+    try r.choose(try std.fmt.bufPrint(&kb, "plan.finish-sides.{s}", .{key}), "Smooth");
+    // The circle, by name.
+    try r.select("Plans.Plan1");
+    try r.choose(try std.fmt.bufPrint(&kb, "plan.finish-area.{s}", .{key}), "Badge");
+    try r.choose(try std.fmt.bufPrint(&kb, "plan.finish-ironing.{s}-area-badge", .{key}), "Ironed");
+    try std.testing.expectEqual(2, m.plans.items[0].parts[0].finish.spots.len);
+    try std.testing.expectEqual(.top, m.plans.items[0].parts[0].finish.spots[1].look.ironing);
+    // Its file says all of it, in Bambu Studio's words.
+    try r.press("plan.write-files-for-this-plan");
+    try r.plansWritten();
+    var pb: [256]u8 = undefined;
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(io, try std.fmt.bufPrint(&pb, dir ++ "/part Plan1/{s}.3mf", .{name}), std.testing.allocator, .limited(64 << 20));
+    defer std.testing.allocator.free(bytes);
+    for ([_][]const u8{ "paint_fuzzy_skin=\"4\"", "key=\"fuzzy_skin\" value=\"none\"", "key=\"fuzzy_skin_thickness\" value=\"0.400\"", "modifier_part", "key=\"ironing_type\" value=\"top\"" }) |s|
+        try std.testing.expect(std.mem.indexOf(u8, bytes, s) != null);
+    try r.run("file.save");
+    try r.frames(3);
+    // Taken off again; the rest stay.
+    try r.press(try std.fmt.bufPrint(&kb, "plan.finish-remove.{s}-face-1-front-side", .{key}));
+    try std.testing.expectEqual(1, m.plans.items[0].parts[0].finish.spots.len);
+    try std.testing.expect(m.plans.items[0].parts[0].finish.spots[0].where == .area);
+}
+
 // Known bugs, kept fixed --------------------------------------------------------
 
 /// Opens an example from the File menu (an untitled copy).

@@ -81,6 +81,8 @@ pub const Feature = enum(u8) {
     infill,
     solid_infill,
     top,
+    /// Gone over again with hardly any filament, to smooth a top surface.
+    ironing,
     bottom,
     bridge,
     support,
@@ -98,6 +100,7 @@ pub const Feature = enum(u8) {
             .infill => "Sparse infill",
             .solid_infill => "Solid infill",
             .top => "Top surface",
+            .ironing => "Ironing",
             .bottom => "Bottom surface",
             .bridge => "Bridge",
             .support => "Support",
@@ -122,6 +125,7 @@ pub const Feature = enum(u8) {
         if (S.has(n, "bridge")) return .bridge;
         if (S.has(n, "outer") or S.has(n, "external perimeter") or std.mem.eql(u8, n, "WALL-OUTER")) return .outer_wall;
         if (S.has(n, "inner") or S.has(n, "perimeter") or std.mem.eql(u8, n, "WALL-INNER")) return .inner_wall;
+        if (S.has(n, "ironing")) return .ironing;
         if (S.has(n, "top")) return .top;
         if (S.has(n, "bottom")) return .bottom;
         if (S.has(n, "solid")) return .solid_infill;
@@ -491,7 +495,8 @@ const Reader = struct {
     /// changer's steps (`T255` and the like among them), wiping. They come
     /// with words that are not numbers ("M620 S0A"), so they are known by
     /// their first alone. The commands are those of the start, end and
-    /// change G-code in Bambu Studio 2.9's own profiles.
+    /// change G-code in Bambu Studio 2.9's own profiles, and `M1031`, which
+    /// it puts round what it irons.
     fn bambuOnly(l: []const u8) bool {
         if (std.mem.startsWith(u8, l, "SYNC ")) return true;
         var k: usize = 1;
@@ -502,7 +507,7 @@ const Reader = struct {
             142,  145,  211,  290,  480, 481, 562,  620,  621,  622,  623,  624,  625,  628,  629,  630,  639,  640,  641,
             650,  651,  710,  900,  901, 960, 963,  964,  969,  970,  971,  972,  973,  974,  975,  976,  977,  980,  981,
             982,  983,  984,  985,  991, 993, 1001, 1002, 1003, 1004, 1006, 1007, 1009, 1010, 1012, 1015, 1026, 1028, 1030,
-            1040, 9711, 9714, 9833,
+            1031, 1040, 9711, 9714, 9833,
         };
         const gs = [_]u32{ 29, 34, 37, 39, 130, 150, 151, 380, 381, 383, 387, 389, 390, 392, 2814, 3811 };
         return switch (l[0]) {
@@ -1125,6 +1130,8 @@ test "Bambu Lab's own commands are passed over, its moves followed" {
         \\M620 S255
         \\T255
         \\M621 S255
+        \\M1031 S1 ;IRONING_EXTRUSIONS_START
+        \\; FEATURE: Ironing
         \\G1 X30 E1
     ;
     var d: Diag = .{};
@@ -1135,6 +1142,7 @@ test "Bambu Lab's own commands are passed over, its moves followed" {
     // (The purge is no part of what is made.)
     try std.testing.expectEqual(@as(f32, 20), p.bounds()[0][0]);
     try std.testing.expectEqual(1, p.tools_used);
+    try std.testing.expectEqual(.ironing, p.feature[p.count() - 1]);
     try std.testing.expectEqual(@as(f32, 0.2), p.pos[3][2]);
     try std.testing.expectError(error.Unsupported, read(arena.allocator(), "M83\nM1999\n", .{ .dialect = .bambu }, &d));
     // Another maker's printer knows none of them.

@@ -66,6 +66,7 @@ fn featureColour(f: Feature) dvui.Color {
         .solid_infill => .{ .r = 0x9a, .g = 0x4f, .b = 0xd6 },
         .top => .{ .r = 0xf2, .g = 0x4a, .b = 0x5a },
         .bottom => .{ .r = 0x5a, .g = 0x8f, .b = 0xd6 },
+        .ironing => .{ .r = 0xf5, .g = 0xa3, .b = 0xc7 },
         .bridge => .{ .r = 0x4f, .g = 0x9e, .b = 0xe8 },
         .support => .{ .r = 0x3c, .g = 0xb3, .b = 0x6c },
         .skirt => .{ .r = 0x2f, .g = 0xb5, .b = 0xa8 },

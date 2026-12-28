@@ -34,6 +34,7 @@ const canvas_colours = @import("canvas/colours.zig");
 const ribbon_pane = @import("ribbon_pane.zig");
 const doc = @import("doc.zig");
 const title_bar = @import("title_bar.zig");
+const finishes = @import("finishes.zig");
 const gen_objects = @import("gen_objects.zig");
 const canvas_tracks = @import("canvas/tracks.zig");
 const canvas_grids = @import("canvas/grids.zig");
@@ -108,12 +109,16 @@ pub fn showManufactureView(id: ObjectId) void {
 pub fn planCopy(p: manufacture.Plan) manufacture.Plan {
     const ar = dvui.currentWindow().arena();
     var c = p;
-    c.parts = ar.dupe(manufacture.Part, p.parts) catch p.parts;
+    const parts = ar.dupe(manufacture.Part, p.parts) catch return c;
+    for (parts) |*pt| pt.finish = pt.finish.dupe(ar) catch pt.finish;
+    c.parts = parts;
     const ops = ar.alloc(manufacture.Operation, p.operations.len) catch return c;
     for (p.operations, ops) |op, *d| {
         d.* = op;
         d.targets = ar.dupe(manufacture.Target, op.targets) catch op.targets;
-        d.objects = ar.dupe(manufacture.PrintedObject, op.objects) catch op.objects;
+        const objects = ar.dupe(manufacture.PrintedObject, op.objects) catch continue;
+        for (objects) |*o| o.finish = o.finish.dupe(ar) catch o.finish;
+        d.objects = objects;
     }
     c.operations = ops;
     return c;
@@ -591,6 +596,7 @@ fn operationEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) !void
     if (m.profileById(layout.model.refId(op.process))) |pr| if (pr.kind() == .fdm) {
         app.bedEditor(id, p, k, n0 + 200);
         objectsEditor(id, p, k, n0 + 200);
+        finishes.editor(id, p, k, 10_000 * (k + 1));
     };
     if (opCheckCounts(id, k)) |cc| {
         app.propText("Checked", "{d} failing, {d} marginal · {d} paths", .{ cc.fails, cc.marginal, cc.paths }, n0 + 7);
@@ -1096,7 +1102,11 @@ fn postPlanFiles(id: ObjectId) !void {
     var objects: std.ArrayList(layout.produce.PrintedMesh) = .empty;
     for (plan.operations, 0..) |op, k| {
         if (if (m.profileById(layout.model.refId(op.process))) |pr| pr.kind() != .fdm else true) continue;
-        for (op.objects) |o| if (try printedObject(a, k, o)) |x| try objects.append(a, x);
+        for (op.objects) |o| if (try printedObject(a, k, o)) |x| {
+            var its = x;
+            its.reads = layout.produce.readsOf(plan);
+            try objects.append(a, its);
+        };
     }
     try writing.ensureUnusedCapacity(gpa, 1);
     // Asked again while it writes that plan alone: the last asked is meant.
@@ -1122,7 +1132,7 @@ pub fn printedObject(a: std.mem.Allocator, k: usize, o: manufacture.PrintedObjec
     };
     const colour = try a.dupe(layout.model.FabColour, gc.mesh.colour);
     for (colour, gc.mesh.colour, 0..) |*d, c, i| d.name = if (i > 0 and gc.mesh.colour[i - 1].name.ptr == c.name.ptr) colour[i - 1].name else try a.dupe(u8, c.name);
-    return .{ .name = name, .op = k, .bed = o.bed, .colour = colour, .mesh = .{ .pos = try a.dupe([3]f32, gc.mesh.pos), .tris = try a.dupe([3]u32, gc.mesh.tris) } };
+    return .{ .name = name, .op = k, .bed = o.bed, .finish = try o.finish.dupe(a), .colour = colour, .mesh = .{ .pos = try a.dupe([3]f32, gc.mesh.pos), .tris = try a.dupe([3]u32, gc.mesh.tris) } };
 }
 
 /// Panel `id` written at `path` as 3MF, on the same lane.
@@ -1380,6 +1390,7 @@ pub fn manufactureView(v: u8) void {
         if (app.vl.views[v].solid) {
             // (Its key and timeline take their own.)
             if (!dvui.captured(box.data().id) and !programs.free(v, plan.id, full, me.p)) continue;
+            if (finishable(plan, sequence.mesh(v, plan))) |s| finishes.event(e, box.data(), v, area, cam.*, s);
             camera3d.orbitEvent(e, box.data(), area, cam, v, active);
             continue;
         }
@@ -1574,6 +1585,12 @@ fn drawSheet(area: dvui.Rect.Physical, plan: manufacture.Plan, s: sequence.Sheet
 
 /// Plan `plan` in 3D view `v`, seen by `cam`: its parts as built (null:
 /// not yet), what stands round them, and what its program has made.
+/// Plan `plan`'s mesh, for its faces to be chosen; null: not there yet.
+fn finishable(plan: manufacture.Plan, slot: anytype) ?finishes.Shown {
+    const sl = slot orelse return null;
+    return if (sl.failed == null) .{ .plan = plan.id, .faces = .{ .mesh = sl.mesh, .owners = sl.owners }, .hangs = sl.hangs } else null;
+}
+
 fn drawScene(v: u8, area: dvui.Rect.Physical, cam: camera3d.Cam3d, plan: manufacture.Plan, built: ?struct { mesh: occt3d.Mesh, owners: []const faces3d.Owned, hangs: []const mesh_jobs.Hangs, plates: []const geom.Box, piece_hangs: []const mesh_jobs.PieceHang, lifted: []const [2]usize }) void {
     if (!cam.set) return;
     const mesh: occt3d.Mesh = if (built) |b| b.mesh else .{};
@@ -1584,6 +1601,10 @@ fn drawScene(v: u8, area: dvui.Rect.Physical, cam: camera3d.Cam3d, plan: manufac
     const made = programs.made(v, plan.id);
     const ghosts: shade3d.Ghosts = if (built) |b| programs.ghosts(v, plan.id, mesh, b.owners) else .{};
     const differ = programs.differences(v, plan.id, mesh, ghosts);
+    if (built) |b| {
+        finishes.tint(v, area, .{ .plan = plan.id, .faces = .{ .mesh = mesh, .owners = b.owners }, .hangs = b.hangs });
+    }
+    defer faces3d.untint();
     var laid: std.ArrayList(beads3d.Shown) = .empty;
     for ([_]?beads3d.Shown{ made, differ }) |x| if (x) |b| laid.append(props.a, b) catch return;
     draw3d.drawMesh(v, area, cam, mesh, if (built) |b| b.owners else &.{}, .{
@@ -1597,6 +1618,8 @@ fn drawScene(v: u8, area: dvui.Rect.Physical, cam: camera3d.Cam3d, plan: manufac
         .lifted = if (built) |b| b.lifted else &.{},
         .lift = if (built) |b| sequence.lift(v, plan, b.lifted) else 0,
     });
+    // (Under a print, its own top shows them.)
+    if (made == null) if (built) |b| finishes.drawAreas(area, cam, plan, b.hangs);
     if (made != null) programs.drawHead(v, area, cam, plan.id);
 }
 
@@ -2012,6 +2035,7 @@ fn drawSheetSide(area: dvui.Rect.Physical, placed: *const layout.place.Placed, o
 pub fn contextPlan() ?struct { id: ObjectId, plan: manufacture.Plan } {
     const id: ObjectId = switch (doc.state.context) {
         .plan => |id| id,
+        .plan_face => |f| f.plan,
         .plans, .materials, .material => return null,
         else => if (app.activeKind() == .manufacture) @fromBackingInt(@intCast(app.vl.views[app.vl.active].target)) else return null,
     };

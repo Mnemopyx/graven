@@ -2027,3 +2027,16 @@ Found by the review of the style types; its recommendations wait for Mnemopyx's 
 - New styles, pens, fills and copies always get a name no other has.
 - Settings › Styles: its pen, fill and paragraph fields go by the names they have in Properties (`ink.*`, `fill.*`, `flow-style.*`), so they are in the registry.
 - **Found:** the GUI test "the Text style panel: …" passes alone and fails after others in a run of `-Dgui-filter=style`, as it did before these changes: something is left over from an earlier test. Not looked into.
+
+## Print finishes in a plan (2026-12-28)
+
+Mnemopyx: "the manufacturing stage should be able to indicate these things without having to specify geometry for them." A finish belongs to the plan; the design does not change.
+
+- **What is said** (`manufacture.PrintFinish`, `lib/layout/print_finish.zig`), of a part or a generated object printed from filament: its sides smooth, fuzzy, or fuzzy in its holes too, with the fuzz's depth and spacing; the pattern of its top surfaces; ironing. Whatever is left at Slicer's setting is not written.
+- **Of the whole** in the plan's 3D printing operation (Finish of …); **of a face** by clicking it in the plan's 3D view, then its Properties; **of an area** by a sketch on the part, chosen under Finish an area. What is finished otherwise is listed there, tinted or outlined in the 3D view, and Finish as the rest takes it off again.
+- **For the slicer** (`lib/format/threemf/finish.zig`, `produce.zig`): fuzzy sides as marks on triangles, tops as modifier shapes Graven makes itself, 0.8 mm deep. Each slicer's names for the same settings: Bambu Studio's and OrcaSlicer's, or PrusaSlicer's, by the plan's slicer.
+- **Faces are found again** by a point and a direction in the design, so a finish follows the part turned over on the bed. A face that is no longer there has no effect.
+- **Checked** by slicing six plates in Bambu Studio 2.9.2, OrcaSlicer 2.5.5 and PrusaSlicer 2.9.8 on Linux and measuring the walls in the G-code: fuzz where it was asked for and nowhere else; the area concentric and ironed. Sliced from the app with Bambu Studio. Not printed.
+- **Mended:** an ironed print sliced by Bambu Studio could not be read back (`M1031`, round what it irons).
+- **Not yet:** faces and areas of pieces laid out on a bed (`Operation.bed`); a warning in the Log for a finish whose face is gone or lies on the bed; on a generated object, a face made smooth makes the holes fuzzy with the rest.
+- Example: `examples/features/print-finishes.gnf`.

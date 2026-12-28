@@ -10826,7 +10826,9 @@ pub const Model = struct {
     fn dupePlan(m: *Model, x: manufacture.Plan) Allocator.Error!manufacture.Plan {
         var c = x;
         c.name = try m.a().dupe(u8, x.name);
-        c.parts = try m.a().dupe(manufacture.Part, x.parts);
+        const parts = try m.a().dupe(manufacture.Part, x.parts);
+        for (parts) |*pt| pt.finish = try pt.finish.dupe(m.a());
+        c.parts = parts;
         const ops = try m.a().alloc(manufacture.Operation, x.operations.len);
         for (x.operations, ops) |op, *d| {
             d.* = op;
@@ -10850,7 +10852,9 @@ pub const Model = struct {
                 db.sheets = try m.a().dupe(space_list_.RefOf(LegendSheet), bl.sheets);
                 d.bed = db;
             }
-            d.objects = try m.a().dupe(manufacture.PrintedObject, op.objects);
+            const objects = try m.a().dupe(manufacture.PrintedObject, op.objects);
+            for (objects) |*o| o.finish = try o.finish.dupe(m.a());
+            d.objects = objects;
         }
         c.operations = ops;
         c.stock = try m.a().dupe(manufacture.Stock, x.stock);

@@ -91,6 +91,7 @@ One small document for each thing Graven does, to look at and to test with (`GRA
 | `faces-open.gnf` | The three panels with the plate's top edge taken away, so its panel is flagged. |
 | `holes.gnf` | A 12 mm plate with counterbored, countersunk and drilled holes, two of each. |
 | `overhangs.gnf` | That plate with a recess in its top, and a plan that prints it with its top on the bed: what would be printed on air is marked (`GRAVEN_VIEW3D=1`). |
+| `print-finishes.gnf` | A plate with a hole and a circle drawn on its top, and a plan that prints its sides fuzzy, its front smooth and the circle ironed (`GRAVEN_VIEW3D=1`). |
 | `following.gnf` | A sketch beside the panel made from it: drag a corner and the panel follows. |
 | `array.gnf` | A polar array of eight. |
 | `grid-fill.gnf` | A face filled with triangles, a hexagon cut at each corner, clipped to the fill. |

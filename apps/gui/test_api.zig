@@ -172,6 +172,25 @@ pub const testing_api = struct {
     pub fn view3dOn() bool {
         return app.vl.views[app.vl.active].solid;
     }
+    /// Where point `p` of what the active view shows in 3D is on the screen.
+    pub fn toScreen3d(p: [3]f64) dvui.Point.Physical {
+        const cam = @import("view3d/camera3d.zig");
+        const c = cam.cams[app.vl.active];
+        return @import("view3d/beads.zig").screen(p, @import("finishes.zig").last_area, c, cam.camAxes(c));
+    }
+    /// Its camera turned so.
+    pub fn turn3d(yaw: f64, pitch: f64) void {
+        const c = &@import("view3d/camera3d.zig").cams[app.vl.active];
+        c.yaw = yaw;
+        c.pitch = pitch;
+    }
+    /// The bounds of plan `id`'s mesh, as built; null: not yet.
+    pub fn planBox(id: layout.model.ObjectId) ?[2][3]f32 {
+        const sl = @import("view3d/mesh_jobs.zig").sourceMesh(.{ .plan = id }, 0.05) orelse return null;
+        if (sl.failed != null or sl.mesh.pos.len == 0) return null;
+        const b = (geom.TriMesh{ .pos = sl.mesh.pos }).bounds();
+        return .{ b.lo, b.hi };
+    }
     /// How many of its plan's operations view `v` shows done (null: all).
     pub fn planStep(v: u8) ?usize {
         return @import("sequence.zig").doneIn(v);

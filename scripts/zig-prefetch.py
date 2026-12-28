@@ -18,7 +18,7 @@ second run is quick. A lazy package that cannot be cached is a warning (some
 never are asked for; the build says if one is); any other failure, exit status 1.
 scripts/cloud-setup.sh runs this when a cloud session's machine is made.
 """
-import argparse, os, re, shutil, subprocess, sys, tarfile, tempfile, zipfile
+import argparse, bz2, gzip, os, re, shutil, subprocess, sys, tarfile, tempfile, zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -117,6 +117,13 @@ def get(url, dest):
         shutil.rmtree(g)
     else:
         run("curl", "-fsSL", "--retry", "4", "--retry-all-errors", "-o", archive, url)
+        # GitLab answers now and then with bzip2 under a .tar.gz name, which
+        # Zig cannot unpack: the same tar, gzipped (its hash is of the files).
+        with open(archive, "rb") as f:
+            bzipped = f.read(3) == b"BZh"
+        if bzipped and ext in (".tar.gz", ".tgz"):
+            tar = bz2.decompress(archive.read_bytes())
+            archive.write_bytes(gzip.compress(tar, 1))
     return archive
 
 

@@ -502,6 +502,9 @@ pub const hover_tint: dvui.Color = (dvui.Color{ .r = 0xb8, .g = 0xdc, .b = 0xff 
 /// The tint of a chosen face.
 pub const chosen_tint: dvui.Color = (dvui.Color{ .r = 0x2b, .g = 0x7f, .b = 0xd9 }).opacity(0.55);
 
+/// The tint of faces with something of their own to be told by (a finish).
+pub const marked_tint: dvui.Color = (dvui.Color{ .r = 0xd9, .g = 0x8a, .b = 0x2b }).opacity(0.55);
+
 /// Face `ref` of `s` tinted `tint` over a 3D view (`area`, `cam`): its
 /// triangles that face the camera.
 pub fn drawFace(s: Shown, ref: FaceRef, area: dvui.Rect.Physical, cam: camera3d.Cam3d, tint: dvui.Color) void {
@@ -624,7 +627,7 @@ pub fn chooseEvent(e: *dvui.Event, wd: *dvui.WidgetData, v: u8, area: dvui.Rect.
 }
 
 /// Faces tinted in the mesh being drawn now: by triangle, 1 under the
-/// pointer, 2 chosen. Set by `tintFaces` before a view's mesh is drawn,
+/// pointer, 2 chosen, 3 marked. Set by `tintFaces` before a view's mesh is drawn,
 /// cleared after, so the tint is shaded and hidden as the faces are.
 var tints: std.AutoHashMapUnmanaged(u32, u8) = .empty;
 /// A hash of what is tinted (for a mesh kept on the GPU).
@@ -634,8 +637,12 @@ pub var tint_key: u64 = 0;
 pub fn tinted(k: usize, base: dvui.Color) dvui.Color {
     if (tints.count() == 0) return base;
     const t = tints.get(@intCast(k)) orelse return base;
-    const c = if (t == 2) chosen_tint else hover_tint;
-    const f: f32 = if (t == 2) 0.6 else 0.45;
+    const c = switch (t) {
+        2 => chosen_tint,
+        3 => marked_tint,
+        else => hover_tint,
+    };
+    const f: f32 = if (t == 1) 0.45 else 0.6;
     const mix = struct {
         fn m(x: u8, y: u8, w: f32) u8 {
             return @intFromFloat(@round(@as(f32, @floatFromInt(x)) * (1 - w) + @as(f32, @floatFromInt(y)) * w));
@@ -647,23 +654,30 @@ pub fn tinted(k: usize, base: dvui.Color) dvui.Color {
 /// The faces view `v` tints (`s`): the chosen one and the one under the
 /// pointer (`under`, else the hover a click would choose).
 pub fn tintFaces(v: u8, s: Shown, under: ?FaceRef, area: dvui.Rect.Physical) void {
+    tintThese(v, s, under, if (doc.state.context == .face) doc.state.context.face else null, &.{}, area);
+}
+
+/// The same with the chosen face said, and `marked` faces.
+pub fn tintThese(v: u8, s: Shown, under: ?FaceRef, chosen: ?FaceRef, marked: []const FaceRef, area: dvui.Rect.Physical) void {
     tints.clearRetainingCapacity();
     // The pointer gone from the view (over a pane, say): nothing under it.
     if (hover != null and hover.?.view == v and !area.contains(dvui.currentWindow().mouse_pt)) hover = null;
     const ar = dvui.currentWindow().arena();
     var h = std.hash.Wyhash.init(0);
+    for (marked) |f| {
+        for (faceTris(ar, s, f)) |ti| tints.put(std.heap.c_allocator, ti, 3) catch {};
+        h.update(std.mem.asBytes(&f));
+        h.update("marked");
+    }
     const hv: ?FaceRef = under orelse if (hover) |x| (if (x.view == v) x.hit.face else null) else null;
     if (hv) |f| {
         for (faceTris(ar, s, f)) |ti| tints.put(std.heap.c_allocator, ti, 1) catch {};
         h.update(std.mem.asBytes(&f));
     }
-    switch (doc.state.context) {
-        .face => |f| {
-            for (faceTris(ar, s, f)) |ti| tints.put(std.heap.c_allocator, ti, 2) catch {};
-            h.update(std.mem.asBytes(&f));
-            h.update("chosen");
-        },
-        else => {},
+    if (chosen) |f| {
+        for (faceTris(ar, s, f)) |ti| tints.put(std.heap.c_allocator, ti, 2) catch {};
+        h.update(std.mem.asBytes(&f));
+        h.update("chosen");
     }
     tint_key = if (tints.count() == 0) 0 else h.final();
 }

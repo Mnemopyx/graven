@@ -23,6 +23,7 @@
 
 const std = @import("std");
 const measure = @import("measure.zig");
+pub const PrintFinish = @import("print_finish.zig").PrintFinish;
 const model = @import("model.zig");
 const process = @import("process.zig");
 const art = @import("art.zig");
@@ -259,6 +260,8 @@ pub const Part = struct {
     /// 2026-12-28): up in the plan's 3D view, its 3MF and its checks is
     /// away from the bed. `fab.standing` turns it.
     bed: BedSide = .bottom,
+    /// How what prints it is to leave its surfaces (Mnemopyx, 2026-12-28).
+    finish: PrintFinish = .{},
 };
 
 pub const BedSide = enum {
@@ -318,6 +321,7 @@ pub const Operation = struct {
 pub const PrintedObject = struct {
     object: @import("space_list.zig").RefOf(model.Generated) = .{},
     bed: BedSide = .bottom,
+    finish: PrintFinish = .{},
 };
 
 /// An FDM operation's bed layout (plan 9, the owner 2026-12-06): the

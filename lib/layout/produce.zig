@@ -23,6 +23,7 @@ const threemf = @import("graven_format_threemf");
 const output = @import("graven_format_svg").write;
 const gerber = @import("graven_format_gerber");
 const manufacture = model.manufacture;
+const print_finish = @import("print_finish.zig");
 const Allocator = std.mem.Allocator;
 
 pub const File = struct {
@@ -117,12 +118,16 @@ pub const Print = struct {
     stair: f64,
     tolerance: f64,
     meta: threemf.Meta,
+    /// Its surfaces' finish, as it stands on the bed.
+    finish: print_finish.Made = .{},
+    /// The slicer its file is for: a finish is said in its words.
+    reads: threemf.Reads = .parts,
 
     pub fn threeMf(p: Print, a: Allocator, rounder: ?Rounder) !File {
         const ms = try meshes(a, p.steps orelse return error.NoSteps, p.rounds, p.stair, p.tolerance, .bottom, rounder);
         return .{
             .name = try std.fmt.allocPrint(a, "{s}.3mf", .{p.stem}),
-            .data = try threemf.packageMeta(a, p.name, ms.parts, p.meta),
+            .data = try finishedFile(a, p.name, ms.parts, p.finish, p.meta, p.reads, p.tolerance),
             .square = ms.square,
         };
     }
@@ -139,10 +144,107 @@ pub const Print = struct {
         out.stem = try a.dupe(u8, p.stem);
         if (p.steps) |s| out.steps = try fab.ownSteps(a, s);
         out.rounds = try a.dupe(fab.Round, p.rounds);
+        out.finish = try p.finish.own(a);
         inline for (@typeInfo(threemf.Meta).@"struct".field_names) |f| @field(out.meta, f) = try a.dupe(u8, @field(p.meta, f));
         return out;
     }
 };
+
+/// `ps` finished as `f` has it: triangles marked, and the shapes settings
+/// change in added to each piece they reach.
+fn finished(a: Allocator, ps: []const threemf.Part, f: print_finish.Made, tolerance: f64) ![]const threemf.Part {
+    if (!f.isSet() or ps.len == 0) return ps;
+    var out: std.ArrayList(threemf.Part) = .empty;
+    for (ps) |p| {
+        var q = p;
+        if (f.paints()) {
+            const marks = try a.alloc(bool, p.mesh.triangles.len);
+            var any = false;
+            for (marks, p.mesh.triangles) |*d, t| {
+                const c = [3][3]f64{ p.mesh.vertices[t[0]], p.mesh.vertices[t[1]], p.mesh.vertices[t[2]] };
+                var mid: [3]f64 = undefined;
+                for (&mid, 0..) |*x, k| x.* = (c[0][k] + c[1][k] + c[2][k]) / 3;
+                d.* = f.marked(mid, geom.v3.unit(geom.v3.cross(geom.v3.sub(c[1], c[0]), geom.v3.sub(c[2], c[0]))));
+                any = any or d.*;
+            }
+            if (any) q.fuzzy = marks;
+        }
+        try out.append(a, q);
+    }
+    const count = pieceCount(ps);
+    for (f.modifiers, 1..) |x, n| {
+        const mesh: threemf.Mesh = switch (x.shape) {
+            .prism => |p| try threemf.prism(a, p.outline, p.z0, p.z1, tolerance),
+            .mesh => |m| .{ .vertices = try wide(a, m.pos), .triangles = m.tris },
+        };
+        if (mesh.triangles.len == 0) continue;
+        const box = boxOf(&.{mesh});
+        for (0..count) |k| {
+            var its: std.ArrayList(threemf.Mesh) = .empty;
+            var first: ?threemf.Part = null;
+            for (ps) |p| if (p.piece == k) {
+                try its.append(a, p.mesh);
+                if (first == null) first = p;
+            };
+            const b = boxOf(its.items);
+            if (box.x1 < b.x0 or box.x0 > b.x1 or box.y1 < b.y0 or box.y0 > b.y1) continue;
+            var q = first orelse continue;
+            q.name = try std.fmt.allocPrint(a, "Finish {d}", .{n});
+            q.mesh = mesh;
+            q.modifier = x.look;
+            try out.append(a, q);
+        }
+    }
+    return out.items;
+}
+
+fn wide(a: Allocator, pos: []const [3]f32) Allocator.Error![]const [3]f64 {
+    const out = try a.alloc([3]f64, pos.len);
+    for (out, pos) |*d, p| d.* = .{ p[0], p[1], p[2] };
+    return out;
+}
+
+/// What meshes cover, from above.
+fn boxOf(ms: []const threemf.Mesh) geom.Box {
+    var b = geom.Box.empty;
+    for (ms) |m| for (m.vertices) |v| {
+        b = b.addPoint(.{ .x = v[0], .y = v[1] });
+    };
+    return b;
+}
+
+fn pieceCount(ps: []const threemf.Part) u32 {
+    var n: u32 = 0;
+    for (ps) |p| n = @max(n, p.piece + 1);
+    return n;
+}
+
+fn wholeOf(f: print_finish.Made) threemf.finish.Whole {
+    return .{ .look = f.look, .fuzz_depth = f.fuzz_depth, .fuzz_spacing = f.fuzz_spacing, .marks = f.paints(), .only_marks = f.allByMarks() };
+}
+
+/// `ps` as a 3MF file: as any program reads it, or, with a finish, as the
+/// slicer `reads` is does.
+fn finishedFile(a: Allocator, name: []const u8, ps: []const threemf.Part, f: print_finish.Made, meta: threemf.Meta, reads: threemf.Reads, tolerance: f64) ![]u8 {
+    return packedFile(a, name, try finished(a, ps, f, tolerance), f, meta, reads);
+}
+
+/// The same of parts already finished.
+fn packedFile(a: Allocator, name: []const u8, ps: []const threemf.Part, f: print_finish.Made, meta: threemf.Meta, reads: threemf.Reads) ![]u8 {
+    if (!f.isSet()) return threemf.packageMeta(a, name, ps, meta);
+    const count = pieceCount(ps);
+    const names = try a.alloc([]const u8, count);
+    for (names, 1..) |*d, k| d.* = if (count == 1) name else try std.fmt.allocPrint(a, "{s} {d}", .{ name, k });
+    const wholes = try a.alloc(threemf.finish.Whole, count);
+    @memset(wholes, wholeOf(f));
+    var colours: std.ArrayList([]const u8) = .empty;
+    for (ps) |p| {
+        for (colours.items) |c| {
+            if (std.mem.eql(u8, c, p.colour)) break;
+        } else try colours.append(a, p.colour);
+    }
+    return threemf.packageFilaments(a, name, ps, names, colours.items, wholes, meta, reads);
+}
 
 /// What one bed prints, put together for a slicer (`threemf.packageFilaments`):
 /// its parts and generated objects, each where it stands.
@@ -150,6 +252,8 @@ pub const Plate = struct {
     a: Allocator,
     parts: std.ArrayList(threemf.Part) = .empty,
     names: std.ArrayList([]const u8) = .empty,
+    /// Each piece's finish.
+    wholes: std.ArrayList(threemf.finish.Whole) = .empty,
     /// Its colours, by name, in the order met: a filament each.
     colours: std.ArrayList(model.FabColour) = .empty,
     square: bool = false,
@@ -158,15 +262,16 @@ pub const Plate = struct {
     pub fn addPrint(pl: *Plate, p: Print, at: geom.Point, rounder: ?Rounder) !void {
         const ms = try meshes(pl.a, p.steps orelse return error.NoSteps, p.rounds, p.stair, p.tolerance, .bottom, rounder);
         pl.square = pl.square or ms.square;
-        try pl.add(p.name, ms.parts, at);
+        try pl.add(p.name, try finished(pl.a, ms.parts, p.finish, p.tolerance), p.finish, at);
     }
 
     /// Generated object `o`, its frame at `at`.
     pub fn addObject(pl: *Plate, o: PrintedMesh, at: geom.Point) !void {
-        try pl.add(o.name, try objectParts(pl.a, o), at);
+        const ps, const f = try objectParts(pl.a, o);
+        try pl.add(o.name, ps, f, at);
     }
 
-    fn add(pl: *Plate, name: []const u8, ps: []const threemf.Part, at: geom.Point) !void {
+    fn add(pl: *Plate, name: []const u8, ps: []const threemf.Part, f: print_finish.Made, at: geom.Point) !void {
         const first: u32 = @intCast(pl.names.items.len);
         var count: u32 = 0;
         for (ps) |p| {
@@ -181,6 +286,7 @@ pub const Plate = struct {
                 if (std.mem.eql(u8, c.name, p.colour)) break;
             } else try pl.colours.append(pl.a, .{ .name = p.colour, .color = p.color });
         }
+        try pl.wholes.appendNTimes(pl.a, wholeOf(f), count);
         for (0..count) |k| try pl.names.append(pl.a, if (count == 1) name else try std.fmt.allocPrint(pl.a, "{s} {d}", .{ name, k + 1 }));
     }
 
@@ -190,7 +296,7 @@ pub const Plate = struct {
         const own = pl.colours.items[0..@min(pl.colours.items.len, most)];
         const colours = try pl.a.alloc([]const u8, own.len);
         for (colours, own) |*d, c| d.* = c.name;
-        return threemf.packageFilaments(pl.a, name, pl.parts.items, pl.names.items, colours, for_);
+        return threemf.packageFilaments(pl.a, name, pl.parts.items, pl.names.items, colours, pl.wholes.items, .{}, for_);
     }
 };
 
@@ -215,18 +321,28 @@ fn printOf(a: Allocator, m: *const model.Model, mp: manufacture.Plan, panel: usi
         if (o) break m.profileById(refId(op.process));
     } else null;
     const stands: ?fab.Standing = fab.standing(a, m, mp, on, panel, placed, faces) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory else null;
+    const f: manufacture.PrintFinish = if (mp.part(pn.id)) |x| x.finish else .{};
     const made: ?[]const fab.Step = fab.madeBy(a, m, mp, on, panel, placed, faces) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory else null;
+    // (As it stands on the bed.)
+    const steps = if (stands != null and made != null) try stands.?.steps(a, made.?) else null;
     return .{
         .panel = pn.id,
         .name = m.nameOf(pn),
         .stem = try safe(a, m.nameOf(pn)),
-        // (As it stands on the bed.)
-        .steps = if (stands != null and made != null) try stands.?.steps(a, made.?) else null,
+        .steps = steps,
+        .finish = if (steps != null and f.isSet()) try print_finish.ofPart(a, m, panel, f, try fab.slabs(a, steps.?, stair(pr)), placed.map, stands.?) else .{},
+        .reads = readsOf(mp),
         .rounds = try (stands orelse fab.Standing.as_designed).rounds(a, try fab.madeRounds(a, m, mp, on, panel)),
         .stair = stair(pr),
         .tolerance = mp.tolerance,
         .meta = try threemfMeta(a, m),
     };
+}
+
+/// The slicer plan `mp`'s files are for; Bambu Studio's and OrcaSlicer's
+/// where none is chosen.
+pub fn readsOf(mp: manufacture.Plan) threemf.Reads {
+    return if (mp.slicing.slicer == .prusa) .ranges else .parts;
 }
 
 /// Every print of plan `mp`, all of it `a`'s: a copy of the outlines,
@@ -1149,20 +1265,28 @@ pub const PrintedMesh = struct {
     mesh: geom.TriMesh,
     colour: []const model.FabColour,
     bed: manufacture.BedSide,
+    finish: manufacture.PrintFinish = .{},
+    /// The slicer its file is for.
+    reads: threemf.Reads = .parts,
 };
 
 /// `o` as 3MF, standing as it is printed, a mesh a colour.
 pub fn objectFile(a: Allocator, o: PrintedMesh, meta: threemf.Meta) !File {
+    const ps, const f = try objectParts(a, o);
     return .{
         .name = try std.fmt.allocPrint(a, "{d} {s}.3mf", .{ o.op + 1, try safe(a, o.name) }),
-        .data = try threemf.packageMeta(a, o.name, try objectParts(a, o), meta),
+        // (Already finished: a mesh's finish needs no tolerance.)
+        .data = try packedFile(a, o.name, ps, f, meta, o.reads),
         .op = o.op,
     };
 }
 
-/// `o`'s meshes, one a colour, standing as it is printed.
-fn objectParts(a: Allocator, o: PrintedMesh) ![]const threemf.Part {
-    const pos = try fab.Standing.ofMesh(o.mesh.pos, o.bed).points(a, o.mesh.pos);
+/// `o`'s meshes, one a colour, standing as it is printed, finished; and
+/// its finish.
+fn objectParts(a: Allocator, o: PrintedMesh) !struct { []const threemf.Part, print_finish.Made } {
+    const stands: fab.Standing = .ofMesh(o.mesh.pos, o.bed);
+    const pos = try stands.points(a, o.mesh.pos);
+    const f: print_finish.Made = if (o.finish.isSet()) try print_finish.ofMesh(a, o.finish, pos, o.mesh.tris, stands) else .{};
     var colours: std.ArrayList(model.FabColour) = .empty;
     var tris: std.ArrayList(std.ArrayList(u32)) = .empty;
     for (o.mesh.tris, o.colour) |t, c| {
@@ -1186,7 +1310,7 @@ fn objectParts(a: Allocator, o: PrintedMesh) ![]const threemf.Part {
         }
         p.* = .{ .name = o.name, .colour = c.name, .color = c.color, .mesh = try threemf.weld(a, xyz, own, 1e-4) };
     }
-    return parts;
+    return .{ try finished(a, parts, f, threemf.default_tolerance), f };
 }
 
 test "a generated object as 3MF stands on the side it is printed on" {
@@ -1500,4 +1624,98 @@ pub fn isoDay(a: Allocator, t: i64) Allocator.Error![]const u8 {
     const yd = es.getEpochDay().calculateYearDay();
     const md = yd.calculateMonthDay();
     return std.fmt.allocPrint(a, "{d:0>4}-{d:0>2}-{d:0>2}", .{ yd.year, md.month.numeric(), md.day_index + 1 });
+}
+
+test "a finish: the whole, a side, a drawn area; for each slicer, right way up and turned over" {
+    const gpa = std.testing.allocator;
+    const expect = std.testing.expect;
+    var m: model.Model = .init(gpa);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const plate = try m.placePanel("Plate", .{ .space = m.spaceRef(0), .w = measure.mm(40), .h = measure.mm(24) }, .{ .x = 0, .y = 0 });
+    const holes = try m.addSketchSpace("Places");
+    _ = try m.editSketch(holes, .{ .circle = .{ .c = .{ .x = 32, .y = 12 }, .r = 4 } });
+    const area = try m.addSketchSpace("Area");
+    _ = try m.editSketch(area, .{ .circle = .{ .c = .{ .x = 14, .y = 12 }, .r = 8 } });
+    const grey: model.FabOp = .{ .add = .{ .name = "grey", .color = .hex("#808080") } };
+    var layers = [_]model.FabLayer{
+        .{ .name = "Pad", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = measure.mm(6), .op = grey },
+        .{ .name = "Hole", .source = .{ .sketch = m.refFor(model.SketchItem, m.sketches.items[holes].id) }, .op = .subtract },
+    };
+    try m.setPanelFab(plate, .{ .thickness = model.lengthMm(6), .layers = &layers });
+    const id = m.panels.items[plate].id;
+    try m.setSketchSupport(area, .{ .panel = m.refFor(model.Face, id), .face = .{ .top = true } });
+    const fdm = try m.addProcess(model.process.builtin("Generic FDM, 0.4 mm nozzle").?);
+    var labels: place.Labels = .init(gpa, &.{});
+    defer labels.deinit();
+    var placed = try place.solve(gpa, &m, .{ .panel = plate }, &labels);
+    defer placed.deinit();
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const left: print_finish.Spot = .{ .where = .{ .face = .{ .at = .{ 0, 10, 3 }, .normal = .{ -1, 0, 0 } } }, .look = .{ .sides = .fuzzy } };
+    const top: print_finish.Spot = .{ .where = .{ .face = .{ .at = .{ 2, 2, 6 }, .normal = .{ 0, 0, 1 } } }, .look = .{ .top = .concentric } };
+    const drawn: print_finish.Spot = .{ .where = .{ .area = m.refFor(model.SketchItem, m.sketches.items[area].id) }, .look = .{ .top = .concentric, .ironing = .top } };
+    const gone: print_finish.Spot = .{ .where = .{ .face = .{ .at = .{ 50, 10, 3 }, .normal = .{ -1, 0, 0 } } }, .look = .{ .sides = .fuzzy } };
+    var smooth = left;
+    smooth.look.sides = .smooth;
+    const all: print_finish.Look = .{ .sides = .fuzzy, .top = .concentric, .ironing = .topmost };
+    const cases = [_]struct { name: []const u8, finish: manufacture.PrintFinish }{
+        .{ .name = "plain", .finish = .{} },
+        .{ .name = "whole", .finish = .{ .look = all, .fuzz_depth = measure.mm(0.4), .fuzz_spacing = measure.mm(0.6) } },
+        .{ .name = "side", .finish = .{ .spots = &.{ left, gone } } },
+        .{ .name = "all-but-side", .finish = .{ .look = .{ .sides = .fuzzy }, .spots = &.{smooth} } },
+        .{ .name = "area", .finish = .{ .spots = &.{drawn} } },
+        .{ .name = "top", .finish = .{ .spots = &.{top} } },
+    };
+    const to = @import("graven_platform").env("GRAVEN_FINISH_OUT");
+    for (cases) |c| for ([_]manufacture.BedSide{ .bottom, .top }) |side| for ([_]threemf.Reads{ .parts, .ranges }) |reads| {
+        const mp: manufacture.Plan = .{
+            .name = "Make",
+            .slicing = .{ .slicer = if (reads == .ranges) .prusa else .bambu },
+            .parts = &.{.{ .panel = m.refFor(model.Face, id), .bed = side, .finish = c.finish }},
+            .operations = &.{.{ .name = "Print", .process = m.refFor(model.Process, fdm), .targets = &.{
+                .{ .panel = m.refFor(model.Face, id), .layer = "Pad" },
+                .{ .panel = m.refFor(model.Face, id), .layer = "Hole" },
+            } }},
+        };
+        const p = try (try printOf(a, &m, mp, plate, &placed, &.{})).?.own(a);
+        var pl: Plate = .{ .a = a };
+        try pl.addPrint(p, .{ .x = 105, .y = 115 }, null);
+        const bytes = try pl.threeMf("Finish", reads, 4);
+        if (to) |dir| if (side == .bottom or c.finish.spots.len > 0) try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = try std.fmt.allocPrint(a, "{s}/{s}-{s}-{s}.3mf", .{ dir, c.name, @tagName(side), @tagName(reads) }), .data = bytes });
+        const marks = std.mem.count(u8, bytes, "fuzzy_skin=\"4\"");
+        const has = struct {
+            fn f(b: []const u8, s: []const u8) bool {
+                return std.mem.indexOf(u8, b, s) != null;
+            }
+        }.f;
+        const file = (try p.threeMf(a, null)).data;
+        try expect(has(file, "Metadata/") == p.finish.isSet());
+        if (std.mem.eql(u8, c.name, "whole")) {
+            try expect(marks == 0);
+            try expect(has(bytes, "key=\"fuzzy_skin\" value=\"external\""));
+            try expect(has(bytes, if (reads == .ranges) "key=\"fuzzy_skin_point_dist\" value=\"0.600\"" else "key=\"fuzzy_skin_point_distance\" value=\"0.600\""));
+        } else if (std.mem.eql(u8, c.name, "side")) {
+            // The wall's two triangles, on the side it stands on.
+            try std.testing.expectEqual(2, marks);
+            try std.testing.expectEqualSlices(print_finish.Found, &.{ .yes, .gone }, p.finish.found);
+            const x = p.finish.walls[0].wall.layers.segments[0].start().x;
+            try std.testing.expectApproxEqAbs(@as(f64, if (side == .top) 40 else 0), x, 1e-9);
+        } else if (std.mem.eql(u8, c.name, "all-but-side")) {
+            // The three others' (the hole's left smooth).
+            try std.testing.expectEqual(6, marks);
+            try expect(has(bytes, "key=\"fuzzy_skin\" value=\"none\""));
+        } else if (std.mem.eql(u8, c.name, "area") or std.mem.eql(u8, c.name, "top")) {
+            // Nothing to finish with that side on the bed.
+            try std.testing.expectEqual(@as(print_finish.Found, if (side == .top) .down else .yes), p.finish.found[0]);
+            try std.testing.expectEqual(@as(usize, if (side == .top) 0 else 1), p.finish.modifiers.len);
+            if (side == .top) continue;
+            try expect(has(bytes, if (reads == .ranges) "ParameterModifier" else "modifier_part"));
+            const r = p.finish.modifiers[0].shape.prism;
+            const disc = std.math.pi * 64.0;
+            try std.testing.expectApproxEqAbs(@as(f64, if (std.mem.eql(u8, c.name, "area")) disc else 40 * 24 - std.math.pi * 16.0), r.outline.signedArea(), 1e-6);
+        }
+    };
 }
