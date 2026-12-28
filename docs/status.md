@@ -1976,6 +1976,15 @@ Five improvements offered after the trial run; Mnemopyx: "Proceed through this l
 - **Operations as a sequence** (`sequence.zig`, `lib/layout/sheet_cut.zig`): a plan's steps at the foot of its views (Stock, each operation, Finished; PgUp and PgDn, and on the ribbon). What is cut lies in its sheet until it is cut, then comes up out of it, the slugs of its holes left behind. The sheet is drawn 10 mm round its parts: a plan does not say how large it is. A sheet whose pieces are what is wanted (hex tiles) shows them finished, where its 3D view was empty.
 - **Not yet:** a laser's program does not drop its pieces as it closes each cut; tabs are not drawn in 3D; differences are worked out for filament prints only.
 
+## Plans' limits: bed, build volume and sheet (2026-12-28)
+
+Mnemopyx: "Most plans will have a printbed size/volume limit, with printing on substrate having a sheet size."
+
+- **Bed and build volume**: the machine's, from its process profile, shown beside each operation (Builds up to, Bed; a blade cutter's is its mat). Every part and printed object is held against the machine of every operation that works on it, by its height as built too. A printer's volume is drawn over its bed in 3D.
+- **Sheet**: the plan's own, one size for each sheet material (`manufacture.Plan.stock`; Properties, Sheets: common sizes, or its own). Parts share a sheet where they lie within one together, one sheet to a bed, turned to go on it (`bed.standOnSheets`). Drawn at its true size in both views and in every step; where no size is set, 10 mm round the parts as before.
+- **What is said** (`beds.limits`): too big, fits only turned a quarter, too tall, off its sheet, a sheet larger than the bed (an imposed print's media too). In the plan's warnings, the view's caption, and (all but the turned one) the Log.
+- Not yet: parts moved about on a sheet or nested to save it, a margin a cutter keeps from its sheet's edge, how many sheets a plan takes, the process's own bed edited from the plan's Properties.
+
 ## Overhangs, and which way up a part is printed (2026-12-28)
 
 Mnemopyx: "For FDM, let's recognize unsupported overhangs in 3D geometry and red flag them", and up in the manufacturing view is up on the printer: a panel may be printed with its top on the bed.

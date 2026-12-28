@@ -176,6 +176,12 @@ pub const testing_api = struct {
     pub fn planStep(v: u8) ?usize {
         return @import("sequence.zig").doneIn(v);
     }
+    /// How many things of plan `id` are past a machine's bed or a sheet.
+    pub fn planLimits(id: layout.model.ObjectId) usize {
+        const m = model();
+        const all = @import("beds.zig").limits(dvui.currentWindow().arena(), m.plans.items[m.planIndex(id) orelse return 0].*) catch return 0;
+        return all.len;
+    }
     /// How many windows (splits) the view area has.
     pub fn windowCount() usize {
         var n: usize = 0;

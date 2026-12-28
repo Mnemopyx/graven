@@ -385,6 +385,60 @@ pub const media_sizes = [_]Media{
     .{ .name = "SRA3", .w = measure.mm(320), .h = measure.mm(450) },
 };
 
+/// The sheet a plan prints on or cuts one of its materials from (Mnemopyx,
+/// 2026-12-28: "printing on substrate having a sheet size"): each material
+/// of a plan has at most one. What is made of filament has none: the
+/// machine's build volume is its limit.
+pub const Stock = struct {
+    material: @import("space_list.zig").RefOf(DocMaterial) = .{},
+    w: measure.Length = measure.mm(300),
+    h: measure.Length = measure.mm(300),
+
+    pub fn size(s: Stock) [2]f64 {
+        return .{ measure.mmOf(s.w), measure.mmOf(s.h) };
+    }
+
+    /// Which of `stock_sizes` it is, either way round; null: its own.
+    pub fn named(s: Stock) ?usize {
+        const x = s.size();
+        for (stock_sizes, 0..) |o, i| {
+            const y: [2]f64 = .{ measure.mmOf(o.w), measure.mmOf(o.h) };
+            for ([2][2]f64{ .{ y[0], y[1] }, .{ y[1], y[0] } }) |t| if (@abs(x[0] - t[0]) < 0.01 and @abs(x[1] - t[1]) < 0.01) return i;
+        }
+        return null;
+    }
+};
+
+pub const StockSize = struct { name: []const u8, w: measure.Length, h: measure.Length };
+
+/// Sheet sizes offered: paper, craft cutters', and what plywood, acrylic
+/// and metal are commonly cut to.
+pub const stock_sizes = [_]StockSize{
+    .{ .name = "Letter", .w = measure.mm(215.9), .h = measure.mm(279.4) },
+    .{ .name = "Tabloid", .w = measure.mm(279.4), .h = measure.mm(431.8) },
+    .{ .name = "A4", .w = measure.mm(210), .h = measure.mm(297) },
+    .{ .name = "A3", .w = measure.mm(297), .h = measure.mm(420) },
+    .{ .name = "12 × 12 in", .w = measure.mm(304.8), .h = measure.mm(304.8) },
+    .{ .name = "12 × 24 in", .w = measure.mm(609.6), .h = measure.mm(304.8) },
+    .{ .name = "24 × 48 in", .w = measure.mm(1219.2), .h = measure.mm(609.6) },
+    .{ .name = "4 × 8 ft", .w = measure.mm(2438.4), .h = measure.mm(1219.2) },
+    .{ .name = "300 × 200 mm", .w = measure.mm(300), .h = measure.mm(200) },
+    .{ .name = "600 × 300 mm", .w = measure.mm(600), .h = measure.mm(300) },
+    .{ .name = "600 × 400 mm", .w = measure.mm(600), .h = measure.mm(400) },
+};
+
+/// How something `size` big (mm: across, deep, and high where that counts)
+/// goes in `room`.
+pub const Fits = enum { yes, turned, too_big, too_tall };
+
+pub fn fits(size: [3]f64, room: [3]f64) Fits {
+    const e = 1e-6;
+    const flat = size[0] <= room[0] + e and size[1] <= room[1] + e;
+    if (!flat and !(size[1] <= room[0] + e and size[0] <= room[1] + e)) return .too_big;
+    if (size[2] > room[2] + e) return .too_tall;
+    return if (flat) .yes else .turned;
+}
+
 /// How the pieces are cut from a printed sheet (plan 5, the owner
 /// 2026-12-05: all three).
 pub const CutMethod = enum {
@@ -506,6 +560,16 @@ pub const Plan = struct {
     parts: []const Part = &.{},
     /// In the order they are done.
     operations: []const Operation = &.{},
+    /// How large the sheets of its materials are; a material not here: not
+    /// said.
+    stock: []const Stock = &.{},
+
+    /// The sheet of material `material`; null: not said.
+    pub fn stockOf(p: Plan, material: ObjectId) ?Stock {
+        if (material == .none) return null;
+        for (p.stock) |s| if (model.refId(s.material) == material) return s;
+        return null;
+    }
 
     pub fn part(p: Plan, panel: ObjectId) ?Part {
         for (p.parts) |pt| if (model.refId(pt.panel) == panel) return pt;
@@ -566,6 +630,17 @@ pub const Warning = struct {
         cut_through,
         /// The operation's process profile is not the document's.
         no_process,
+        /// A part or printed object larger than the machine's bed (`size`,
+        /// `room`), or that it holds only turned a quarter, or taller than
+        /// it builds.
+        too_big,
+        only_turned,
+        too_tall,
+        /// Parts that lie further apart, or are larger, than their
+        /// material's sheet.
+        off_sheet,
+        /// A sheet larger than the bed of the machine that takes it.
+        sheet_too_big,
     },
     operation: ?usize = null,
     /// The panel it is about.
@@ -574,6 +649,9 @@ pub const Warning = struct {
     why: []const u8 = "",
     /// The passes it takes (few_passes).
     passes: u32 = 0,
+    /// What is too big, and what it has to go in, mm.
+    size: [3]f64 = @splat(0),
+    room: [3]f64 = @splat(0),
 };
 
 /// Layer `l` of panel `panel` as an operation of process `kind` on `mat`
@@ -787,6 +865,16 @@ pub fn warnings(a: Allocator, m: *const model.Model, p: Plan) Allocator.Error![]
 }
 
 const testing = std.testing;
+
+test "what fits a bed, a build volume and a sheet" {
+    const room: [3]f64 = .{ 250, 210, 200 };
+    try testing.expectEqual(Fits.yes, fits(.{ 250, 210, 200 }, room));
+    try testing.expectEqual(Fits.turned, fits(.{ 205, 240, 10 }, room));
+    try testing.expectEqual(Fits.too_big, fits(.{ 240, 240, 10 }, room));
+    try testing.expectEqual(Fits.too_tall, fits(.{ 205, 240, 201 }, room));
+    try testing.expectEqualStrings("A4", stock_sizes[(Stock{ .w = measure.mm(297), .h = measure.mm(210) }).named().?].name);
+    try testing.expectEqual(null, (Stock{ .w = measure.mm(301), .h = measure.mm(210) }).named());
+}
 
 test "the library: sound materials; what fits what" {
     for (library) |m| try testing.expect(m.valid());

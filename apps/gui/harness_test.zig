@@ -785,6 +785,18 @@ test "a manufacturing plan made in the GUI: parts of materials, operations in or
     for (try layout.model.manufacture.warnings(arena.allocator(), m, pl.*)) |w| {
         try std.testing.expect(w.kind != .mark_after_cut);
     }
+    // Its plate cut from a sheet, whose size is the plan's: Letter holds it,
+    // and one 60 mm wide does not (Mnemopyx, 2026-12-28).
+    try r.choose("plan.sheet.aluminium-5052-black-anodised", "Letter");
+    pl = m.plans.items[m.planIndex(id).?];
+    try std.testing.expectEqual(@as(usize, 1), pl.stock.len);
+    try std.testing.expectEqualStrings("Letter", layout.model.manufacture.stock_sizes[pl.stock[0].named().?].name);
+    try std.testing.expectEqual(@as(usize, 0), api.planLimits(id));
+    try r.field("plan.sheet-width.aluminium-5052-black-anodised", "60");
+    try std.testing.expect(api.planLimits(id) > 0);
+    try r.choose("plan.sheet.aluminium-5052-black-anodised", "Size not set");
+    pl = m.plans.items[m.planIndex(id).?];
+    try std.testing.expectEqual(@as(usize, 0), pl.stock.len);
     // The engraving's mark: the bare metal under the anodising.
     try std.testing.expectEqualStrings("bare aluminium", pl.operations[0].targets[0].colour.?.name);
     // Checked, operation by operation, each against its own process: the

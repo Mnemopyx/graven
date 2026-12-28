@@ -714,6 +714,8 @@ pub fn drawMesh(slot: usize, area: dvui.Rect.Physical, cam: Camera, scene: Scene
         var eu: EdgeUniforms = .{ .clip = u.clip, .view = .{ @floatFromInt(w), @floatFromInt(h), cam.edge_half_px, pull }, .forward = l4(cam.forward orelse ax[2]) };
         eu.forward[3] = scene.lift;
         if (mesh) d.draw(s.edge_pipeline, s.ebuf, 0, s.ecount, std.mem.asBytes(&eu));
+        // (A bed's lines less, not to come through a thin sheet on it.)
+        eu.view[3] = @floatCast(sz * @max(0.01, 0.5 / cam.ppm));
         if (props) d.draw(s.edge_pipeline, s.prop_lines.buf, 0, s.prop_lines.count, std.mem.asBytes(&eu));
     }
     if (props) d.draw(s.clear_pipeline, s.props.buf, s.props_clear, s.props.count, lit);

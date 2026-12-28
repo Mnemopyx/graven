@@ -125,6 +125,7 @@ const sketch_tools = @import("sketch/tools.zig");
 const part_design = @import("view3d/part_design.zig");
 const refs3d = @import("refs3d.zig");
 pub const programs = @import("programs.zig");
+const beds = @import("beds.zig");
 const sequence = @import("sequence.zig");
 const figure_props = @import("figure_props.zig");
 const tile_sketch = @import("tile_sketch.zig");
@@ -8507,7 +8508,21 @@ pub fn warningText(buf: []u8, w: manufacture.Warning) []const u8 {
         .few_passes => std.fmt.bufPrint(buf, "Operation {d}: {s} takes {d} passes to cut through; the operation has fewer.", .{ op, panel, w.passes }),
         .cut_through => std.fmt.bufPrint(buf, "Operation {d} cuts {s} · {s} right through; it is meant to go only part of the way down.", .{ op, panel, w.layer }),
         .no_process => std.fmt.bufPrint(buf, "Operation {d} has no process.", .{op}),
+        .too_big => if (w.room[2] < std.math.inf(f64))
+            std.fmt.bufPrint(buf, "Operation {d}: {s} is {d:.0} × {d:.0} mm, more than the {d:.0} × {d:.0} mm its printer builds on.", .{ op, madeName(w.panel), w.size[0], w.size[1], w.room[0], w.room[1] })
+        else
+            std.fmt.bufPrint(buf, "Operation {d}: {s} is {d:.0} × {d:.0} mm, more than its machine's {d:.0} × {d:.0} mm bed.", .{ op, madeName(w.panel), w.size[0], w.size[1], w.room[0], w.room[1] }),
+        .only_turned => std.fmt.bufPrint(buf, "Operation {d}: {s} fits its machine's {d:.0} × {d:.0} mm bed only turned a quarter.", .{ op, madeName(w.panel), w.room[0], w.room[1] }),
+        .too_tall => std.fmt.bufPrint(buf, "Operation {d}: {s} is {d:.0} mm tall; its printer builds {d:.0} mm.", .{ op, madeName(w.panel), w.size[2], w.room[2] }),
+        .off_sheet => std.fmt.bufPrint(buf, "Operation {d}: {s} does not fit on a {d:.0} × {d:.0} mm sheet of {s}.", .{ op, madeName(w.panel), w.room[0], w.room[1], w.layer }),
+        .sheet_too_big => std.fmt.bufPrint(buf, "Operation {d}: a {d:.0} × {d:.0} mm sheet of {s} is larger than its machine's {d:.0} × {d:.0} mm bed.", .{ op, w.size[0], w.size[1], w.layer, w.room[0], w.room[1] }),
     } catch "";
+}
+
+/// What a plan makes, by name: a panel or a generated object.
+fn madeName(id: ObjectId) []const u8 {
+    const m = &doc.state.model;
+    return if (m.panelIndex(id) == null) (if (m.generatedPtr(id)) |g| m.nameOf(g) else panelNameOf(id)) else panelNameOf(id);
 }
 
 /// The document's 3D references as meshes for a bed (plan 9): z up, mm,
@@ -14439,6 +14454,9 @@ const ProblemKind = enum {
     /// A plan's cutting operation has fewer passes than its part's
     /// thickness takes on its blade cutter.
     few_passes,
+    /// Something a plan makes is larger than its machine's bed, taller than
+    /// it builds, or does not fit its sheet; or the sheet not the bed.
+    past_limits,
     /// A part a plan prints from filament has places with nothing under
     /// them (`layout.overhang`); the second, where turning it over on the
     /// bed leaves less than half of that.
@@ -14554,6 +14572,10 @@ fn fixes(kind: ProblemKind) []const Fix {
         },
         .overhangs => &.{
             .{ .label = "Show it in 3D", .run = manufacture_view.fixShowPlan3d },
+            .{ .label = "Choose the plan…", .run = manufacture_view.fixChoosePlan },
+        },
+        .past_limits => &.{
+            .{ .label = "Show it on its bed", .run = manufacture_view.fixShowPlanTop },
             .{ .label = "Choose the plan…", .run = manufacture_view.fixChoosePlan },
         },
         .overhangs_bed => &.{
@@ -15157,7 +15179,8 @@ pub fn refreshProblems() void {
             };
         }
     }
-    // Plans' cutting operations with too few passes for the part.
+    // Plans' cutting operations with too few passes for the part, and what
+    // is past a machine's bed or a sheet.
     for (doc.state.model.plans.items) |plan| {
         const ws = manufacture.warnings(a, &doc.state.model, plan.*) catch continue;
         for (ws) |w| {
@@ -15166,6 +15189,12 @@ pub fn refreshProblems() void {
             const have = plan.operations[k].passes;
             const text = std.fmt.allocPrint(a, "Plan “{s}”, operation {d} ({s}): {s} takes {d} passes to cut through; it has {d}.", .{ plan.name, k + 1, plan.operations[k].name, panelNameOf(w.panel), w.passes, have }) catch continue;
             list.append(a, .{ .kind = .few_passes, .key = problemKey(.few_passes, &.{ @backingInt(plan.id), k, @backingInt(w.panel), w.passes }, ""), .level = .warning, .text = text, .plan = plan.id, .operation = k, .need_passes = w.passes }) catch {};
+        }
+        for (beds.limits(a, plan.*) catch continue) |w| {
+            if (!beds.stops(w)) continue;
+            var buf: [400]u8 = undefined;
+            const text = std.fmt.allocPrint(a, "Plan “{s}”: {s}", .{ plan.name, warningText(&buf, w) }) catch continue;
+            list.append(a, .{ .kind = .past_limits, .key = problemKey(.past_limits, &.{ @backingInt(plan.id), w.operation orelse 0, @backingInt(w.panel), @backingInt(w.kind) }, w.layer), .level = .warning, .text = text, .plan = plan.id, .operation = w.operation, .container = if (w.panel == .none) null else w.panel }) catch {};
         }
     }
     overhangProblems(a, &list);

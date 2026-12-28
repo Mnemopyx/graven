@@ -10849,6 +10849,7 @@ pub const Model = struct {
             d.objects = try m.a().dupe(manufacture.PrintedObject, op.objects);
         }
         c.operations = ops;
+        c.stock = try m.a().dupe(manufacture.Stock, x.stock);
         return c;
     }
 
@@ -10872,6 +10873,11 @@ pub const Model = struct {
     pub fn removeMaterial(m: *Model, id: ObjectId) Error!void {
         const i = m.materialIndex(id) orelse return error.NoSuchObject;
         for (m.plans.items) |pl| for (pl.parts) |pt| if (refId(pt.material) == id) return error.MaterialInUse;
+        for (m.plans.items) |pl| if (pl.stockOf(id) != null) {
+            var left: std.ArrayList(manufacture.Stock) = .empty;
+            for (pl.stock) |s| if (refId(s.material) != id) try left.append(m.a(), s);
+            pl.stock = left.items;
+        };
         _ = m.materials.orderedRemove(i);
         m.revision += 1;
     }
@@ -10881,6 +10887,7 @@ pub const Model = struct {
     pub fn addPlan(m: *Model, x: manufacture.Plan) Error!ObjectId {
         if (x.name.len == 0 or !(x.tolerance > 0 and x.tolerance <= 1)) return error.BadValue;
         for (x.operations) |op| if (op.passes == 0) return error.BadValue;
+        for (x.stock) |st| for (st.size()) |mm| if (!(mm > 0)) return error.BadValue;
         const id = m.newId();
         var c = try m.dupePlan(x);
         c.id = id;
@@ -10896,6 +10903,7 @@ pub const Model = struct {
         const i = m.planIndex(id) orelse return error.NoSuchObject;
         if (x.name.len == 0 or !(x.tolerance > 0 and x.tolerance <= 1)) return error.BadValue;
         for (x.operations) |op| if (op.passes == 0) return error.BadValue;
+        for (x.stock) |st| for (st.size()) |mm| if (!(mm > 0)) return error.BadValue;
         var c = try m.dupePlan(x);
         c.id = id;
         m.plans.items[i].* = c;

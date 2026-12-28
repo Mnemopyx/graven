@@ -100,7 +100,47 @@ pub fn layout(a: Allocator, s: Settings, items: []const Item) Allocator.Error!st
 /// A bed with parts standing on it where they are laid out: its box, which
 /// parts (the caller's numbering), how far they were moved to be on it, and
 /// whether they fit.
-pub const Stand = struct { bed: Box, items: []const usize, by: geom.Point = .{ .x = 0, .y = 0 }, fits: bool = true };
+pub const Stand = struct {
+    bed: Box,
+    items: []const usize,
+    by: geom.Point = .{ .x = 0, .y = 0 },
+    fits: bool = true,
+    /// The sheet they are made from (`standOnSheets`), its middle on the
+    /// bed's, and whether they lie within it.
+    sheet: ?Box = null,
+    in_sheet: bool = true,
+};
+
+/// `stand`, the parts on sheets `sheet` big (either way round), one to a
+/// bed: those that lie in a sheet together share it. The sheet lies as it
+/// goes on the bed; then as it holds most of them; else as given.
+pub fn standOnSheets(a: Allocator, s: Settings, sheet: [2]f64, boxes: []const Box, taken: []const Box) Allocator.Error![]const Stand {
+    var best: []Stand = &.{};
+    var least: [3]usize = @splat(std.math.maxInt(usize));
+    for ([2][2]f64{ sheet, .{ sheet[1], sheet[0] } }) |sh| {
+        const got = try a.dupe(Stand, try standIn(a, s, .{ @min(sh[0], s.w - 2 * s.margin), @min(sh[1], s.d - 2 * s.margin) }, boxes, taken));
+        const past = sh[0] > s.w + near or sh[1] > s.d + near;
+        var out: usize = 0;
+        for (got) |*st| {
+            var all = Box.empty;
+            for (st.items) |i| all = all.join(boxes[i]);
+            const cx = (st.bed.x0 + st.bed.x1) / 2;
+            const cy = (st.bed.y0 + st.bed.y1) / 2;
+            st.sheet = .{ .x0 = cx - sh[0] / 2, .y0 = cy - sh[1] / 2, .x1 = cx + sh[0] / 2, .y1 = cy + sh[1] / 2 };
+            st.in_sheet = all.width() <= sh[0] + near and all.height() <= sh[1] + near;
+            if (!st.in_sheet) out += 1;
+        }
+        const cost: [3]usize = .{ @intFromBool(past), out, got.len };
+        if (std.mem.order(usize, &cost, &least) == .lt) {
+            least = cost;
+            best = got;
+        }
+    }
+    return best;
+}
+
+/// What a typed size may be out by, mm.
+const near = 1e-6;
 
 /// Parts lying at `boxes` stood on beds `s` big, moved as little as can be:
 /// those next to each other in order share a bed while it holds them as
@@ -109,9 +149,12 @@ pub const Stand = struct { bed: Box, items: []const usize, by: geom.Point = .{ .
 /// moved with it. A part bigger than the bed has one to itself, and does
 /// not fit.
 pub fn stand(a: Allocator, s: Settings, boxes: []const Box, taken: []const Box) Allocator.Error![]const Stand {
+    return standIn(a, s, .{ s.w - 2 * s.margin, s.d - 2 * s.margin }, boxes, taken);
+}
+
+/// `stand`, those that lie within `hold` together sharing a bed.
+fn standIn(a: Allocator, s: Settings, hold: [2]f64, boxes: []const Box, taken: []const Box) Allocator.Error![]const Stand {
     var out: std.ArrayList(Stand) = .empty;
-    const w = s.w - 2 * s.margin;
-    const d = s.d - 2 * s.margin;
     const gap = 0.12 * s.w;
     var i: usize = 0;
     while (i < boxes.len) {
@@ -121,7 +164,7 @@ pub fn stand(a: Allocator, s: Settings, boxes: []const Box, taken: []const Box) 
         i += 1;
         while (i < boxes.len) : (i += 1) {
             const more = all.join(boxes[i]);
-            if (more.width() > w or more.height() > d) break;
+            if (more.width() > hold[0] + near or more.height() > hold[1] + near) break;
             all = more;
             try items.append(a, i);
         }
@@ -152,6 +195,30 @@ pub fn stand(a: Allocator, s: Settings, boxes: []const Box, taken: []const Box) 
 
 fn overlap(x: Box, y: Box) bool {
     return x.x0 < y.x1 and x.x1 > y.x0 and x.y0 < y.y1 and x.y1 > y.y0;
+}
+
+test "parts stood on sheets: one sheet to a bed, turned where only that goes" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const s: Settings = .{ .w = 300, .d = 200, .margin = 0 };
+    const boxes = [_]Box{
+        .{ .x0 = 0, .y0 = 0, .x1 = 90, .y1 = 90 },
+        .{ .x0 = 100, .y0 = 0, .x1 = 190, .y1 = 90 },
+        .{ .x0 = 0, .y0 = 100, .x1 = 90, .y1 = 190 },
+    };
+    // A sheet that holds all three, and goes on the bed only turned.
+    const one = try standOnSheets(arena.allocator(), s, .{ 200, 290 }, &boxes, &.{});
+    try testing.expectEqual(1, one.len);
+    try testing.expectApproxEqAbs(290, one[0].sheet.?.width(), 1e-9);
+    try testing.expect(one[0].in_sheet);
+    // One each.
+    const each = try standOnSheets(arena.allocator(), s, .{ 100, 100 }, &boxes, &.{});
+    try testing.expectEqual(3, each.len);
+    try testing.expect(each[2].in_sheet);
+    // Too small for any.
+    const none = try standOnSheets(arena.allocator(), s, .{ 80, 80 }, &boxes, &.{});
+    try testing.expectEqual(3, none.len);
+    try testing.expect(!none[0].in_sheet and none[0].fits);
 }
 
 test "parts stood on beds where they lie: together while they fit, apart when beds would overlap" {

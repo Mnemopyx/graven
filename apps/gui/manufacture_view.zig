@@ -282,22 +282,71 @@ pub fn planEditor(id: ObjectId) void {
         };
     }
 
+    stockEditor(id, p);
+
     // Operations, in order (a new one goes last).
     app.heading("Operations", .{}, 189);
     app.keyButton(@src(), "add-an-operation", 0, .{ .expand = .horizontal, .id_extra = 190 });
     for (0..p.operations.len) |k| operationEditor(id, p, k, 200 + 100 * k) catch {};
 
     // What is worth a second look.
-    const ws = worthSaying(ar, p, manufacture.warnings(ar, m, p) catch &.{});
+    const ws = std.mem.concat(ar, manufacture.Warning, &.{ beds.limits(ar, p) catch &.{}, worthSaying(ar, p, manufacture.warnings(ar, m, p) catch &.{}) }) catch return;
     app.headingAs("plan.warnings", "{s}", .{if (ws.len == 0) "No warnings" else "Warnings"}, 95);
     for (ws, 0..) |w, k| {
-        var buf: [256]u8 = undefined;
+        var buf: [400]u8 = undefined;
         var tl = dvui.textLayout(@src(), .{}, .{ .id_extra = 96 + 1000 * k, .expand = .horizontal, .background = false, .margin = .{ .y = 2 } });
         tl.addText(app.warningText(&buf, w), .{ .color_text = .{ .color = app.colors.overflow } });
         tl.deinit();
     }
     app.endSection();
     app.keyButton(@src(), "remove-this-plan", 0, .{ .expand = .horizontal, .id_extra = 98, .margin = .{ .y = 10 } });
+}
+
+/// How large the sheets of plan `id`'s materials are, those it prints on,
+/// cuts or marks: a size by name, then its own.
+fn stockEditor(id: ObjectId, p: manufacture.Plan) void {
+    const m = &doc.state.model;
+    const ar = dvui.currentWindow().arena();
+    const mats = beds.sheetMaterials(ar, p) catch return;
+    if (mats.len == 0) return;
+    app.heading("Sheets", .{}, 2400);
+    for (mats, 0..) |mat, k| {
+        const name = m.materials.items[m.materialIndex(mat) orelse continue].material.name;
+        const has = p.stockOf(mat);
+        const named = if (has) |s| s.named() else null;
+        const own = has != null and named == null;
+        var names: std.ArrayList([]const u8) = .empty;
+        names.append(ar, i18n.text("Size not set")) catch return;
+        for (manufacture.stock_sizes) |s| names.append(ar, s.name) catch return;
+        if (own) names.append(ar, i18n.text("Its own size")) catch return;
+        const now: usize = if (named) |i| i + 1 else if (own) names.items.len - 1 else 0;
+        var next = has;
+        var changed = false;
+        app.listItem("plan.sheet", name);
+        if (app.choiceRow(name, names.items, now, 2401 + 10 * k)) |c| if (!(own and c == now)) {
+            changed = true;
+            next = if (c == 0) null else .{ .material = m.refFor(manufacture.DocMaterial, mat), .w = manufacture.stock_sizes[c - 1].w, .h = manufacture.stock_sizes[c - 1].h };
+        };
+        if (has) |s| {
+            app.listItem("plan.sheet-width", name);
+            if (canvas_grids.measureProp("Sheet width, mm", s.w, 10, 10000, 2402 + 10 * k)) |v| {
+                next.?.w = v;
+                changed = true;
+            }
+            app.listItem("plan.sheet-height", name);
+            if (canvas_grids.measureProp("Sheet height, mm", s.h, 10, 10000, 2403 + 10 * k)) |v| {
+                next.?.h = v;
+                changed = true;
+            }
+        }
+        if (!changed) continue;
+        var n = planCopy(p);
+        var stock: std.ArrayList(manufacture.Stock) = .empty;
+        for (p.stock) |s| if (layout.model.refId(s.material) != mat) stock.append(ar, s) catch return;
+        if (next) |s| stock.append(ar, s) catch return;
+        n.stock = stock.items;
+        app.actM(app.mergeKey(.{ "plan sheet", id, mat }), .setPlan, .{ id, n }) catch {};
+    }
 }
 
 /// `ws` without the layers no operation makes that hold nothing (a panel's
@@ -528,6 +577,9 @@ fn operationEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) !void
         n.operations = try manufacture.followed(ar, m, p, n);
         app.actM(pkey, .setPlan, .{ id, n }) catch {};
     }
+    if (m.profileById(layout.model.refId(op.process))) |pr| if (beds.sizeOf(pr.params)) |s| {
+        if (s.high > 0) app.propText("Builds up to", "{d:.0} × {d:.0} × {d:.0} mm", .{ s.w, s.d, s.high }, n0 + 9) else app.propText("Bed", "{d:.0} × {d:.0} mm", .{ s.w, s.d }, n0 + 9);
+    };
     if (canvas_grids.numberProp("Passes", @floatFromInt(op.passes), 1, 100, n0 + 6)) |v| {
         const n = planCopy(p);
         @constCast(n.operations)[k].passes = @intFromFloat(@round(v));
@@ -1395,7 +1447,7 @@ pub fn manufactureView(v: u8) void {
                 cap3.addText(words.fmt("{s}: {s}", .{ plan.name, what }), .{ .color_text = .{ .color = canvas_colours.now.name } })
             else {
                 if (hangsText(slot.?.hangs)) |t| cap3.addText(words.fmt("{s} ", .{t}), .{ .color_text = .{ .color = canvas_colours.now.problem } });
-                if (beds.tooBig(on)) |t| cap3.addText(words.fmt("{s} ", .{t}), .{ .color_text = .{ .color = canvas_colours.now.problem } });
+                if (beds.trouble(plan)) |t| cap3.addText(words.fmt("{s} ", .{t}), .{ .color_text = .{ .color = canvas_colours.now.problem } });
                 cap3.addText(words.fmt("{s} as made{s}. Drag turns, Shift-drag moves, wheel zooms; 3: from above.", .{ plan.name, if (ms.skipped > 0) " (faces too thin to show left out)" else "" }), .{ .color_text = .{ .color = canvas_colours.now.name } });
             }
         } else if (mesh_jobs.anyBuilding()) {
@@ -1410,7 +1462,10 @@ pub fn manufactureView(v: u8) void {
     doc.state.view = look;
     defer doc.state.view = saved;
     const px = dvui.windowNaturalScale();
-    for (on.beds) |b| drawBed(area, b.box, b.fits);
+    for (on.beds) |b| {
+        drawBed(area, b.box, b.fits);
+        if (b.sheet) |sh| doc.state.view.rect(area, sh).stroke(.square, .{ .thickness = px, .color = .{ .color = if (b.in_sheet and beds.sheetOnBed(b)) canvas_colours.now.panel_edge else canvas_colours.now.problem } });
+    }
     const its_sheets = sequence.sheetsShown(v, plan);
     for (its_sheets) |x| drawSheet(area, plan, x[0], x[1]);
     for (parts) |pt| {
@@ -1469,7 +1524,7 @@ pub fn manufactureView(v: u8) void {
     // What it is: what is red in it, the plan, and that a 3D view is to come.
     var cap = dvui.textLayout(@src(), .{}, .{ .background = true, .color_fill = .{ .color = backdrop.opacity(0.85) }, .gravity_x = 0, .gravity_y = 0, .margin = .all(8), .padding = .all(4), .id_extra = v });
     if (plan_findings_shown) if (hangsText(mesh_jobs.planHangs(id) orelse &.{})) |t| cap.addText(words.fmt("{s} ", .{t}), .{ .color_text = .{ .color = canvas_colours.now.problem } });
-    if (beds.tooBig(on)) |t| cap.addText(words.fmt("{s} ", .{t}), .{ .color_text = .{ .color = canvas_colours.now.problem } });
+    if (beds.trouble(plan)) |t| cap.addText(words.fmt("{s} ", .{t}), .{ .color_text = .{ .color = canvas_colours.now.problem } });
     cap.addText(words.fmt("{s}: {s}", .{ plan.name, stillEmpty(plan) orelse (if (prints) i18n.text("from above, as it stands on the print bed. 3: in 3D.") else i18n.text("from above, as its operations make it. 3: in 3D.")) }), .{ .color_text = .{ .color = canvas_colours.now.name } });
     cap.deinit();
     dvui.clipSet(prev_clip);

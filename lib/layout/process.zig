@@ -86,6 +86,12 @@ pub const Kind = enum {
         };
     }
 
+    /// Whether it prints on, cuts or marks a sheet laid on its bed, which
+    /// has a size of its own.
+    pub fn takesSheets(k: Kind) bool {
+        return k != .fdm and k != .pcb;
+    }
+
     /// Whether it cuts parts free (through the stock).
     pub fn cuts(k: Kind) bool {
         return k == .laser_cut or k == .waterjet or k == .blade_cut;

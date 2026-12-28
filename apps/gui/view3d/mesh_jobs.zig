@@ -58,6 +58,8 @@ const MeshSlot = struct {
     piece_hangs: []const PieceHang = &.{},
     /// The triangles of parts just cut, which come away from their sheet.
     lifted: []const [2]usize = &.{},
+    /// How high each of a plan's parts and objects stands on its bed, mm.
+    heights: []const Height = &.{},
     /// When it was last asked for (`mesh_tick`): the oldest goes first.
     used: u64 = 0,
 
@@ -183,6 +185,39 @@ pub fn planHangs(id: ObjectId) ?[]const Hangs {
     return if (sl.gen == doc.doc_generation and sl.failed == null) sl.hangs else null;
 }
 
+const Height = struct { id: ObjectId, high: f64 };
+
+/// How high part or object `id` of the open document's plan `plan` stands on
+/// its bed, mm, as last built; null: not yet.
+pub fn planHeight(plan: ObjectId, id: ObjectId) ?f64 {
+    const sl = meshSlotOf(.{ .plan = plan }) orelse return null;
+    if (sl.gen != doc.doc_generation or sl.failed != null) return null;
+    for (sl.heights) |h| if (h.id == id) return h.high;
+    return null;
+}
+
+/// The height of each part and object of `mesh`, its foot on the bed.
+fn heightsOf(a: std.mem.Allocator, mesh: occt3d.Mesh, owners: []const faces.Owned) ![]const Height {
+    var out: std.ArrayList(Height) = .empty;
+    for (owners) |o| {
+        const id = switch (o.owner) {
+            .panel, .generated => |x| x,
+            else => continue,
+        };
+        var high: f64 = 0;
+        for (mesh.tris[o.tris[0]..o.tris[1]]) |t| for (t) |i| {
+            high = @max(high, mesh.pos[i][2]);
+        };
+        for (out.items) |*h| {
+            if (h.id == id) {
+                h.high = @max(h.high, high);
+                break;
+            }
+        } else try out.append(a, .{ .id = id, .high = high });
+    }
+    return out.items;
+}
+
 /// Once a frame: a plan with overhangs flagged is worked out again when the
 /// document changes, in view or not, so a flag goes when it is mended.
 pub fn watchHangs() void {
@@ -302,6 +337,7 @@ const Build = struct {
         plates: std.ArrayList(geom.Box) = .empty,
         piece_hangs: std.ArrayList(PieceHang) = .empty,
         lifted: std.ArrayList([2]usize) = .empty,
+        heights: []const Height = &.{},
         failed: ?[]const u8 = null,
         ms: f64 = 0,
 
@@ -419,6 +455,7 @@ const Build = struct {
             const n = m.plans.items[pk].operations.len;
             for (0..if (w.src == .stage) @min(w.src.stage.done, n) else n) |k| try w.bedHangs(t, r, &g, m.plans.items[pk].*, k);
         };
+        if (whose != null) r.heights = try heightsOf(a, r.mesh, r.owners.items);
         if (plane) |pl| {
             const from = r.mesh.tris.len;
             try addPlane(a, pl, &r.mesh);
@@ -1001,7 +1038,7 @@ fn collect() void {
     };
     const used = if (sl.src != null and sl.src.?.eql(r.src)) sl.used else mesh_tick;
     sl.clear();
-    sl.* = .{ .arena = r.arena, .src = r.src, .mesh = r.mesh, .rev = r.rev, .gen = r.gen, .ms = r.ms, .failed = r.failed, .used = used, .owners = r.owners.items, .frames = r.frames.items, .hangs = r.hangs.items, .plates = r.plates.items, .piece_hangs = r.piece_hangs.items, .lifted = r.lifted.items };
+    sl.* = .{ .arena = r.arena, .src = r.src, .mesh = r.mesh, .rev = r.rev, .gen = r.gen, .ms = r.ms, .failed = r.failed, .used = used, .owners = r.owners.items, .frames = r.frames.items, .hangs = r.hangs.items, .plates = r.plates.items, .piece_hangs = r.piece_hangs.items, .lifted = r.lifted.items, .heights = r.heights };
     if (r.src == .plan) app.refreshProblems();
 }
 

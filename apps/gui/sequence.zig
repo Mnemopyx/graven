@@ -75,8 +75,8 @@ pub fn has(plan: manufacture.Plan) bool {
 /// the parts, by their panels.
 pub const Sheet = struct { op: usize, box: geom.Box, parts: []const ObjectId };
 
-/// How much of the sheet is shown round what is cut from it, mm. (A plan
-/// does not say how large its sheet is.)
+/// How much of a sheet is shown round what is cut from it, mm, where the
+/// plan does not say how large it is.
 const round = 10;
 
 /// Whether operation `k` cuts parts out: a cutter that makes an outline.
@@ -116,7 +116,10 @@ pub fn sheets(a: std.mem.Allocator, plan: manufacture.Plan) ![]const Sheet {
                 try groups.items[groups.items.len - 1].parts.append(a, id);
             }
         }
-        for (groups.items) |g| try out.append(a, .{ .op = k, .box = g.box, .parts = g.parts.items });
+        for (groups.items) |g| {
+            const said: ?geom.Box = if (on.holding(g.parts.items[0])) |b| b.sheet else null;
+            try out.append(a, .{ .op = k, .box = said orelse g.box, .parts = g.parts.items });
+        }
     }
     return out.items;
 }
