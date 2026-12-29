@@ -20,11 +20,12 @@ pub const polar: tools.Tool = .{
     .name = "polar_grid",
     .next = tools.asks(&.{
         .{ .kind = .place, .ask = "Click the grid's centre. ", .offers = .{ .on = .held } },
-        .{ .kind = .place, .ask = "Click its first side: its angle, and one radius. ", .offers = .{ .on = .held } },
+        .{ .kind = .place, .ask = "Click its first side: its angle, and one radius. ", .size = .last, .offers = .{ .on = .held } },
         .{ .kind = .turn, .ask = "Go round to its last side, and click the other radius. ", .offers = .{ .on = .held } },
     }),
     .stand = standRound,
     .make = makePolar,
+    .count = tools.counts("Sectors", .{.sectors}, 1, 360),
     .after = .stay,
     .example = &example,
 };
@@ -33,20 +34,22 @@ pub const dial: tools.Tool = .{
     .name = "dial",
     .next = tools.asks(&.{
         .{ .kind = .place, .ask = "Click the dial's centre. ", .offers = .{ .on = .held } },
-        .{ .kind = .place, .ask = "Click where it starts, on its rim. ", .offers = .{ .on = .held } },
+        .{ .kind = .place, .ask = "Click where it starts, on its rim. ", .size = .last, .offers = .{ .on = .held } },
         .{ .kind = .turn, .ask = "Go round, either way, to where it ends, and click. " },
     }),
     .stand = standRound,
     .make = makeDial,
+    .count = tools.counts("Large divisions", .{.large}, 1, 360),
     .after = .stay,
     .example = &example,
 };
 
 pub const rect: tools.Tool = .{
     .name = "rect_array",
-    .next = tools.asks(&.{ .{ .kind = .place, .ask = "Click one corner of the array. " }, .{ .kind = .place, .ask = "Click the opposite corner. " } }),
+    .next = tools.asks(&.{ .{ .kind = .place, .ask = "Click one corner of the array. " }, .{ .kind = .place, .ask = "Click the opposite corner. ", .size = .box } }),
     .stand = tools.standHere,
     .make = makeRect,
+    .count = tools.counts("Columns", .{.cols}, 1, 360),
     .after = .stay,
     .example = &.{ .{ .at = .{ .x = 50, .y = 0 } }, .{ .at = .{ .x = 80, .y = 20 } } },
 };

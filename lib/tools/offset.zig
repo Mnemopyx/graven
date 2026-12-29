@@ -11,12 +11,13 @@ pub const tool: tools.Tool = .{
     .name = "offset",
     .next = tools.asks(&.{
         .{ .kind = .piece, .ask = what },
-        .{ .kind = .side, .ask = "Click where the parallel goes, or Tab to type its distance. " },
+        .{ .kind = .side, .size = .made, .ask = "Click where the parallel goes, or Tab to type its distance. " },
     }),
     .check = check,
     .early = true,
     .stand = tools.standHere,
     .make = make,
+    .count = tools.counts("Copies", .{.parallels}, 1, skl.offset.max_copies),
     .after = .leave,
     .example = &.{
         .{ .at = .{ .x = 30, .y = 10 }, .on = .{ .curve = 3 } },

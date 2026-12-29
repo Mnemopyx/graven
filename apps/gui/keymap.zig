@@ -74,7 +74,7 @@ pub const modes = [_]M{
     // A panel's grid instances being placed.
     .{ .name = "panel-edit", .kind = .major, .lifetime = .until_left, .parent = "global", .allows = &.{"panel-edit"} },
     // A sketch being drawn and constrained, and its summary.
-    .{ .name = "sketch", .kind = .major, .lifetime = .until_left, .parent = "global", .allows = &.{ "sketch.tab", "sketch.cancel", "sketch.finish", "sketch.delete", "sketch.select-all", "sketch.constraint", "sketch.tool", "sketch.ink", "sketch.stroke-tool", "sketch.fill-tool", "sketch.fill", "sketch.caption", "sketch.connect", "sketch.divide", "sketch.end", "sketch.show", "sketch.palette", "sketch.transform", "sketch.magnify", "polygon", "tessellate" } },
+    .{ .name = "sketch", .kind = .major, .lifetime = .until_left, .parent = "global", .allows = &.{ "sketch.tab", "sketch.cancel", "sketch.finish", "sketch.delete", "sketch.select-all", "sketch.constraint", "sketch.tool", "sketch.ink", "sketch.stroke-tool", "sketch.fill-tool", "sketch.fill", "sketch.caption", "sketch.connect", "sketch.divide", "sketch.end", "sketch.show", "sketch.palette", "sketch.transform", "sketch.adjust", "sketch.magnify", "polygon", "tessellate" } },
     .{ .name = "sketch.summary", .kind = .sub, .parent = "sketch", .allows = &.{"sketch.summary"} },
     // Text being typed somewhere, the canvas or a field (whatever asked
     // for text input last frame): the digraph key, and the two characters
@@ -472,6 +472,10 @@ pub const action_defs = [_]A{
     .{ .name = "sketch.tool.next", .repeat = true },
     // The variant of the tool that is on, by its digit.
     .{ .name = "sketch.tool.variant", .param = .int },
+    // The size, the turn and the count of what is being drawn.
+    .{ .name = "sketch.adjust.size", .repeat = true, .param = .int },
+    .{ .name = "sketch.adjust.turn", .repeat = true, .param = .int },
+    .{ .name = "sketch.adjust.count", .repeat = true, .param = .int },
     .{ .name = "sketch.transform" },
     // Close up on where a tool wants an answer placed finely, and back.
     .{ .name = "sketch.magnify" },
@@ -999,6 +1003,35 @@ pub const binds = [_]B{
     .{ .mode = "sketch", .chord = "m", .action = "sketch.tool.next" },
     // The Transform tool in a sketch (O is point-on here): Q; M then
     // switches rotate, skew and scale.
+    // While drawing (Mnemopyx, 2026-12-29): + and - its size, [ and ] how
+    // many, < and > turned; Alt, finer. Not drawing, they are the view's
+    // (zoom, tabs). With Shift or without: + and = are one key.
+    .{ .mode = "sketch", .chord = "'+'", .action = "sketch.adjust.size", .arg = 1 },
+    .{ .mode = "sketch", .chord = "'-'", .action = "sketch.adjust.size", .arg = -1 },
+    .{ .mode = "sketch", .chord = "']'", .action = "sketch.adjust.count", .arg = 1 },
+    .{ .mode = "sketch", .chord = "'['", .action = "sketch.adjust.count", .arg = -1 },
+    .{ .mode = "sketch", .chord = "'>'", .action = "sketch.adjust.turn", .arg = 1 },
+    .{ .mode = "sketch", .chord = "'<'", .action = "sketch.adjust.turn", .arg = -1 },
+    .{ .mode = "sketch", .chord = "equal", .action = "sketch.adjust.size", .arg = 1 },
+    .{ .mode = "sketch", .chord = "shift+equal", .action = "sketch.adjust.size", .arg = 1 },
+    .{ .mode = "sketch", .chord = "kp_add", .action = "sketch.adjust.size", .arg = 1 },
+    .{ .mode = "sketch", .chord = "minus", .action = "sketch.adjust.size", .arg = -1 },
+    .{ .mode = "sketch", .chord = "kp_subtract", .action = "sketch.adjust.size", .arg = -1 },
+    .{ .mode = "sketch", .chord = "alt+equal", .action = "sketch.adjust.size", .arg = 2 },
+    .{ .mode = "sketch", .chord = "alt+shift+equal", .action = "sketch.adjust.size", .arg = 2 },
+    .{ .mode = "sketch", .chord = "alt+kp_add", .action = "sketch.adjust.size", .arg = 2 },
+    .{ .mode = "sketch", .chord = "alt+minus", .action = "sketch.adjust.size", .arg = -2 },
+    .{ .mode = "sketch", .chord = "alt+kp_subtract", .action = "sketch.adjust.size", .arg = -2 },
+    .{ .mode = "sketch", .chord = "right_bracket", .action = "sketch.adjust.count", .arg = 1 },
+    .{ .mode = "sketch", .chord = "left_bracket", .action = "sketch.adjust.count", .arg = -1 },
+    .{ .mode = "sketch", .chord = "period", .action = "sketch.adjust.turn", .arg = 1 },
+    .{ .mode = "sketch", .chord = "shift+period", .action = "sketch.adjust.turn", .arg = 1 },
+    .{ .mode = "sketch", .chord = "comma", .action = "sketch.adjust.turn", .arg = -1 },
+    .{ .mode = "sketch", .chord = "shift+comma", .action = "sketch.adjust.turn", .arg = -1 },
+    .{ .mode = "sketch", .chord = "alt+period", .action = "sketch.adjust.turn", .arg = 2 },
+    .{ .mode = "sketch", .chord = "alt+shift+period", .action = "sketch.adjust.turn", .arg = 2 },
+    .{ .mode = "sketch", .chord = "alt+comma", .action = "sketch.adjust.turn", .arg = -2 },
+    .{ .mode = "sketch", .chord = "alt+shift+comma", .action = "sketch.adjust.turn", .arg = -2 },
     .{ .mode = "sketch", .chord = "q", .action = "sketch.transform" },
     .{ .mode = "sketch", .chord = "slash", .action = "sketch.magnify" },
     .{ .mode = "sketch", .chord = "u", .action = "sketch.end.update" },
@@ -1092,13 +1125,8 @@ const geometry_sequences = [_]B{
     .{ .mode = "sketch", .chord = "g j", .action = "sketch.tool.*", .arg = @backingInt(SkTool.mirror) },
     .{ .mode = "sketch", .chord = "g g", .action = "sketch.tool.*", .arg = @backingInt(SkTool.guide) },
     .{ .mode = "sketch", .chord = "g u", .action = "sketch.tool.*", .arg = @backingInt(SkTool.text) },
-    // Copies made as you draw, switched on or off ("while").
-    .{ .mode = "sketch", .chord = "g w m", .action = "sketch.tool.*", .arg = @backingInt(SkTool.draw_mirror) },
-    .{ .mode = "sketch", .chord = "g w r", .action = "sketch.tool.*", .arg = @backingInt(SkTool.draw_radial) },
-    .{ .mode = "sketch", .chord = "g w o", .action = "sketch.tool.*", .arg = @backingInt(SkTool.draw_offset) },
-    .{ .mode = "sketch", .chord = "g w one", .action = "sketch.tool.*", .arg = @backingInt(SkTool.draw_mirror) },
-    .{ .mode = "sketch", .chord = "g w two", .action = "sketch.tool.*", .arg = @backingInt(SkTool.draw_radial) },
-    .{ .mode = "sketch", .chord = "g w three", .action = "sketch.tool.*", .arg = @backingInt(SkTool.draw_offset) },
+    // Parallels made as you draw, switched on or off ("while").
+    .{ .mode = "sketch", .chord = "g w", .action = "sketch.tool.*", .arg = @backingInt(SkTool.draw_offset) },
 };
 
 /// 1 to 9: the recent files on the start screen.

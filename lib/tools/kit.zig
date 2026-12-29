@@ -51,7 +51,24 @@ pub fn Kit(comptime W: type) type {
             /// A distance whose direction counts too, shown and typed with it
             /// (`Maker.way`).
             turns: bool = false,
+            /// What its answer sizes: typed, or stepped with + and -
+            /// (Mnemopyx, 2026-12-29).
+            size: Size = .none,
         };
+
+        pub const Size = enum {
+            none,
+            /// How far it is from the answer before, and which way it lies.
+            last,
+            /// A box's width and height, from the first answer.
+            box,
+            /// What `make` says (`Maker.size`), from `Answer.typed` when that
+            /// is given.
+            made,
+        };
+
+        /// What a count was made, and what it is of.
+        pub const Counted = struct { what: []const u8, n: u32 };
 
         /// What to magnify: about `at`, a place `across` wide, mm (null: not
         /// known yet).
@@ -109,6 +126,10 @@ pub fn Kit(comptime W: type) type {
             only_chooses: bool = false,
             /// Some question of it is `fine`: its options have Magnify.
             fine: bool = false,
+            /// How many of something it makes: `by` more (less, negative), as
+            /// far as there may be. The keys [ and ] while drawing (Mnemopyx,
+            /// 2026-12-29).
+            count: ?*const fn (o: *W.Options, by: i32) Counted = null,
             /// Answers that make something of the example, for the tests,
             /// and what is chosen for them.
             example: []const W.Answer,

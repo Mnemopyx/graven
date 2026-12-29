@@ -330,6 +330,25 @@ pub const Tool = of_sketch.Tool;
 pub const Gather = of_sketch.Gather;
 pub const Run = of_sketch.Run;
 pub const asks = of_sketch.asks;
+pub const Counted = of_sketch.Counted;
+pub const Size = of_sketch.Size;
+
+/// A tool's `count` of the option at `path`, from `lo` to `hi`.
+pub fn counts(comptime what: []const u8, comptime path: anytype, comptime lo: u32, comptime hi: u32) *const fn (*Options, i32) Counted {
+    return struct {
+        fn f(o: *Options, by: i32) Counted {
+            const n: *u32 = if (path.len == 1) &@field(o, @tagName(path[0])) else &@field(@field(o, @tagName(path[0])), @tagName(path[1]));
+            n.* = @intCast(std.math.clamp(@as(i64, n.*) + by, lo, hi));
+            return .{ .what = what, .n = n.* };
+        }
+    }.f;
+}
+
+/// Value `v` one step on or back: to the next whole step from where it is.
+pub fn stepped(v: f64, step: f64, up: bool) f64 {
+    const k = v / step;
+    return step * if (up) @floor(k + 1e-6) + 1 else @ceil(k - 1e-6) - 1;
+}
 pub const standHere = of_sketch.standHere;
 
 /// Tools that work on a sketch.

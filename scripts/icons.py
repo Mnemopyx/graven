@@ -428,23 +428,6 @@ def pencil(x, y):
             + polyline([at(3.4, -2), at(0, 0), at(3.4, 2)]))
 
 
-def draw_mirror():
-    """Mirror as you draw: a line from the pencil, and its reflection."""
-    return (polyline([(9.5, 9), (21, 9)]) + construction([(3, 12.5), (22, 12.5)]) + polyline([(9.5, 16), (21, 16)])
-            + pencil(9.5, 9))
-
-
-def draw_radial():
-    """Radial symmetry as you draw: a spoke from the pencil, and its
-    copies about the centre (hot)."""
-    cx, cy = 14, 12.5
-    out = []
-    for k in range(6):
-        t = -0.75 * math.pi + k * math.pi / 3
-        out += polyline([pt(cx, cy, 2.6, t), pt(cx, cy, 6.5, t)])
-    return out + hot(cx, cy) + pencil(*pt(cx, cy, 6.5, -0.75 * math.pi))
-
-
 def draw_offset():
     """Offset as you draw: a path from the pencil, and its parallel."""
     return (polyline([(9.5, 9.5), (20.5, 9.5), (20.5, 18.5)]) + construction([(9.5, 13.5), (16.5, 13.5), (16.5, 18.5)])
@@ -1316,8 +1299,6 @@ ICONS = {
     "tool-radial": tool_radial(),
     "tool-offset": tool_offset(),
     "tool-guide": tool_guide(),
-    "draw-mirror": draw_mirror(),
-    "draw-radial": draw_radial(),
     "draw-offset": draw_offset(),
     "tool-arc-slot-flat": tool_arc_slot_flat(),
     "tool-ellipse-centre": tool_ellipse_centre(),

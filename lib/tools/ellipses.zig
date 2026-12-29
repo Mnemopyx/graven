@@ -12,7 +12,7 @@ const passes = "Click a place the ellipse passes through. ";
 
 pub const centre: tools.Tool = .{
     .name = "ellipse_centre",
-    .next = tools.asks(&.{ .{ .kind = .place, .ask = "Click the ellipse's centre. ", .offers = .{ .on = .held } }, .{ .kind = .place, .ask = "Click the end of its first axis. ", .offers = .{ .on = .held } }, .{ .kind = .place, .ask = passes, .offers = .{ .on = .passes } } }),
+    .next = tools.asks(&.{ .{ .kind = .place, .ask = "Click the ellipse's centre. ", .offers = .{ .on = .held } }, .{ .kind = .place, .ask = "Click the end of its first axis. ", .size = .last, .offers = .{ .on = .held } }, .{ .kind = .place, .ask = passes, .offers = .{ .on = .passes } } }),
     .stand = standCentre,
     .make = makeCentre,
     .after = .stay,
@@ -44,7 +44,7 @@ fn makeCentre(m: *Maker, c: Answers) Maker.Error!void {
 
 pub const axis: tools.Tool = .{
     .name = "ellipse_axis",
-    .next = tools.asks(&.{ .{ .kind = .place, .ask = "Click one end of the ellipse's first axis. ", .offers = .{ .on = .passes } }, .{ .kind = .place, .ask = "Click its other end. ", .offers = .{ .on = .held } }, .{ .kind = .place, .ask = passes, .offers = .{ .on = .passes } } }),
+    .next = tools.asks(&.{ .{ .kind = .place, .ask = "Click one end of the ellipse's first axis. ", .offers = .{ .on = .passes } }, .{ .kind = .place, .ask = "Click its other end. ", .size = .last, .offers = .{ .on = .held } }, .{ .kind = .place, .ask = passes, .offers = .{ .on = .passes } } }),
     .stand = standAxis,
     .make = makeAxis,
     .after = .stay,
@@ -66,7 +66,7 @@ pub const arc: tools.Tool = .{
     .name = "ellipse_arc",
     .next = tools.asks(&.{
         .{ .kind = .place, .ask = "Click the ellipse's centre. ", .offers = .{ .on = .held } },
-        .{ .kind = .place, .ask = "Click the end of its first axis. ", .offers = .{ .on = .held } },
+        .{ .kind = .place, .ask = "Click the end of its first axis. ", .size = .last, .offers = .{ .on = .held } },
         .{ .kind = .place, .ask = "Click where the arc starts. ", .offers = .{ .on = .held } },
         .{ .kind = .place, .ask = "Click where the arc ends, counter-clockwise. ", .offers = .{ .on = .held } },
     }),

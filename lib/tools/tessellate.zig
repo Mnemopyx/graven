@@ -19,6 +19,13 @@ pub const tool: tools.Tool = .{
     .make = make,
     .after = .stay,
     .fine = true,
+    // Three, four or six sides: no other regular tile fills a plane.
+    .count = struct {
+        fn f(o: *tools.Options, by: i32) tools.Counted {
+            o.tile = if (by > 0) (if (o.tile == 3) 4 else 6) else if (o.tile == 6) 4 else 3;
+            return .{ .what = "Tile sides", .n = o.tile };
+        }
+    }.f,
     .example = &.{ .{ .at = .{ .x = 85, .y = 10 } }, .{ .at = .{ .x = 89, .y = 10 } }, .{ .at = .{ .x = 88, .y = 10 } } },
 };
 
@@ -31,8 +38,8 @@ fn next(given: []const tools.Answer, o: *const tools.Options) ?tools.Question {
     if (o.joins != null) return if (given.len == 0) .{ .kind = .free, .ask = "Click inside an area to join it to the tessellation, or to take it out. " } else null;
     return switch (given.len) {
         0 => .{ .kind = .place, .ask = "Click the center of the pattern, inside an enclosed area. ", .offers = .{ .on = .held } },
-        1 => .{ .kind = .side, .ask = "Move out to the next tile's center and click: it sets the spacing and the angle (Alt: any angle). Tab types them. ", .turns = true, .fine = .{ .at = given[0].at } },
-        2 => .{ .kind = .side, .ask = "Pull back for the thickness of the lattice and click, or Tab to type it; click again where you are for none. ", .fine = .{ .at = given[0].at, .across = 2.6 * apart(given) } },
+        1 => .{ .kind = .side, .size = .made, .ask = "Move out to the next tile's center and click: it sets the spacing and the angle (Alt: any angle). Tab types them. ", .turns = true, .fine = .{ .at = given[0].at } },
+        2 => .{ .kind = .side, .size = .made, .ask = "Pull back for the thickness of the lattice and click, or Tab to type it; click again where you are for none. ", .fine = .{ .at = given[0].at, .across = 2.6 * apart(given) } },
         else => null,
     };
 }

@@ -76,7 +76,7 @@ pub const states = std.StaticStringMap(ribbon_tiles.StateFn).initComptime(.{
             const gi = geoIndex(t.name) orelse return .{ .shown = false };
             const several = sketch_tools.sk_geo_tools[gi].len > 1;
             return .{
-                .on = if (gi == @backingInt(sketch_tools.SkGeo.as_drawn)) sketch_tools.as_drawn.any() else if (sketch_tools.skGeoOf(sketch_tools.sk_tool)) |x| @backingInt(x) == gi else false,
+                .on = if (gi == @backingInt(sketch_tools.SkGeo.as_drawn)) sketch_tools.as_drawn.offset else if (sketch_tools.skGeoOf(sketch_tools.sk_tool)) |x| @backingInt(x) == gi else false,
                 .icon = icons.gravenAny(sketch_tools.skToolIcon(sketch_tools.sk_geo_last[gi])) orelse dvui.entypo.dot_single,
                 .arg = @intCast(gi),
                 .drop_arg = @intCast(gi),

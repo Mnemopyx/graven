@@ -178,8 +178,6 @@ pub const GIcon = enum {
     tool_radial,
     tool_guide,
     tool_offset,
-    draw_mirror,
-    draw_radial,
     draw_offset,
     tool_ellipse_centre,
     tool_ellipse_axis,

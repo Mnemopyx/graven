@@ -238,6 +238,53 @@ test "every tool: it says so when a question of it is answered finely, and where
     }
 }
 
+test "every tool: an answer that sizes it is made the size typed; a count stays within its ends" {
+    for (tools.all) |t| {
+        errdefer std.debug.print("tool: {s}\n", .{t.name});
+        if (t.count) |f| {
+            var o: tools.Options = .{};
+            const was = f(&o, 0).n;
+            try testing.expect(f(&o, 1).n >= was);
+            try testing.expect(f(&o, -1).n <= f(&o, 1).n);
+            const hi = f(&o, 100_000).n;
+            const lo = f(&o, -200_000).n;
+            try testing.expect(lo >= 1 and lo <= was and was <= hi);
+            if (t.held) continue;
+            var b: Bench = undefined;
+            try b.init();
+            defer b.deinit();
+            // The fewest there can be are made too.
+            b.conditions.options = o;
+            try b.play(t, t.example.len);
+            try testing.expect((try b.settle()).? == .made);
+        }
+        const o: tools.Options = .{};
+        for (t.example, 0..) |a, n| {
+            const q = t.next(t.example[0..n], &o) orelse break;
+            if (q.size != .made) continue;
+            var b: Bench = undefined;
+            try b.init();
+            defer b.deinit();
+            try b.play(t, n);
+            var x = a;
+            x.typed = 1.25;
+            b.s.aim(b.view(), x, 0);
+            _ = try b.settle();
+            const m = if (b.s.shown) |*m| m else return error.TestUnexpectedResult;
+            try testing.expectEqual(null, m.refused);
+            try testing.expectApproxEqAbs(1.25, m.size.?, 1e-9);
+        }
+    }
+}
+
+test "a step on: to the next whole one, from between two or from one" {
+    try testing.expectApproxEqAbs(11, tools.stepped(10.3, 1, true), 1e-9);
+    try testing.expectApproxEqAbs(10, tools.stepped(10.3, 1, false), 1e-9);
+    try testing.expectApproxEqAbs(9, tools.stepped(10, 1, false), 1e-9);
+    try testing.expectApproxEqAbs(0.4, tools.stepped(0.3, 0.1, true), 1e-9);
+    try testing.expectApproxEqAbs(-15, tools.stepped(0, 15, false), 1e-9);
+}
+
 test "a pattern: its centre in an area, its spacing, then what is left between its tiles" {
     const t = tools.byName("tessellate").?;
     const c = t.example[0];

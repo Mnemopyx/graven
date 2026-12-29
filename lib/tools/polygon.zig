@@ -4,10 +4,11 @@ const tools = @import("root.zig");
 
 pub const tool: tools.Tool = .{
     .name = "polygon",
-    .next = tools.asks(&.{ .{ .kind = .place, .ask = "Click the polygon's centre. ", .offers = .{ .on = .held } }, .{ .kind = .place, .ask = "Click one of its corners. " } }),
+    .next = tools.asks(&.{ .{ .kind = .place, .ask = "Click the polygon's centre. ", .offers = .{ .on = .held } }, .{ .kind = .place, .ask = "Click one of its corners. ", .size = .last } }),
     .stand = tools.standHere,
     .make = make,
     .centred = centred,
+    .count = tools.counts("Sides", .{.sides}, 3, 360),
     .after = .stay,
     .example = &.{ .{ .at = .{ .x = 60, .y = 10 } }, .{ .at = .{ .x = 70, .y = 13 } } },
 };

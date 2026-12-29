@@ -88,7 +88,6 @@
         .preview = "#e6ff2e",
         .removed = "#ff5630",
         .assist = "#ff52d6",
-        .copy_source = "#e6ff2e",
 
         // Red-orange pen; amber.
         .problem = "#ff5630",

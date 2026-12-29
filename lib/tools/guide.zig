@@ -10,10 +10,11 @@ pub const tool: tools.Tool = .{
     .name = "guide",
     .next = tools.asks(&.{
         .{ .kind = .place, .ask = "Click the center of the symmetry. ", .offers = .{ .on = .held } },
-        .{ .kind = .side, .ask = "Click how far out it reaches: the middle of its first section's side (Alt: any angle). Tab types it. ", .turns = true },
+        .{ .kind = .side, .size = .made, .ask = "Click how far out it reaches: the middle of its first section's side (Alt: any angle). Tab types it. ", .turns = true },
     }),
     .stand = tools.standHere,
     .make = make,
+    .count = tools.counts("Sections", .{ .guide, .sections }, 1, skl.guide.max_sections),
     .after = .leave,
     .example = &.{ .{ .at = .{ .x = 60, .y = 10 } }, .{ .at = .{ .x = 75, .y = 10 } } },
 };

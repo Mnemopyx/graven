@@ -45,6 +45,8 @@ const tools = @import("graven_tools");
 const sketch_run = @import("run.zig");
 const sketch_ink = @import("ink.zig");
 const canvas_snap = @import("../canvas/snap.zig");
+const canvas_events = @import("../canvas/events.zig");
+const redraw = @import("../redraw.zig");
 const figure_tol = layout.model.figure_tolerance;
 
 /// Where a click lands: on the locked point of interest, else at the
@@ -322,11 +324,7 @@ const SkStepBase = struct { base: ?geom.Point, from_prev: bool, arc_end: bool };
 fn skStepBase() SkStepBase {
     const n = sketch_run.clicks().len;
     const arc_end = sketch_tools.sk_tool == .arc_centre and n == 2;
-    const from_prev = n > 0 and switch (sketch_tools.sk_tool) {
-        .segment, .ray, .line, .polyline, .circle => true,
-        .arc_centre => n == 1,
-        else => false,
-    };
+    const from_prev = skStepFromPrev();
     const base: ?geom.Point = if (arc_end) sketch_run.clicks()[0] else if (n > 0) sketch_run.clicks()[n - 1] else null;
     return .{ .base = base, .from_prev = from_prev, .arc_end = arc_end };
 }
@@ -478,12 +476,7 @@ pub fn skValuesOf(s: *const skl.Sketch, pick: sketch_pick.SkPick) ?struct { lo: 
 /// Whether the step being placed measures from the click before (a length
 /// and an angle).
 pub fn skStepFromPrev() bool {
-    const n = sketch_run.clicks().len;
-    return n > 0 and switch (sketch_tools.sk_tool) {
-        .segment, .ray, .line, .polyline, .circle => true,
-        .arc_centre => n == 1,
-        else => false,
-    };
+    return sketch_run.sized() == .last and sketch_run.clicks().len > 0;
 }
 
 /// The distance typed for the parallel being placed, mm.
@@ -502,13 +495,68 @@ pub fn skTypedWay() ?f64 {
     return if (stepTyped()) |t| t[3] else null;
 }
 
-/// Whether the step being placed is a rectangle's or a round-rect's far
-/// corner: its values are the width and height, not a length and angle.
+/// Whether the step being placed is a box's far corner: its values are the
+/// width and height, not a length and angle.
 pub fn skStepBoxed() bool {
-    return sketch_run.clicks().len == 1 and switch (sketch_tools.sk_tool) {
-        .rect_corners, .rect_centre, .round_rect_corners, .round_rect_centre => true,
-        else => false,
-    };
+    return sketch_run.sized() == .box;
+}
+
+/// What the keys for it change while drawing (Mnemopyx, 2026-12-29).
+pub const Adjust = enum { size, turn };
+
+/// + and - (`size`), < and > (`turn`): the step being placed made one step
+/// larger or smaller, or turned: by a tenth of the grid's step at this
+/// zoom (1 mm at full size) and by 15 degrees; `fine`, a tenth of that and 1 degree. It is then as if typed: the
+/// pointer no longer says it. False: nothing is being drawn, and the key is
+/// the view's.
+pub fn skAdjust(what: Adjust, up: bool, fine: bool) bool {
+    if (skBox() != .drawing or sketch_run.clicks().len == 0) return false;
+    skTypingSync();
+    const size = sketch_run.sized();
+    const sb = skStepBase();
+    const t = &sk_step_typed;
+    const p = skClickPoint() orelse return true;
+    switch (what) {
+        .size => {
+            // (An inch is halved, not cut in ten.)
+            const part: f64 = if (canvas_events.gridScale() == .imperial) 8 else 10;
+            const step = canvas_events.nudgeStep(false) / if (fine) part * part else part;
+            const now: [2]?f64 = switch (size) {
+                .none => return none("This step has no size to change. "),
+                .last => .{ t[2] orelse sketch_pick.skDist(sb.base.?, p), null },
+                .made => .{ t[2] orelse (sketch_run.shown() orelse return true).size orelse return true, null },
+                .box => blk: {
+                    const b = sketch_run.clicks()[0];
+                    const k = skBoxedTimes();
+                    const w = @abs(p.x - b.x) * k;
+                    const h = @abs(p.y - b.y) * k;
+                    // (Held square, it is as large as the longer.)
+                    break :blk if (sketch_run.squared()) .{ @max(w, h), @max(w, h) } else .{ w, h };
+                },
+            };
+            for (now, t[2..4]) |v, *x| if (v) |y| {
+                const to = tools.stepped(y, step, up);
+                x.* = if (to > step * 0.5) to else y;
+            };
+        },
+        .turn => {
+            const now = t[3] orelse if (sketch_run.turns())
+                (sketch_run.shown() orelse return true).way orelse return true
+            else if (size == .last or sb.arc_end)
+                std.math.radiansToDegrees(tools.angle(if (sb.arc_end) sketch_run.clicks()[0] else sb.base.?, p))
+            else
+                return none("This step has no angle to turn. ");
+            const to = tools.stepped(now, if (fine) 1 else 15, up);
+            t[3] = to - 360 * @ceil((to - 180) / 360);
+        },
+    }
+    redraw.ask();
+    return true;
+}
+
+fn none(why: []const u8) bool {
+    app.tell(why);
+    return true;
 }
 
 /// A rectangle step's size over how far its corner is from the first
@@ -524,7 +572,7 @@ pub fn skBoxedTimes() f64 {
 pub fn skTypingOrder(buf: *[4]u2) []const u2 {
     switch (skBox()) {
         .drawing => {
-            if (sketch_run.asked() == .side) {
+            if (sketch_run.sized() == .made) {
                 buf[0] = 2;
                 buf[1] = 3;
                 return buf[0..if (sketch_run.turns()) 2 else 1];

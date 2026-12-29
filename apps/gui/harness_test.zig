@@ -2954,6 +2954,67 @@ test "a guide for symmetric drawing: an 80 mm fan grill drawn in it, turned, unl
     try std.testing.expectEqual(4, S.circles(2.15));
 }
 
+test "keys while drawing: + and - size it, [ and ] count, < and > turn; not drawing, they are the view's" {
+    var r = try Run.start(@src());
+    defer r.stop();
+    try r.key(.m, .none);
+    try r.key(.c, .none);
+    try r.frames(2);
+    try r.run("file.new-drawing");
+    try r.frames(4);
+    const S = struct {
+        fn at(x: f64, y: f64) dvui.Point.Physical {
+            return api.toScreen(.{ .x = x, .y = y }).?;
+        }
+        const Sk = @TypeOf(api.model().sketches.items[0].sketch);
+        fn sk() *const Sk {
+            return &api.model().sketches.items[0].sketch;
+        }
+    };
+    const none = S.sk().geometry.items.len;
+    // A circle larger, then smaller, than where the pointer is.
+    api.chooseTool("circle");
+    try r.clickAt(S.at(0, 0));
+    _ = try dvui.currentWindow().addEventMouseMotion(.{ .pt = S.at(20.3, 0) });
+    try r.frames(3);
+    const zoom = S.at(1, 0).x - S.at(0, 0).x;
+    for (0..3) |_| try r.key(.equal, .none);
+    try r.frames(2);
+    const p = S.at(20.3, 0);
+    try r.clickAt(p);
+    try r.frames(3);
+    const c = S.sk().geometry.items[none].kind.circle;
+    const big = S.sk().vars.items[c.r];
+    try std.testing.expect(big > 20.31 and big < 30);
+    try std.testing.expectEqual(zoom, S.at(1, 0).x - S.at(0, 0).x);
+    // A polygon: two sides more, turned to a whole 15 degrees.
+    try r.key(.escape, .none);
+    api.chooseTool("polygon");
+    const sides = @import("sketch/tools.zig").options.sides;
+    try r.key(.right_bracket, .none);
+    try r.clickAt(S.at(-40, -30));
+    _ = try dvui.currentWindow().addEventMouseMotion(.{ .pt = S.at(-30, -28) });
+    try r.frames(3);
+    try r.key(.right_bracket, .none);
+    try r.key(.period, .lshift);
+    try r.key(.minus, .none);
+    try r.frames(2);
+    const from = S.sk().geometry.items.len;
+    try r.clickAt(S.at(-30, -28));
+    try r.frames(3);
+    var edges: usize = 0;
+    for (S.sk().geometry.items[from..]) |g| if (g.kind == .segment and !g.construction) {
+        edges += 1;
+    };
+    try std.testing.expectEqual(sides + 2, edges);
+    @import("sketch/tools.zig").options.sides = sides;
+    // Nothing being drawn, + zooms.
+    while (api.toolOn()) try r.key(.escape, .none);
+    try r.key(.equal, .none);
+    try r.frames(3);
+    try std.testing.expect(S.at(1, 0).x - S.at(0, 0).x > zoom);
+}
+
 test "geometry tools under G: the keys choose, a digit the variant, the next key is the tool's; Escape leaves" {
     var r = try Run.start(@src());
     defer r.stop();

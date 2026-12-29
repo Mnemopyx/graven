@@ -29,6 +29,7 @@ pub const radial: tools.Tool = .{
     .early = true,
     .stand = tools.standHere,
     .make = makeRadial,
+    .count = tools.counts("Times round", .{.around}, 2, 360),
     .after = .leave,
     .example = &.{.{ .at = .{ .x = 20, .y = 30 }, .on = .{ .point = .{ .geom = 4, .role = .end } } }},
     .example_chosen = &.{5},

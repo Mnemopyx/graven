@@ -8,9 +8,9 @@ const Answers = tools.Answers;
 
 const from_to = tools.asks(&.{
     .{ .kind = .place, .ask = "Click where the line starts. ", .offers = .{ .on = .held } },
-    .{ .kind = .place, .ask = "Click where the line ends. ", .offers = .{ .on = .held, .lie = .any, .like = .length } },
+    .{ .kind = .place, .ask = "Click where the line ends. ", .size = .last, .offers = .{ .on = .held, .lie = .any, .like = .length } },
 });
-const then: tools.Question = .{ .kind = .place, .ask = "Click another place it runs through. ", .offers = .{ .on = .passes } };
+const then: tools.Question = .{ .kind = .place, .ask = "Click another place it runs through. ", .size = .last, .offers = .{ .on = .passes } };
 const along = tools.asks(&.{ .{ .kind = .place, .ask = "Click a place it runs through. ", .offers = .{ .on = .passes } }, then });
 const out_from = tools.asks(&.{ .{ .kind = .place, .ask = "Click where the ray starts. ", .offers = .{ .on = .held } }, then });
 const example = &.{ tools.Answer{ .at = .{ .x = 40, .y = 10 }, .on = .{ .point = .{ .geom = 3, .role = .end } } }, tools.Answer{ .at = .{ .x = 60, .y = 10 }, .lie = .across } };

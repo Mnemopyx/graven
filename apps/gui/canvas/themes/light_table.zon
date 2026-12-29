@@ -84,7 +84,6 @@
         .preview = "#1f6fe0",
         .removed = "#f34600",
         .assist = "#8a4fd8",
-        .copy_source = "#1f6fe0",
 
         .problem = "#f34600",
         .redundant = "#f3460099",

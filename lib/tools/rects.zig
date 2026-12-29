@@ -11,9 +11,9 @@ const Answers = tools.Answers;
 const Box = layout.geom.Box;
 const Variant = skl.library.RoundRectVariant;
 
-const by_corners = [_]tools.Question{ .{ .kind = .place, .ask = "Click one corner. " }, .{ .kind = .place, .ask = "Click the opposite corner. " } };
-const by_centre = [_]tools.Question{ .{ .kind = .place, .ask = "Click the centre. ", .offers = .{ .on = .held } }, .{ .kind = .place, .ask = "Click a corner. " } };
-const rounded = [_]tools.Question{.{ .kind = .place, .ask = "Click how far in the corners are rounded. " }};
+const by_corners = [_]tools.Question{ .{ .kind = .place, .ask = "Click one corner. " }, .{ .kind = .place, .ask = "Click the opposite corner. ", .size = .box } };
+const by_centre = [_]tools.Question{ .{ .kind = .place, .ask = "Click the centre. ", .offers = .{ .on = .held } }, .{ .kind = .place, .ask = "Click a corner. ", .size = .box } };
+const rounded = [_]tools.Question{.{ .kind = .place, .ask = "Click how far in the corners are rounded. ", .size = .made }};
 
 const two = [_]tools.Answer{ .{ .at = .{ .x = 40, .y = 10 }, .on = .{ .point = .{ .geom = 3, .role = .end } } }, .{ .at = .{ .x = 60, .y = 25 } } };
 const three = two ++ [_]tools.Answer{.{ .at = .{ .x = 57, .y = 22 } }};
@@ -42,7 +42,9 @@ fn round(comptime v: Variant) @FieldType(tools.Tool, "make") {
     return struct {
         fn f(m: *Maker, c: Answers) Maker.Error!void {
             const b = try box(m, v, c);
-            const g = try m.object(.{ .round_rect = .{ .variant = v, .b = b, .r = radius(b, c[2].at), .construction = m.construction } }, "Round-rect made: drag it to resize; its width, height and corner radius are in Properties. ");
+            const r = radius(b, c[2]);
+            m.size = r;
+            const g = try m.object(.{ .round_rect = .{ .variant = v, .b = b, .r = r, .construction = m.construction } }, "Round-rect made: drag it to resize; its width, height and corner radius are in Properties. ");
             if (v == .centre) try m.join(.{ .geom = g + skl.library.RoundRect.centre, .role = .point }, c[0]);
             try held(m, g + skl.library.RoundRect.bottom, g + skl.library.RoundRect.right);
         }
@@ -68,12 +70,13 @@ fn started(comptime v: Variant) @FieldType(tools.Tool, "stand") {
     }.f;
 }
 
-/// The radius with a corner's arc centred at `p`: how far in from the
+/// The radius typed, or with a corner's arc centred at the answer: how far in from the
 /// nearest corner it is (the mean of across and down), from a hundredth of
 /// the shorter side to just under half of it.
-fn radius(b: Box, p: tools.Point) f64 {
+fn radius(b: Box, a: tools.Answer) f64 {
+    const p = a.at;
     const dx = @min(@abs(p.x - b.x0), @abs(p.x - b.x1));
     const dy = @min(@abs(p.y - b.y0), @abs(p.y - b.y1));
     const short = @min(b.width(), b.height());
-    return std.math.clamp((dx + dy) / 2, short * 0.01, short * 0.499);
+    return std.math.clamp(if (a.typed) |t| @abs(t) else (dx + dy) / 2, short * 0.01, short * 0.499);
 }

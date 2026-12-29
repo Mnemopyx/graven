@@ -33,11 +33,11 @@ const geom = layout.geom;
 const skl = layout.model.sketch_;
 const SkTool = sketch_tools.SkTool;
 
-/// What is not made with the kit: no tool; the switches of "As you draw";
+/// What is not made with the kit: no tool; the switch of "Offset as you draw";
 /// and text, which puts a track in the sketch's space, not geometry in the
 /// sketch (`captions.zig`). This list does not grow: a tool is made with
 /// the kit.
-const others = [_]SkTool{ .none, .draw_mirror, .draw_radial, .draw_offset, .text };
+const others = [_]SkTool{ .none, .draw_offset, .text };
 
 comptime {
     @setEvalBranchQuota(20_000);
@@ -116,7 +116,7 @@ fn view(it: sketch_session.SkPlace, more: bool) tools.Session.View {
     const now = chosen();
     return .{ .of = it.sketch, .rev = doc.state.model.revision, .conditions = .{
         .construction = sketch_tools.sk_construction,
-        .copies = if (w.any()) copiesNow(it.sketch) else .{},
+        .copies = if (w.offset) copiesNow() else .{},
         .options = options(more),
         .chosen = now.curves,
         .points = now.points,
@@ -149,13 +149,12 @@ fn ctrlHeld() bool {
 }
 
 /// The linked copies "As you draw" has on.
-pub fn copiesNow(s: *const skl.Sketch) tools.copies.Copies {
+pub fn copiesNow() tools.copies.Copies {
     const w = &sketch_tools.as_drawn;
     return .{
         .distance = if (!w.offset) 0 else if (w.other_side and !w.both) -w.distance else w.distance,
         .copies = sketch_tools.options.parallels,
         .both = w.both,
-        .symmetry = w.symmetry(s),
     };
 }
 
@@ -229,13 +228,11 @@ fn answerOf(k: tools.Kind, s: *const skl.Sketch, p: geom.Point, l: sketch_place.
             a.on = landed(h.pick);
             break;
         },
-        .side => {
-            a.typed = sketch_place.skTypedDistance();
-            a.typed_way = sketch_place.skTypedWay();
-            a.free = dvui.currentWindow().modifiers.alt();
-        },
+        .side => a.free = dvui.currentWindow().modifiers.alt(),
         .place, .turn, .grip, .free => {},
     }
+    if (sized() == .made) a.typed = sketch_place.skTypedDistance();
+    if (turns()) a.typed_way = sketch_place.skTypedWay();
     return a;
 }
 
@@ -273,11 +270,18 @@ pub fn click(p: geom.Point, l: sketch_place.SkLanding) void {
         const key = if (now.fine != null and !canvas_magnify.shown()) ribbon_pane.badgeText(&kb, "sketch.tool.magnify", 0) else null;
         // (What is kept up is not copied.)
         const S = struct {
-            var said: [320]u8 = undefined;
+            var buf: [400]u8 = undefined;
         };
-        var w: std.Io.Writer = .fixed(&S.said);
-        if (key) |x| if (i18n.print(&w, "{s}{s}: magnify. ", .{ i18n.text(now.ask), x })) return sketch_session.tellKept(w.buffered()) else |_| {};
-        sketch_session.tellKept(now.ask);
+        var w: std.Io.Writer = .fixed(&S.buf);
+        const said = blk: {
+            w.writeAll(i18n.text(now.ask)) catch break :blk false;
+            if (now.size != .none) i18n.print(&w, "+ and -: its size. ", .{}) catch break :blk false;
+            if (now.size == .last or now.turns) i18n.print(&w, "< and >: turn it. ", .{}) catch break :blk false;
+            if (s.run.tool.?.count != null) i18n.print(&w, "[ and ]: how many. ", .{}) catch break :blk false;
+            if (key) |x| i18n.print(&w, "{s}: magnify. ", .{x}) catch break :blk false;
+            break :blk true;
+        };
+        sketch_session.tellKept(if (said) w.buffered() else now.ask);
     };
 }
 
@@ -446,6 +450,32 @@ pub fn turns() bool {
 pub fn asked() ?tools.Kind {
     const s = if (made) |*x| x else return null;
     return (s.question() orelse return null).kind;
+}
+
+/// What the answer asked for sizes, typed or stepped.
+pub fn sized() tools.Size {
+    const s = if (made) |*x| x else return .none;
+    if (s.making) return .none;
+    return (s.question() orelse return .none).size;
+}
+
+/// Whether the tool chosen makes several of something.
+pub fn counts() bool {
+    return (kitTool(sketch_tools.sk_tool) orelse return false).count != null;
+}
+
+/// [ and ]: `by` more of what the tool chosen makes several of; false: it
+/// does not. (What is being drawn follows: its options are part of a
+/// preview's key.)
+pub fn count(by: i32) bool {
+    const f = (kitTool(sketch_tools.sk_tool) orelse return false).count orelse return false;
+    var o = options(false);
+    const c = f(&o, by);
+    app.array_tool.cols = o.cols;
+    app.array_tool.around = o.sectors;
+    sketch_tools.options = o;
+    app.tellFmt("{s}: {d}. ", .{ i18n.text(c.what), c.n });
+    return true;
 }
 
 /// Whether the box being drawn is held square, about a guide's centre.

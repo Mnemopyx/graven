@@ -36,7 +36,7 @@ fn tool(comptime kind: Kind) tools.Tool {
 }
 
 fn next(given: []const Answer, _: *const tools.Options) ?tools.Question {
-    const size: tools.Question = .{ .kind = .place, .ask = "Click how far from the corner it runs. " };
+    const size: tools.Question = .{ .kind = .place, .ask = "Click how far from the corner it runs. ", .size = .made };
     const by_edges = given.len > 0 and given[0].on == .curve;
     return switch (given.len) {
         0 => .{ .kind = .touch, .ask = what },
@@ -77,8 +77,10 @@ fn refusal(err: skl.fillet.Error) []const u8 {
 fn make(m: *Maker, c: tools.Answers, kind: Kind) Maker.Error!void {
     const by_edges = c[0].on == .curve;
     const k = (if (by_edges) byEdges(m.sketch, c[0], c[1]) else skl.fillet.cornerAt(m.sketch, c[0].on.point)) catch |err| return m.refuse(refusal(err));
-    const size = k.sizeThrough(kind, c[if (by_edges) 2 else 1].at);
+    const a = c[if (by_edges) 2 else 1];
+    const size = if (a.typed) |t| @abs(t) else k.sizeThrough(kind, a.at);
     if (!(size > 0)) return m.refuse("Move away from the corner to give it a size. ");
+    m.size = size;
     m.joining = true;
     const here: Edges = .{ .a = k.a.g, .keep_a = far(k.k, k.a), .b = k.b.g, .keep_b = far(k.k, k.b) };
     const others = try alike(m, here);

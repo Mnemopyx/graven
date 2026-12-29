@@ -57,8 +57,6 @@ pub const Use = enum {
     signal,
     /// A tool's clicks, its guides and where it snaps.
     assist,
-    /// What "As you draw" reflects across or turns about.
-    copy_source,
 
     /// What conflicts or cannot be; a constraint that only repeats others.
     problem,

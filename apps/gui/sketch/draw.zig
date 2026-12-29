@@ -439,10 +439,6 @@ fn drawGeometryLayer(area: dvui.Rect.Physical, it: sketch_session.SkPlace, an: ?
         const closed = if (!dragged) doc.sk_closed else if (s.geometry.items.len <= 200) sketch_session.skClosed(s, dvui.currentWindow().arena()) else &.{};
         for (closed) |r| canvas_paint.fillRegion(area, r, it.at, .{ .flat = colours.now.area_closed.opacity(0.16) });
     }
-    // What "As you draw" reflects across and turns about, lit.
-    const copying_as = &sketch_tools.as_drawn;
-    if (copying_as.mirror) skDrawGeometry(area, it, s.geometry.items[copying_as.axis(s)], colours.now.copy_source.opacity(0.6), 3 * px, true);
-    if (copying_as.radial) if (s.point(copying_as.about(s)) catch null) |c| skDot(sketch_session.skPx(area, it, .{ .x = c.x, .y = c.y }), 5 * px, colours.now.copy_source);
     if (it.shows(.construction)) sketch_guides.draw(area, it, 0, px);
     const faded = sketch_guides.faded(s, s.geometry.items.len);
     const misfits = sketch_guides.misfits(s);
@@ -754,7 +750,7 @@ fn drawReadout(area: dvui.Rect.Physical, it: sketch_session.SkPlace, to: geom.Po
             else => {},
         }
     } else if (sketch_tools.sk_tool != .none and sketch_run.clicks().len > 0) {
-        d = if (sketch_run.asked() == .side) (if (sketch_run.shown()) |m| m.size else null) else sketch_pick.skDist(sketch_run.clicks()[sketch_run.clicks().len - 1], to);
+        d = if (sketch_run.sized() == .made) (if (sketch_run.shown()) |m| m.size else null) else sketch_pick.skDist(sketch_run.clicks()[sketch_run.clicks().len - 1], to);
     }
     const k = app.lenPerMm();
     // A rectangle under way: its width and height.
