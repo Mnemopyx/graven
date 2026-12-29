@@ -11442,6 +11442,11 @@ const handlers_sketch = [_]ButtonHandler{
             hud.count(by);
         }
     }.f),
+    handler("drawing.suggestion.take", struct {
+        fn f(_: i32) void {
+            _ = canvas_run.takeSuggestion();
+        }
+    }.f),
     handler("sketch.set.lead", struct {
         fn f(_: i32) void {
             sketch_strip.onLead();

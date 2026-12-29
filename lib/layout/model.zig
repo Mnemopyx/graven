@@ -1893,6 +1893,7 @@ pub const sheet_calc_ = @import("graven_sheet").calc;
 pub const sheet_react_ = @import("sheet_react.zig");
 const sheet_book_ = @import("graven_sheet").book;
 const datasheets_ = @import("graven_sheet").builtins;
+pub const parseTable = datasheets_.parse;
 const colour_ = @import("graven_colour");
 
 /// A closed track (plan 7, the owner, 2026-12-06): a track whose path

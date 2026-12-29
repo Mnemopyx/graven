@@ -1,0 +1,83 @@
+{
+  "operations": [
+    {
+      "name": "fastener-holes.hole",
+      "title": "Fastener hole",
+      "description": "Puts a hole a screw goes through in a panel, sized by the fastener sheets. On a circle whose size is a screw's, it offers that screw.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "place": {
+            "type": "object",
+            "title": "Place",
+            "description": "Click where each goes on a panel, or a circle for the screw it fits.",
+            "x-graven-ask": "place"
+          },
+          "screw": {
+            "type": "string",
+            "title": "Screw",
+            "description": "The screw's size and thread. + and - step it.",
+            "enum": [
+              "M1.6",
+              "M2",
+              "M2.5",
+              "M3",
+              "M4",
+              "M5",
+              "M6",
+              "M8",
+              "M10",
+              "M12",
+              "M14",
+              "M16",
+              "M20",
+              "M24",
+              "#2-56",
+              "#2-64",
+              "#4-40",
+              "#4-48",
+              "#6-32",
+              "#6-40",
+              "#8-32",
+              "#8-36",
+              "#10-24",
+              "#10-32",
+              "1/4-20",
+              "1/4-28",
+              "5/16-18",
+              "5/16-24",
+              "3/8-16",
+              "3/8-24",
+              "1/2-13",
+              "1/2-20",
+              "5/8-11",
+              "5/8-18",
+              "3/4-10",
+              "3/4-16",
+              "1-8",
+              "1-12"
+            ],
+            "default": "M3",
+            "x-graven-step": "size"
+          },
+          "fit": {
+            "type": "string",
+            "title": "Fit",
+            "description": "How much room the screw has in the hole",
+            "enum": [
+              "Close",
+              "Normal",
+              "Loose"
+            ],
+            "default": "Normal"
+          }
+        },
+        "required": [
+          "place",
+          "screw",
+          "fit"
+        ]
+      }
+    }
+  ]
+}

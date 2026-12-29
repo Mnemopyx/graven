@@ -189,7 +189,7 @@ pub fn roleKey(index: usize, op_name: []const u8, role: []const u8) ?[]const u8 
 
 /// The built-in extensions (extensions/<id>/, packed by build.zig), then
 /// those installed (`loadInstalled`).
-const builtins = [_][]const u8{ @embedFile("ext_colour-mixer"), @embedFile("ext_gridfinity"), @embedFile("ext_app-probe"), @embedFile("ext_fasteners"), @embedFile("ext_filaments"), @embedFile("ext_hole-tool") };
+const builtins = [_][]const u8{ @embedFile("ext_colour-mixer"), @embedFile("ext_gridfinity"), @embedFile("ext_app-probe"), @embedFile("ext_fasteners"), @embedFile("ext_filaments"), @embedFile("ext_hole-tool"), @embedFile("ext_fastener-holes") };
 pub const max_exts = 64;
 var store: [max_exts]Ext = undefined;
 pub var exts: []Ext = store[0..0];
@@ -621,7 +621,7 @@ fn aResource(name: []const u8, buf: []u8) i32 {
 }
 
 /// A path inside a package: relative, no "..", no backslashes.
-fn packagePath(path: []const u8) bool {
+pub fn packagePath(path: []const u8) bool {
     if (path.len == 0 or path[0] == '/' or std.mem.indexOfScalar(u8, path, '\\') != null) return false;
     var it = std.mem.splitScalar(u8, path, '/');
     while (it.next()) |part| if (part.len == 0 or std.mem.eql(u8, part, "..") or std.mem.eql(u8, part, ".")) return false;

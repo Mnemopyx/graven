@@ -41,6 +41,7 @@ pub const Maker = struct {
     /// Why it was refused; what is said when it is done. Each constant.
     why: []const u8 = "",
     note: []const u8 = "",
+    suggest: job.Suggestion = .{},
 
     pub const Error = error{ Refused, Canceled, OutOfMemory };
 

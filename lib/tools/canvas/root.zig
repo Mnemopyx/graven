@@ -28,6 +28,7 @@ pub const Conditions = job.Conditions;
 pub const Made = job.Made;
 pub const Plan = job.Plan;
 pub const Choice = job.Choice;
+pub const Suggestion = job.Suggestion;
 pub const Session = @import("../session.zig").Session(World);
 pub const Escape = kit.Escape;
 
@@ -128,6 +129,9 @@ pub const Answer = struct {
     /// Canvas mm.
     at: Point,
     on: On = .nothing,
+    /// Where the pointer was, before `at` snapped, for a tool that is told
+    /// what is there (an extension's).
+    pointed: ?Point = null,
     /// The press before it was let go where it was (`Tool.click`).
     click: bool = false,
 };

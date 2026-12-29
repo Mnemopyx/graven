@@ -1,0 +1,22 @@
+# Graven extension: a tool for the canvas (docs/tools.md, "A tool in an
+# extension") that knows what a circle's size means: which screw goes through.
+
+[extension]
+id = "fastener-holes"
+name = "Fastener holes"
+version = "0.1.0"
+kind = "tool"
+# The module in the zip: its file name (the build compiles main.zig to it).
+module = "fastener-holes.wasm"
+description = "Holes that clear a screw: choose the screw and its fit, or click a circle and take the screw its size suggests. The size stays linked to the fastener sheet."
+
+[api]
+graven_tool = "1.0"
+
+# The sizes.
+[requires]
+fasteners = "0.1.0"
+
+[resources]
+icon = "icon.svg"
+schema = "schema.json"

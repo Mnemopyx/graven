@@ -7,6 +7,7 @@
 
 const std = @import("std");
 const dvui = @import("dvui");
+const menus = @import("menus.zig");
 const words = @import("words.zig");
 
 /// A declared operation (the high-level interface, the owner 2026-12-06):
@@ -47,6 +48,9 @@ pub const Param = struct {
     /// What the host makes of it (`x-graven-role`): "appearance", the
     /// material the result is shown in.
     role: []const u8 = "",
+    /// Of a tool: the keys + and - go through its choices
+    /// (`x-graven-step`: "size").
+    step: []const u8 = "",
 
     pub fn pickedName(p: *const Param) []const u8 {
         return p.picked[0..p.picked_len];
@@ -113,7 +117,7 @@ pub fn parseOps(a: std.mem.Allocator, text: []const u8) ![]Operation {
                 continue;
             }
             const ty = str.get(ps, "type", "");
-            var p: Param = .{ .key = e.key_ptr.*, .title = str.get(ps, "title", e.key_ptr.*), .description = str.get(ps, "description", ""), .kind = .number, .pick = str.get(ps, "x-graven-pick", ""), .role = str.get(ps, "x-graven-role", "") };
+            var p: Param = .{ .key = e.key_ptr.*, .title = str.get(ps, "title", e.key_ptr.*), .description = str.get(ps, "description", ""), .kind = .number, .pick = str.get(ps, "x-graven-pick", ""), .role = str.get(ps, "x-graven-role", ""), .step = str.get(ps, "x-graven-step", "") };
             if (p.pick.len > 0) {
                 p.kind = .choice;
                 p.setPicked(str.get(ps, "default", ""));
@@ -168,7 +172,7 @@ pub fn rows(op: *Operation, hooks: Hooks) ?Change {
         {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
             defer row.deinit();
-            if (paramRow(p, pi, &offer)) |committed| change = .{ .index = pi, .committed = committed };
+            if (paramRow(p, hooks.name_width, &offer)) |committed| change = .{ .index = pi, .committed = committed };
             if (p.description.len > 0) dvui.tooltip(@src(), .{ .active_rect = row.data().borderRectScale().r }, "{s}", .{p.description}, .{});
         }
         const origin = if (hooks.origin) |f| f(hooks.ctx, p) else null;
@@ -189,6 +193,8 @@ pub fn rows(op: *Operation, hooks: Hooks) ?Change {
 pub const Origin = struct { text: []const u8, clearable: bool = false };
 
 pub const Hooks = struct {
+    /// Least width of the names' column.
+    name_width: f32 = 120,
     ctx: *anyopaque = undefined,
     origin: ?*const fn (ctx: *anyopaque, p: *const Param) ?Origin = null,
     clear: ?*const fn (ctx: *anyopaque, p: *const Param) void = null,
@@ -199,8 +205,7 @@ pub const Change = struct { index: usize, committed: bool };
 
 /// One parameter's widgets; whether it changed (true: committed, false: a
 /// slider dragging), null when it did not.
-fn paramRow(p: *Param, pi: usize, offer: *bool) ?bool {
-    _ = pi;
+fn paramRow(p: *Param, name_width: f32, offer: *bool) ?bool {
     var vb: [64]u8 = undefined;
     const stepped = p.kind == .integer and p.max - p.min <= 24;
     const shown = switch (p.kind) {
@@ -215,7 +220,7 @@ fn paramRow(p: *Param, pi: usize, offer: *bool) ?bool {
         p.value = @floatFromInt(@intFromBool(on));
         return if (was != on) true else null;
     }
-    dvui.labelNoFmt(@src(), shown, .{}, .{ .gravity_y = 0.5, .min_size_content = .{ .w = 120 } });
+    dvui.labelNoFmt(@src(), shown, .{}, .{ .gravity_y = 0.5, .min_size_content = .{ .w = name_width } });
     if (p.pick.len > 0) {
         // The host's list (a sheet's rows): a pull-down.
         refreshPick(p);
@@ -233,7 +238,13 @@ fn paramRow(p: *Param, pi: usize, offer: *bool) ?bool {
         return null;
     }
     switch (p.kind) {
-        .choice => {
+        // More than a row of buttons holds: a pull-down.
+        .choice => if (p.choices.len > 5) {
+            var k: usize = @intFromFloat(p.value);
+            if (!menus.dropdown(@src(), p.choices, &k, .{ .expand = .horizontal, .gravity_y = 0.5 })) return null;
+            p.value = @floatFromInt(k);
+            return true;
+        } else {
             var got: ?bool = null;
             for (p.choices, 0..) |ch, k| {
                 const on = @as(usize, @intFromFloat(p.value)) == k;

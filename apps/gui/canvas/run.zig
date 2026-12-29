@@ -82,6 +82,10 @@ var holes: ObjectId = .none;
 /// it keeps from one use to the next.
 var of_extension: ?*const kit.Tool = null;
 var memory: []const u8 = "";
+/// What it last offered to be set to, until taken, or something is made: it
+/// stays while the pointer goes to where it is offered (the HUD).
+var offered: kit.Suggestion = .{};
+var offered_turn: u64 = 0;
 /// The feature the constrain tool was given first.
 var first_feature: ?canvas_select.FeatureHit = null;
 
@@ -144,6 +148,7 @@ pub fn choose(t: app.Tool, first: ?kit.Answer) void {
     settle();
     holes = .none;
     memory = "";
+    offered = .{};
     doc.state.tool = t;
     const s = sync();
     s.choose(kitTool(t));
@@ -281,8 +286,10 @@ fn options() kit.Options {
         .sweep = a.sweep,
         .holes = holes,
         .memory = memory,
+        .settings = if (extensionTool()) |t| ext_tools.settingsOf(t) else "",
         .figure = doc.insert_figure,
-        .sketch = if (project_tool.projSketch()) |k| truth().sketches.items[k].id else .none,
+        // (One only being tried is not the document's yet.)
+        .sketch = if (project_tool.projSketch()) |k| if (k < truth().sketches.items.len) truth().sketches.items[k].id else .none else .none,
         .target = canvas_transform.target(),
         .turns = canvas_transform.xf_mode,
         .measure = canvas_pointer.constrain_measure,
@@ -326,6 +333,7 @@ fn answerOf(k: kit.Kind, p: Point) ?kit.Answer {
     return switch (k) {
         .place => .{
             .at = canvas_values.place(ofTruth(canvas_snap.snap, .{p})),
+            .pointed = if (doc.state.tool == .extension) p else null,
             .on = if (doc.state.tool == .insert_figure) if (ofTruth(canvas_figures.panelUnderForFigure, .{p})) |pi| .{ .panel = truth().panels.items[pi].id } else .nothing else .nothing,
         },
         .free, .grip => .{ .at = p },
@@ -406,6 +414,28 @@ pub fn count(by: i32) bool {
     app.array_tool.around = o.around;
     app.shape_sides = o.sides;
     app.tellFmt("{s}: {d}. ", .{ i18n.text(c.what), c.n });
+    return true;
+}
+
+/// + and -: an extension's tool, one step on in what its keys go through;
+/// false: it has nothing of the kind.
+pub fn resize(up: bool) bool {
+    const t = extensionTool() orelse return false;
+    if (!ext_tools.step(t, up)) return false;
+    offered = .{};
+    return true;
+}
+
+/// What the tool in use offers to be set to, if anything.
+pub fn suggestion() ?[]const u8 {
+    return if (extensionTool() != null and offered.text.len > 0) offered.text else null;
+}
+
+/// It is set so; false: nothing is offered.
+pub fn takeSuggestion() bool {
+    if (suggestion() == null) return false;
+    ext_tools.set(extensionTool().?, offered.set);
+    offered = .{};
     return true;
 }
 
@@ -563,10 +593,13 @@ pub fn escape() bool {
 pub fn undone() bool {
     const s = if (made) |*x| x else return false;
     if (!s.making and trial == null and !holding()) return false;
+    // (Shown before a first click, it is nothing anyone did: the step before
+    // is what is undone.)
+    const begun = s.making or s.run.n > 0;
     _ = s.escape(.cancel);
     putBack();
     letGo();
-    return true;
+    return begun;
 }
 
 // What others ask ------------------------------------------------------------
@@ -687,7 +720,9 @@ pub fn tick() void {
         s.refused = null;
         app.tell(why);
     }
-    if (s.run.tool != null and s.run.n > 0 and !s.making) {
+    // (An extension's is shown from before its first click: Graven does not
+    // know what it makes, to draw it itself.)
+    if (s.run.tool != null and (s.run.n > 0 or doc.state.tool == .extension) and !s.making) {
         const v = view();
         const q = s.run.question(&v.conditions.options) orelse return;
         if (!s.run.tool.?.held or strayed)
@@ -695,6 +730,9 @@ pub fn tick() void {
     }
     // What it shows, or nothing any more.
     if (s.shown) |*m| {
+        // (Once from each: taken, it is not offered again by the same.)
+        if (offered_turn != s.shown_turn and m.suggest.text.len > 0) offered = m.suggest;
+        offered_turn = s.shown_turn;
         if (m.changes()) show(m) else putBack();
     } else if (!s.making) putBack();
 }
@@ -724,6 +762,7 @@ fn give(x: *kit.Made) void {
         canvas_pointer.constrain_measure = false;
     }
     memory = x.memory;
+    offered = .{};
     chooseAfter(x.choose);
     if (x.note.len > 0) app.tell(x.note);
 }

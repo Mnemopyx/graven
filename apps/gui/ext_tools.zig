@@ -25,6 +25,15 @@
 //!   remember(text)                handed back at its next use, while the
 //!                                 tool stays chosen
 //!   note(text)                    what is said once it is made
+//!   suggest(text, settings)       what the tool could be set to instead, from
+//!                                 what is there, and why: shown in the HUD,
+//!                                 and done only when it is taken
+//!   table(path) -> status         a table (CSV) of its own, or of an
+//!                                 extension it requires (`<id>/<path>`): each
+//!                                 row's name and values in mm, as the
+//!                                 document's sheet of it has them, if it has one
+//!   sheet(name, path) -> status   that sheet, brought into the document if it
+//!                                 has none: its name
 //!
 //! Statuses are extapi.Status's.
 
@@ -35,6 +44,10 @@ const c = @import("wamr");
 const castle_wamr = @import("castle_wamr");
 const wasm_widgets = @import("wasm_widgets.zig");
 const schema_form = @import("schema_form.zig");
+const app = @import("main.zig");
+const i18n = @import("i18n.zig");
+const zip = @import("ext_package.zig").zip;
+const core = @import("graven_core");
 const kit = tools.canvas;
 const extapi = layout.extapi;
 
@@ -48,15 +61,88 @@ const Made = struct {
     ext: *const wasm_widgets.Ext,
     op: schema_form.Operation,
     tool: kit.Tool,
+    /// Whose files it may read: its own, and those of what it requires.
+    files: []const *const wasm_widgets.Ext,
 };
 
 /// What `x-graven-ask` can say, and the question it is.
 const Ask = struct { name: []const u8, kind: kit.Kind };
 const asks = [_]Ask{.{ .name = "place", .kind = .place }};
 
+fn madeOf(t: *const kit.Tool) *Made {
+    return @ptrCast(@alignCast(@constCast(t.of.?)));
+}
+
 pub fn titleOf(t: *const kit.Tool) []const u8 {
-    const m: *const Made = @ptrCast(@alignCast(t.of.?));
-    return m.op.title;
+    return madeOf(t).op.title;
+}
+
+// What it is set to: its inputs that are not asked for on the canvas. The
+// event thread's; what is made is given a copy (`Options.settings`).
+
+/// As JSON.
+pub fn settingsOf(t: *const kit.Tool) []const u8 {
+    const op = &madeOf(t).op;
+    if (op.params.len == 0) return "";
+    var b: [512]u8 = undefined;
+    var w: std.Io.Writer = .fixed(&b);
+    var s: std.json.Stringify = .{ .writer = &w };
+    writeSettings(op, &s) catch return "";
+    return kept(w.buffered());
+}
+
+fn writeSettings(op: *const schema_form.Operation, s: *std.json.Stringify) !void {
+    try s.beginObject();
+    for (op.params) |p| {
+        try s.objectField(p.key);
+        switch (p.kind) {
+            .choice => try s.write(if (p.choices.len > 0) p.choices[@intFromFloat(p.value)] else ""),
+            .boolean => try s.write(p.value != 0),
+            .integer => try s.write(@as(i64, @intFromFloat(@round(p.value)))),
+            .number => try s.write(p.value),
+        }
+    }
+    try s.endObject();
+}
+
+/// Set as `json` has it, what that names.
+pub fn set(t: *const kit.Tool, json: []const u8) void {
+    var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer arena.deinit();
+    const v = std.json.parseFromSliceLeaky(std.json.Value, arena.allocator(), json, .{}) catch return;
+    if (v != .object) return;
+    for (madeOf(t).op.params) |*p| switch (v.object.get(p.key) orelse continue) {
+        .string => |x| if (p.kind == .choice) for (p.choices, 0..) |ch, k| if (std.mem.eql(u8, ch, x)) {
+            p.value = @floatFromInt(k);
+        },
+        .bool => |x| if (p.kind == .boolean) {
+            p.value = @floatFromInt(@intFromBool(x));
+        },
+        .integer => |x| if (p.kind == .integer or p.kind == .number) {
+            p.value = std.math.clamp(@as(f64, @floatFromInt(x)), p.min, p.max);
+        },
+        .float => |x| if (p.kind == .number) {
+            p.value = std.math.clamp(x, p.min, p.max);
+        },
+        else => {},
+    };
+}
+
+/// + and -: the next, or the one before, of what those keys go through;
+/// false: nothing here is.
+pub fn step(t: *const kit.Tool, up: bool) bool {
+    for (madeOf(t).op.params) |*p| {
+        if (!std.mem.eql(u8, p.step, "size")) continue;
+        p.value = std.math.clamp(p.value + @as(f64, if (up) 1 else -1), p.min, p.max);
+        if (p.kind == .choice) app.tellFmt("{s}: {s}. ", .{ i18n.text(p.title), p.choices[@intFromFloat(p.value)] });
+        return true;
+    }
+    return false;
+}
+
+/// What it is set to, to be set (the HUD).
+pub fn rows(t: *const kit.Tool) void {
+    _ = schema_form.rows(&madeOf(t).op, .{ .name_width = 56 });
 }
 
 /// The tools of `x`, whose module is loaded; null: why it can have none.
@@ -81,7 +167,11 @@ pub fn install(x: *const wasm_widgets.Ext, why: *[]const u8) ?[]const *const kit
             .ask = if (q.description.len > 0) q.description else q.title,
         };
         const m = a.create(Made) catch return null;
-        m.* = .{ .ext = x, .op = op, .tool = .{ .name = op.name, .list = list, .of = m, .make = make, .after = .stay } };
+        const reqs = wasm_widgets.requirements(@constCast(x));
+        const files = a.alloc(*const wasm_widgets.Ext, reqs.len + 1) catch return null;
+        files[0] = x;
+        for (reqs, files[1..]) |r, *f| f.* = &wasm_widgets.exts[wasm_widgets.indexOf(r.id).?];
+        m.* = .{ .ext = x, .files = files, .op = op, .tool = .{ .name = op.name, .list = list, .of = m, .make = make, .after = .stay } };
         out.append(a, &m.tool) catch return null;
     }
     return out.items;
@@ -176,6 +266,14 @@ fn write(m: *kit.Maker, own: *const Made, given: kit.Answers, w: *std.Io.Writer)
     try s.write(m.final);
     try s.objectField("memory");
     try s.write(m.options.memory);
+    if (m.options.settings.len > 0) {
+        const set_to = std.json.parseFromSliceLeaky(std.json.Value, m.a, m.options.settings, .{}) catch return error.OutOfMemory;
+        var it = set_to.object.iterator();
+        while (it.next()) |e| {
+            try s.objectField(e.key_ptr.*);
+            try s.write(e.value_ptr.*);
+        }
+    }
     for (own.op.asked, given[0..own.op.asked.len]) |q, a| {
         try s.objectField(q.key);
         try place(m, a, &s);
@@ -183,7 +281,8 @@ fn write(m: *kit.Maker, own: *const Made, given: kit.Answers, w: *std.Io.Writer)
     try s.endObject();
 }
 
-/// A place: on the canvas (mm), and on the panel there, if one is.
+/// A place: on the canvas (mm), and on the panel there, if one is, with the
+/// circle it is in there.
 fn place(m: *kit.Maker, a: kit.Answer, s: *std.json.Stringify) !void {
     try s.beginObject();
     try s.objectField("at");
@@ -199,8 +298,11 @@ fn place(m: *kit.Maker, a: kit.Answer, s: *std.json.Stringify) !void {
         try s.objectField("index");
         try s.write(pi);
         // In the panel's own coordinates.
+        const at = m.doc.inFace(pi, a.at);
         try s.objectField("at");
-        try s.write(m.doc.inFace(pi, a.at));
+        try s.write(at);
+        try s.objectField("circle");
+        try s.write(try layout.circles.at(m.doc, m.a, pi, m.doc.inFace(pi, a.pointed orelse a.at)));
         // The face things are put on there.
         try s.objectField("face");
         try s.write(layout.fab.faceToAddOn(pn.part.fab));
@@ -259,6 +361,95 @@ fn tNote(text: []const u8) void {
     if (now) |k| k.m.note = kept(text);
 }
 
+fn tSuggest(text: []const u8, settings: []const u8) void {
+    if (now) |k| k.m.suggest = .{ .text = kept(text), .set = kept(settings) };
+}
+
+/// A table a tool names: its text, and what a sheet made of it says it is
+/// from (`sheet/files.zig`, `extSource`).
+const Table = struct { csv: []const u8, source: []const u8 };
+
+fn tableAt(m: *kit.Maker, path: []const u8) !Table {
+    const own: *const Made = @ptrCast(@alignCast(m.tool.of.?));
+    if (!wasm_widgets.packagePath(path)) return error.NoSuchTable;
+    var ext = own.files[0];
+    var in = path;
+    if (std.mem.indexOfScalar(u8, path, '/')) |k| for (own.files[1..]) |x| if (std.mem.eql(u8, x.id, path[0..k])) {
+        ext = x;
+        in = path[k + 1 ..];
+    };
+    const e = zip.entry(ext.pkg, in) orelse return error.NoSuchTable;
+    return .{ .csv = try zip.view(m.a, e), .source = try std.fmt.allocPrint(m.a, "ext:{s}@{s}/{s}", .{ ext.id, ext.version, in }) };
+}
+
+/// The document's sheet of table `t`, if it has one.
+fn sheetOf(m: *kit.Maker, t: Table) ?*const layout.model.LegendSheet {
+    for (m.doc.sheets.items) |sh| for (sh.sources.items) |s| if (std.mem.eql(u8, s.uri, t.source)) return sh;
+    return null;
+}
+
+fn tTable(path: []const u8) i32 {
+    const k = now orelse return code(.failed);
+    k.reply.clearRetainingCapacity();
+    writeTable(k.m, path, &k.reply.writer) catch return code(.failed);
+    return code(.ok);
+}
+
+fn writeTable(m: *kit.Maker, path: []const u8, w: *std.Io.Writer) !void {
+    const t = try tableAt(m, path);
+    const p = try layout.model.parseTable(m.a, t.csv);
+    const sh = sheetOf(m, t);
+    var s: std.json.Stringify = .{ .writer = w };
+    try s.beginObject();
+    try s.objectField("columns");
+    try s.beginArray();
+    for (p.columns) |col| try s.write(col.name);
+    try s.endArray();
+    try s.objectField("rows");
+    try s.beginArray();
+    for (p.rows) |r| {
+        const at = if (sh) |x| m.doc.sheetRowNamed(x.id, r[0]) else null;
+        try s.beginObject();
+        try s.objectField("name");
+        try s.write(r[0]);
+        try s.objectField("mm");
+        try s.beginArray();
+        for (p.columns, r[1..]) |col, text| {
+            const own: ?f64 = if (at) |row| if (m.doc.sheetColumnNamed(sh.?.id, col.name)) |ci| m.doc.sheetValue(sh.?.id, row, ci) else null else null;
+            try s.write(own orelse col.measure.value(text));
+        }
+        try s.endArray();
+        // Where they are in the document's sheet, for a formula.
+        try s.objectField("cells");
+        try s.beginArray();
+        if (at) |row| for (p.columns) |col| {
+            const ci = m.doc.sheetColumnNamed(sh.?.id, col.name) orelse {
+                try s.write("");
+                continue;
+            };
+            var cell: std.ArrayList(u8) = .empty;
+            try core.address.a1.printCell(.{ @intCast(row), @intCast(ci) }, false, false, &cell, m.a);
+            try s.write(cell.items);
+        };
+        try s.endArray();
+        try s.endObject();
+    }
+    try s.endArray();
+    try s.endObject();
+}
+
+fn tSheet(name: []const u8, path: []const u8) i32 {
+    const k = now orelse return code(.failed);
+    k.reply.clearRetainingCapacity();
+    const t = tableAt(k.m, path) catch return code(.failed);
+    if (sheetOf(k.m, t) == null) _ = k.m.do(.addSheetCsv, .{ name, t.csv, t.source }) catch |e| {
+        if (e != error.Refused) k.lost = e;
+        return code(.failed);
+    };
+    std.json.Stringify.value(sheetOf(k.m, t).?.name, .{}, &k.reply.writer) catch return code(.failed);
+    return code(.ok);
+}
+
 const sym = wasm_widgets.sym;
 var natives = [_]c.NativeSymbol{
     sym("action", tAction, "(iiii)i"),
@@ -268,6 +459,9 @@ var natives = [_]c.NativeSymbol{
     sym("choose", tChoose, "(ii)i"),
     sym("remember", tRemember, "(ii)"),
     sym("note", tNote, "(ii)"),
+    sym("suggest", tSuggest, "(iiii)"),
+    sym("table", tTable, "(ii)i"),
+    sym("sheet", tSheet, "(iiii)i"),
 };
 
 /// The kit's words are constants, so a module's are kept, each once, for the

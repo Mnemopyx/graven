@@ -96,11 +96,13 @@ A tool draws nothing of its own to be read. Its `ask` is shown in the HUD (`apps
 
 Since 2026-12-29 (Mnemopyx: "I think of the extension installing a tool state machine into Graven"; "we define some standard interactions for our state machine that return the data needed to inform geometry"). Graven runs the tool, in this same kit; the extension says what it asks and makes what was asked for. `extensions/hole-tool` is the example to copy: Graven's own Hole tool, made so (a GUI test holds the two alike).
 
-- **What it asks** is in its `schema.json`, not in code: an operation, as extensions already declare them, some of whose inputs say how they are answered on the canvas (`"x-graven-ask": "place"`). The same description serves the canvas, a form and an MCP client. Only `place` so far; a new way of asking is a line in `asks` (`apps/gui/ext_tools.zig`).
+- **What it asks** is in its `schema.json`, not in code: an operation, as extensions already declare them, some of whose inputs say how they are answered on the canvas (`"x-graven-ask": "place"`). The same description serves the canvas, a form and an MCP client. Only `place` so far, whose answer says what panel is there and what circle the pointer is in (its centre and diameter, however it was made: `lib/layout/circles.zig`); a new way of asking is a line in `asks` (`apps/gui/ext_tools.zig`).
+- **What it is set to**: its other inputs, shown in the HUD and given to it with the answers. One with `"x-graven-step": "size"` is stepped by + and -. A tool may offer other settings from what is under the pointer (`suggest`): the HUD says why, S or its button takes them, and nothing is set unasked. `extensions/fastener-holes` is the example.
+- **Tables**: it may read a CSV of its own or of an extension it requires (`table`), the document's own sheet of it first, and bring that sheet into the document (`sheet`), so that what it makes can be linked to a cell.
 - **What it makes**: the module exports `op_input` and `op_run` (as any operation), called for previews and for the result alike, on a lane, in a copy of the document, with the answers as JSON. It calls the document's actions by name (as `graven_app` does) and may ask a few things of it (`extapi.queries`); it leaves ordinary objects, one undo step. All of module `graven_tool` is described at the top of `ext_tools.zig`.
 - **It cannot hold Graven up**: told to stop, or after 5 seconds, it is ended wherever it is. Each call starts afresh; what it wants back at its next use it gives to `remember`.
 - `extension.toml`: `kind = "tool"`, `[api] graven_tool = "1.0"`. It may import nothing else.
-- Its button joins the ribbon beside the Extensions key. Not yet: a key of its own (the keymap is fixed when Graven is built), tools in a sketch, and answers that say what was clicked (a circle and its diameter).
+- Its button joins the ribbon beside the Extensions key. Not yet: a key of its own (the keymap is fixed when Graven is built), and tools in a sketch.
 
 ## While it works
 

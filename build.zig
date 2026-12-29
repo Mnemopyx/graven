@@ -917,7 +917,7 @@ const example_extensions = [_][]const u8{"gridfinity-as"};
 
 /// The extensions Graven carries built in (directories under extensions/;
 /// wasm_widgets.zig lists the same).
-const builtin_extensions = [_][]const u8{ "colour-mixer", "gridfinity", "app-probe", "fasteners", "filaments", "hole-tool" };
+const builtin_extensions = [_][]const u8{ "colour-mixer", "gridfinity", "app-probe", "fasteners", "filaments", "hole-tool", "fastener-holes" };
 
 const toml = @import("lib/format/toml/toml.zig");
 

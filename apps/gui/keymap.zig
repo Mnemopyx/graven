@@ -482,6 +482,8 @@ pub const action_defs = [_]A{
     .{ .name = "drawing.adjust.size", .repeat = true, .param = .int },
     .{ .name = "drawing.adjust.turn", .repeat = true, .param = .int },
     .{ .name = "drawing.adjust.count", .repeat = true, .param = .int },
+    // What the tool in use offers to be set to: taken.
+    .{ .name = "drawing.suggestion.take" },
     .{ .name = "sketch.transform" },
     // Close up on where a tool wants an answer placed finely, and back.
     .{ .name = "sketch.magnify" },
@@ -1012,6 +1014,7 @@ pub const binds = [_]B{
     // While drawing (Mnemopyx, 2026-12-29): + and - its size, [ and ] how
     // many, < and > turned; Alt, finer. Not drawing, they are the view's
     // (zoom, tabs). With Shift or without: + and = are one key.
+    .{ .mode = "drawing", .chord = "s", .action = "drawing.suggestion.take" },
     .{ .mode = "drawing", .chord = "'+'", .action = "drawing.adjust.size", .arg = 1 },
     .{ .mode = "drawing", .chord = "'-'", .action = "drawing.adjust.size", .arg = -1 },
     .{ .mode = "drawing", .chord = "']'", .action = "drawing.adjust.count", .arg = 1 },
