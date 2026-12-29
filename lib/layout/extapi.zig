@@ -79,25 +79,30 @@ fn jsonableAt(comptime T: type, comptime d: u32) bool {
 /// with the step before when that had the same `key`. Its result (or the
 /// reason it failed) is written to `out` as JSON. Scratch from `a`.
 pub fn op(h: *history.History, m: *Model, key: u64, name: []const u8, args_json: []const u8, a: Allocator, out: *Writer) Status {
+    return opIn(h, m, .{ .merge = key }, name, args_json, a, out);
+}
+
+/// `op`, in the history step `mode` says.
+pub fn opIn(h: *history.History, m: *Model, mode: history.History.Mode, name: []const u8, args_json: []const u8, a: Allocator, out: *Writer) Status {
     @setEvalBranchQuota(1_000_000);
     // References in the arguments and the result: by ID.
     const before = gom.model.json_refs;
     gom.model.json_refs = m.jsonRefs();
     defer gom.model.json_refs = before;
     inline for (history.actions) |an| {
-        if (std.mem.eql(u8, an, name)) return opNamed(an, h, m, key, args_json, a, out);
+        if (std.mem.eql(u8, an, name)) return opNamed(an, h, m, mode, args_json, a, out);
     }
     return .unknown;
 }
 
-fn opNamed(comptime an: [:0]const u8, h: *history.History, m: *Model, key: u64, args_json: []const u8, a: Allocator, out: *Writer) Status {
+fn opNamed(comptime an: [:0]const u8, h: *history.History, m: *Model, mode: history.History.Mode, args_json: []const u8, a: Allocator, out: *Writer) Status {
     const A = history.Args(an);
     if (comptime !jsonable(A)) return .not_reachable;
     const args = std.json.parseFromSliceLeaky(A, a, args_json, .{ .allocate = .alloc_always }) catch |e| {
         std.json.Stringify.value(@errorName(e), .{}, out) catch {};
         return .bad_args;
     };
-    const r = h.doMerged(m, key, @field(history.Tag, an), args) catch |e| {
+    const r = h.doIn(m, @field(history.Tag, an), args, mode) catch |e| {
         std.json.Stringify.value(@errorName(e), .{}, out) catch {};
         return .failed;
     };
@@ -108,6 +113,23 @@ fn opNamed(comptime an: [:0]const u8, h: *history.History, m: *Model, key: u64, 
         std.json.Stringify.value(r, .{}, out) catch {};
     }
     return .ok;
+}
+
+/// What the model answers of the object with an ID, by name.
+pub const queries = [_][:0]const u8{ "panelIndex", "sketchIndex", "sketchId", "holePlaces", "holeLayer" };
+
+/// The answer to query `name` of what `of` names in JSON, an object's ID
+/// (`sketchId`: the index an action returned), as JSON (`null`: none).
+pub fn query(m: *const Model, name: []const u8, of: []const u8, a: Allocator, out: *Writer) Status {
+    inline for (queries) |q| if (std.mem.eql(u8, q, name)) {
+        const f = @field(Model, q);
+        const P = @typeInfo(@TypeOf(f)).@"fn".param_types;
+        const x = std.json.parseFromSliceLeaky(P[P.len - 1].?, a, of, .{}) catch return .bad_args;
+        const r = if (P.len == 3) f(m, a, x) catch return .failed else f(m, x);
+        std.json.Stringify.value(r, .{}, out) catch return .failed;
+        return .ok;
+    };
+    return .unknown;
 }
 
 /// The actions an extension cannot call yet (their arguments are not

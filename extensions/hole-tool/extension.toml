@@ -1,0 +1,18 @@
+# Graven extension: a tool for the canvas, made with Graven's tool kit
+# (docs/tools.md, "A tool in an extension"). The example to copy.
+
+[extension]
+id = "hole-tool"
+name = "Hole tool"
+version = "0.1.0"
+kind = "tool"
+# The module in the zip: its file name (the build compiles main.zig to it).
+module = "hole-tool.wasm"
+description = "Graven's Hole tool, made by an extension: a hole where each click lands on a panel."
+
+[api]
+graven_tool = "1.0"
+
+[resources]
+icon = "icon.svg"
+schema = "schema.json"

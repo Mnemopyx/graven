@@ -65,6 +65,8 @@ pub const box = @import("area.zig").box;
 pub const project = @import("project.zig").tool;
 /// Panel editing: tiles put at points of a panel's grid.
 pub const stamp = @import("stamp.zig").tool;
+/// The panel at a place: the one chosen, or the last drawn there.
+pub const panelAt = @import("hole.zig").panelAt;
 /// Whether a sketch can go through what a face is of.
 pub const projectTakes = @import("project.zig").takes;
 /// How a chosen object is turned, skewed and scaled.

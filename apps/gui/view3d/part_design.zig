@@ -63,17 +63,9 @@ fn topFace(pi: usize) layout.model.FabFace {
     return layout.fab.topFace(doc.state.model.panels.items[pi].part.fab);
 }
 
-/// The layers given to `pi` as they are, `add` appended.
-fn addFabLayer(pi: usize, add: layout.model.FabLayer, key: []const u8) bool {
-    const ar = dvui.currentWindow().arena();
-    const fab = doc.state.model.panels.items[pi].part.fab;
-    var n = fab;
-    const layers = ar.alloc(layout.model.FabLayer, fab.layers.len + 1) catch return false;
-    @memcpy(layers[0..fab.layers.len], fab.layers);
-    layers[fab.layers.len] = add;
-    n.layers = layers;
-    _ = key;
-    app.act(.setPanelFab, .{ pi, n }) catch {
+/// `add` made the last layer of `pi`.
+fn addFabLayer(pi: usize, add: layout.model.FabLayer) bool {
+    _ = app.act(.addFabLayer, .{ pi, add }) catch {
         app.tell("The panel's layers were not changed. ");
         return false;
     };
@@ -223,7 +215,7 @@ fn padOrPocket(si: usize, pocket: bool, through: bool) void {
         .depth = depth,
         .op = if (pocket) .subtract else .{ .add = pad_colour },
     };
-    if (!addFabLayer(pi, layer, name)) return;
+    if (!addFabLayer(pi, layer)) return;
     if (through) {
         app.sayFmt(.info, "{s}: {s}'s profiles cut through all. ", .{ name, doc.state.model.nameOf(sk) });
     } else app.sayFmt(.info, "{s}: {s}'s profiles, {d} mm {s} (its depth, in the panel's Properties). ", .{ name, doc.state.model.nameOf(sk), layout.model.measure.mmOf(depth.?), if (pocket) "deep" else "high" });
@@ -291,7 +283,7 @@ pub fn partHole() void {
         .source = .{ .holes = .{ .sketch = m.refFor(layout.model.SketchItem, sk.id) } },
         .on = sk.support.face,
         .op = .subtract,
-    }, name)) return;
+    })) return;
     app.sayFmt(.info, "{s}: {d} at {s}'s points, 3 mm through (sizes in the panel's Properties). ", .{ name, places.len, m.nameOf(sk) });
     showPart(pi);
 }

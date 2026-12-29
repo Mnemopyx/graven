@@ -1,0 +1,21 @@
+{
+  "operations": [
+    {
+      "name": "hole-tool.hole",
+      "title": "Hole",
+      "description": "Puts a hole in a panel. Holes made one after another are alike: one size for all, in the panel's Properties.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "place": {
+            "type": "object",
+            "title": "Place",
+            "description": "Hole: click where each goes on a panel; those made in one go are alike, their size in Properties",
+            "x-graven-ask": "place"
+          }
+        },
+        "required": ["place"]
+      }
+    }
+  ]
+}

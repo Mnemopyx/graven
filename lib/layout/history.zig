@@ -70,7 +70,7 @@ pub const actions = [_][:0]const u8{
     "moveGrid",                  "removeGrid",            "addStamp",             "setStamp",              "removeStamp",            "addInstance",
     "fillGrid",                  "placeInstance",         "setInstanceSpan",      "bindInstance",          "unbindInstance",         "removeInstance",
     "addPrototypeTrack",         "setPrototypeTrack",     "removePrototypeTrack", "setTileTrackText",      "setTrackText",           "addShapeSketch",
-    "setPanelFab",               "setSketchSupport",      "typeHoleSize",          "addFlow",              "addPageLayout",         "setRegionBody",          "addArticle",
+    "setPanelFab",               "addFabLayer",           "setSketchSupport",      "drawSupport",      "typeHoleSize",          "addFlow",              "addPageLayout",         "setRegionBody",          "addArticle",
     "setArticle",                "setArticlePages",       "renameFlow",           "assignTrack",           "detachTrack",            "placeFlowRange",
     "removeFlowPlacement",       "removeFlow",            "addFlowSource",        "placeInFlow",           "insertBreakIn",          "setParagraphAtIn",
     "setParaKindAtIn",           "addSheet",              "makeSheet",            "bindSheetRows",         "addBuildSheet",          "setSheetBuild",
@@ -562,7 +562,7 @@ pub const History = struct {
         h.fresh = true;
     }
 
-    const Mode = union(enum) { new, merge: u64, join };
+    pub const Mode = union(enum) { new, merge: u64, join };
 
     pub fn doIn(h: *History, m: *Model, comptime tag: Tag, args: Args(@tagName(tag)), mode: Mode) Error!Result(@tagName(tag)) {
         const f = @field(Model, @tagName(tag));

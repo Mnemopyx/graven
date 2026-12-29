@@ -23,6 +23,7 @@ const glyphic = @import("graven_glyphic");
 
 const Allocator = std.mem.Allocator;
 const geom = @import("graven_geom");
+const fab_ = @import("fab.zig");
 const keyboard = @import("graven_keys");
 const art_ = @import("art.zig");
 const figure_ = @import("figure.zig");
@@ -9009,6 +9010,11 @@ pub const Model = struct {
         return m.sketches.items[index];
     }
 
+    /// The ID of sketch `index`.
+    pub fn sketchId(m: *const Model, index: usize) ?ObjectId {
+        return if (index < m.sketches.items.len) m.sketches.items[index].id else null;
+    }
+
     /// The index of the sketch with ID `id`.
     pub fn sketchIndex(m: *const Model, id: ObjectId) ?usize {
         for (m.sketches.items, 0..) |sk, i| if (sk.id == id) return i;
@@ -14059,6 +14065,52 @@ pub const Model = struct {
         }
         m.panels.items[panel].part.fab = .{ .thickness = fab.thickness, .layers = layers, .edges = edges, .process = fab.process };
         m.revision += 1;
+    }
+
+    /// Adds `layer` to panel `panel`'s part, last, and its index. One with no
+    /// layers of its own yet keeps those it is made with. `layer.name` is
+    /// numbered where there is one.
+    pub fn addFabLayer(m: *Model, panel: usize, layer: FabLayer) Error!usize {
+        if (panel >= m.panels.items.len) return error.NoSuchItem;
+        const al = m.arena.child_allocator;
+        var own = m.panels.items[panel].part.fab;
+        const pad = fab_.padLayers(own);
+        const have: []const FabLayer = if (own.layers.len == 0) &pad else own.layers;
+        const layers = try al.alloc(FabLayer, have.len + 1);
+        defer al.free(layers);
+        @memcpy(layers[0..have.len], have);
+        var buf: [96]u8 = undefined;
+        layers[have.len] = layer;
+        layers[have.len].name = m.freshOrSame(&buf, .{ .fab = panel }, layer.name, "Layer");
+        own.layers = layers;
+        try m.setPanelFab(panel, own);
+        return have.len;
+    }
+
+    /// Draws the outline of the panel that sketch `index` stands on in it,
+    /// as construction, to place things against.
+    pub fn drawSupport(m: *Model, index: usize) Error!void {
+        const sk = try m.sketchAt(index);
+        const pi = m.panelIndex(refId(sk.support.panel)) orelse return error.NoSuchObject;
+        const pn = m.panels.items[pi];
+        var scratch: std.heap.ArenaAllocator = .init(m.arena.child_allocator);
+        defer scratch.deinit();
+        const al = scratch.allocator();
+        var out: std.ArrayList([]const geom.Point) = .empty;
+        if (pn.edge) |e| for (e.shapes) |sh| for (sh.outline.wires) |w| {
+            const pts = try geom.grow.flatten(al, w, 0.02);
+            if (pts.len < 2) continue;
+            const closed = try al.alloc(geom.Point, pts.len + 1);
+            for (pts, closed[0..pts.len]) |p, *q| q.* = .{ .x = p.x + e.at.x, .y = p.y + e.at.y };
+            closed[pts.len] = closed[0];
+            try out.append(al, closed);
+        };
+        if (out.items.len == 0) {
+            const w = pn.wMm();
+            const h = pn.hMm();
+            try out.append(al, &.{ .{ .x = 0, .y = 0 }, .{ .x = w, .y = 0 }, .{ .x = w, .y = h }, .{ .x = 0, .y = h }, .{ .x = 0, .y = 0 } });
+        }
+        _ = try m.editSketch(index, .{ .external = .{ .curves = out.items, .construction = true } });
     }
 
     /// Where the holes of sketch `sketch` go, in its coordinates: its

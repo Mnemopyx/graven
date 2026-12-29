@@ -7,6 +7,7 @@ const ghost_pane = @import("ghost.zig");
 const icons = @import("icons.zig");
 const ext_icon = @import("ext_icon.zig");
 const menus = @import("menus.zig");
+const canvas_run = @import("canvas/run.zig");
 const wasm_widgets = @import("wasm_widgets.zig");
 const iconfile = @import("iconfile.zig");
 const display = @import("display.zig");
@@ -999,7 +1000,7 @@ pub fn extensionKeys() void {
         app.keyIcon(@src(), "extension-chosen", gen_objects.extIcon(i), @intCast(i), .{
             .id_extra = i,
             .data_out = &cwd,
-            .color_fill = if (wasm_widgets.chosen == i) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
+            .color_fill = if (if (wasm_widgets.exts[i].tools.len > 0) canvas_run.extensionTool() == wasm_widgets.exts[i].tools[0] else wasm_widgets.chosen == i) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
         });
         if (ext_icon.problems[i]) |why|
             app.richTip(@src(), cwd.borderRectScale().r, i18n.text(wasm_widgets.exts[i].name), null, null, std.fmt.allocPrint(dvui.currentWindow().arena(), "Its own icon is not used: {s}", .{why}) catch null, tipExtra(2 * n))

@@ -17,7 +17,13 @@ pub const Operation = struct {
     title: []const u8,
     description: []const u8,
     params: []Param,
+    /// The inputs answered on the canvas, in order (`x-graven-ask`: apps/gui/
+    /// ext_tools.zig): the operation is then a tool.
+    asked: []const Asked = &.{},
 };
+
+/// An input answered on the canvas: `ask` says how (a place clicked).
+pub const Asked = struct { key: []const u8, title: []const u8, description: []const u8 = "", ask: []const u8 };
 
 /// One of an operation's parameters, as its schema has it, and the value
 /// the panel holds for it (a boolean 0 or 1; a choice its index).
@@ -96,10 +102,16 @@ pub fn parseOps(a: std.mem.Allocator, text: []const u8) ![]Operation {
         const schema = o.object.get("inputSchema") orelse continue;
         const props = (schema.object.get("properties") orelse continue).object;
         var params: std.ArrayList(Param) = .empty;
+        var asked: std.ArrayList(Asked) = .empty;
         var it = props.iterator();
         while (it.next()) |e| {
             const ps = e.value_ptr.*;
             if (ps != .object) continue;
+            const ask = str.get(ps, "x-graven-ask", "");
+            if (ask.len > 0) {
+                try asked.append(a, .{ .key = e.key_ptr.*, .title = str.get(ps, "title", e.key_ptr.*), .description = str.get(ps, "description", ""), .ask = ask });
+                continue;
+            }
             const ty = str.get(ps, "type", "");
             var p: Param = .{ .key = e.key_ptr.*, .title = str.get(ps, "title", e.key_ptr.*), .description = str.get(ps, "description", ""), .kind = .number, .pick = str.get(ps, "x-graven-pick", ""), .role = str.get(ps, "x-graven-role", "") };
             if (p.pick.len > 0) {
@@ -131,6 +143,7 @@ pub fn parseOps(a: std.mem.Allocator, text: []const u8) ![]Operation {
             try params.append(a, p);
         }
         op.params = params.items;
+        op.asked = asked.items;
     }
     return ops;
 }

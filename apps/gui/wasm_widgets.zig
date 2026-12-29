@@ -37,6 +37,8 @@ pub const geometry = @import("zparades_script");
 const ext_package = @import("ext_package.zig");
 const zip = ext_package.zip;
 const schema_form = @import("schema_form.zig");
+const ext_tools = @import("ext_tools.zig");
+const kit = @import("graven_tools").canvas;
 const config = @import("graven_config");
 
 pub const Solid = geometry.Solid;
@@ -88,6 +90,8 @@ pub const Ext = struct {
     /// The operations it declares (`op_schema`), with the values the
     /// panel has for their parameters; none: it draws its own widgets.
     ops: []Operation = &.{},
+    /// Those of them that are tools of the canvas (ext_tools.zig).
+    tools: []const *const kit.Tool = &.{},
     /// The last run: how long it took (ns) and what it said.
     run_ns: i96 = 0,
     status: ?[]const u8 = null,
@@ -185,7 +189,7 @@ pub fn roleKey(index: usize, op_name: []const u8, role: []const u8) ?[]const u8 
 
 /// The built-in extensions (extensions/<id>/, packed by build.zig), then
 /// those installed (`loadInstalled`).
-const builtins = [_][]const u8{ @embedFile("ext_colour-mixer"), @embedFile("ext_gridfinity"), @embedFile("ext_app-probe"), @embedFile("ext_fasteners"), @embedFile("ext_filaments") };
+const builtins = [_][]const u8{ @embedFile("ext_colour-mixer"), @embedFile("ext_gridfinity"), @embedFile("ext_app-probe"), @embedFile("ext_fasteners"), @embedFile("ext_filaments"), @embedFile("ext_hole-tool") };
 pub const max_exts = 64;
 var store: [max_exts]Ext = undefined;
 pub var exts: []Ext = store[0..0];
@@ -493,7 +497,7 @@ fn rawThunk(comptime f: anytype) *const anyopaque {
     return @ptrCast(&T.call);
 }
 
-fn sym(comptime name: [:0]const u8, comptime f: anytype, comptime sig: [:0]const u8) c.NativeSymbol {
+pub fn sym(comptime name: [:0]const u8, comptime f: anytype, comptime sig: [:0]const u8) c.NativeSymbol {
     return .{ .symbol = name.ptr, .func_ptr = @constCast(rawThunk(f)), .signature = sig.ptr, .attachment = null };
 }
 
@@ -698,6 +702,7 @@ fn startRuntime() void {
     geometry.log = hLog;
     if (!c.wasm_runtime_register_natives_raw("graven", &natives, natives.len) or
         !c.wasm_runtime_register_natives_raw("graven_app", &app_natives, app_natives.len) or
+        !ext_tools.register() or
         !geometry.register() or
         // What extensions called it before it was zparades' (2026-12-25).
         !geometry.registerAs("graven_geom"))
@@ -747,6 +752,12 @@ fn start(x: *Ext) void {
     if (schemaOf(x)) |text| {
         x.ops = parseOps(std.heap.page_allocator, text) catch return fail(x, "its operations' schema (schema.json) could not be read");
     }
+    for (x.ops) |op| if (op.asked.len > 0) {
+        if (!ext_tools.mayBe(x.module)) return fail(x, "a tool may import nothing but " ++ ext_tools.module_name);
+        var why: []const u8 = "";
+        x.tools = ext_tools.install(x, &why) orelse return fail(x, why);
+        break;
+    };
     if (x.frame_fn == null and x.ops.len == 0) return fail(x, "it has neither a frame() to draw its widgets nor operations in a schema.json");
     calling_ext = x;
     if (c.wasm_runtime_lookup_function(x.inst, "init")) |init_fn| {

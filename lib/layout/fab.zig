@@ -173,6 +173,15 @@ pub fn topFace(own: model.Fab) model.FabFace {
     return best;
 }
 
+/// `topFace` of a part as it is once something is added to it: one with no
+/// layers of its own has those it is made with (`Model.addFabLayer`).
+pub fn faceToAddOn(own: model.Fab) model.FabFace {
+    var n = own;
+    const pad = padLayers(own);
+    if (n.layers.len == 0) n.layers = &pad;
+    return topFace(n);
+}
+
 /// `steps` with the panel's raised tiles added: each tile carrying no 3D
 /// reference whose prototype gives a height (`TilePrototype.depth`), its
 /// outline extruded that far up from the top of `steps`, its text printed

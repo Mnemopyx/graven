@@ -42,7 +42,7 @@ const Point = geom.Point;
 const ObjectId = layout.model.ObjectId;
 
 comptime {
-    for (std.enums.values(app.Tool)) |t| if (t != .select and kit.byName(@tagName(t)) == null)
+    for (std.enums.values(app.Tool)) |t| if (t != .select and t != .extension and kit.byName(@tagName(t)) == null)
         @compileError("canvas tool '" ++ @tagName(t) ++ "' is to be made with the kit: a file in lib/tools/canvas and a line in its `all` (docs/tools.md)");
 }
 
@@ -75,6 +75,10 @@ pub var engaged: ?canvas_select.EngageHit = null;
 /// The sketch whose points the Hole tool's holes are at, once one is made;
 /// chosen again, it begins others.
 var holes: ObjectId = .none;
+/// The tool an extension made, while `.extension` is the one chosen, and what
+/// it keeps from one use to the next.
+var of_extension: ?*const kit.Tool = null;
+var memory: []const u8 = "";
 /// The feature the constrain tool was given first.
 var first_feature: ?canvas_select.FeatureHit = null;
 
@@ -109,6 +113,7 @@ fn letGo() void {
 fn kitTool(t: app.Tool) ?*const kit.Tool {
     return switch (t) {
         .select => null,
+        .extension => of_extension,
         inline else => |x| comptime kit.byName(@tagName(x)),
     };
 }
@@ -135,6 +140,7 @@ fn sync() *kit.Session {
 pub fn choose(t: app.Tool, first: ?kit.Answer) void {
     settle();
     holes = .none;
+    memory = "";
     doc.state.tool = t;
     const s = sync();
     s.choose(kitTool(t));
@@ -150,6 +156,24 @@ pub fn constrainFrom(f: canvas_select.FeatureHit) void {
 /// Tool `t` chosen, or let go of when it is.
 pub fn toggle(t: app.Tool) void {
     choose(if (doc.state.tool == t) .select else t, null);
+}
+
+/// An extension's tool chosen, or let go of when it is.
+pub fn toggleExtension(t: *const kit.Tool) void {
+    if (extensionTool() == t) return choose(.select, null);
+    of_extension = t;
+    choose(.extension, null);
+}
+
+/// The extension's tool in use, if one is.
+pub fn extensionTool() ?*const kit.Tool {
+    return if (doc.state.tool == .extension) of_extension else null;
+}
+
+/// What the tool in use asks now.
+pub fn asked() []const u8 {
+    const s = if (made) |*x| x else return "";
+    return if (s.question()) |q| q.ask else "";
 }
 
 // The document, and the one tried ------------------------------------------
@@ -248,6 +272,7 @@ fn options() kit.Options {
         .rings = a.rings,
         .sweep = a.sweep,
         .holes = holes,
+        .memory = memory,
         .figure = doc.insert_figure,
         .sketch = if (project_tool.projSketch()) |k| truth().sketches.items[k].id else .none,
         .target = canvas_transform.target(),
@@ -315,7 +340,7 @@ pub fn press(p: Point, px: dvui.Point.Physical) void {
     pressed_px = px;
     pressed_at = p;
     strayed = false;
-    const k = if (s.making) (s.chosen() orelse return).next(&.{}, &v.conditions.options).?.kind else (s.run.question(&v.conditions.options) orelse return).kind;
+    const k = if (s.making) (s.chosen() orelse return).question(&.{}, &v.conditions.options).?.kind else (s.run.question(&v.conditions.options) orelse return).kind;
     if (k == .place and s.run.n == 0 and !startsHere(p)) return;
     if (k == .feature and doc.constrain_hover == null) return;
     if (k == .feature and s.run.n == 0) doc.constrain_batch = null;
@@ -437,7 +462,7 @@ pub fn release(p: Point, px: dvui.Point.Physical) void {
     const s = session();
     const v = view();
     const t = s.chosen() orelse return;
-    const first = (t.next(&.{}, &v.conditions.options) orelse return).kind;
+    const first = (t.question(&.{}, &v.conditions.options) orelse return).kind;
     const k: kit.Kind = if (s.making) (if (first == .node) first else .free) else (s.run.question(&v.conditions.options) orelse return).kind;
     // Let go where it was pressed, it is a click there, which snaps.
     const a = answerOf(if (!strayed and t.click == .both and k != .node) .place else k, p) orelse return;
@@ -639,6 +664,7 @@ fn give(x: *kit.Made) void {
         doc.constrain_hover = null;
         canvas_pointer.constrain_measure = false;
     }
+    memory = x.memory;
     chooseAfter(x.choose);
     if (x.note.len > 0) app.tell(x.note);
 }

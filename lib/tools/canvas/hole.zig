@@ -8,7 +8,6 @@ const std = @import("std");
 const layout = @import("graven_layout");
 const canvas = @import("root.zig");
 const fab = layout.fab;
-const geom = layout.geom;
 const model = layout.model;
 
 pub const tool: canvas.Tool = .{
@@ -33,31 +32,24 @@ fn make(m: *canvas.Maker, c: canvas.Answers) canvas.Maker.Error!void {
         return;
     };
 
-    var now = pn.part.fab;
-    if (now.layers.len == 0) now.layers = try m.a.dupe(model.FabLayer, &fab.padLayers(now));
-    const face = fab.topFace(now);
-    var buf: [32]u8 = undefined;
+    const face = fab.faceToAddOn(pn.part.fab);
     const si = try m.do(.newSketch, .{});
     const id = m.doc.sketches.items[si].id;
     _ = try m.do(.setSketchSupport, .{ si, .{ .panel = m.doc.refFor(model.Face, pn.id), .face = face } });
     // The panel's outline, to place them against.
-    _ = try m.do(.editSketch, .{ si, .{ .external = .{ .curves = try outline(m, pi), .construction = true } } });
+    _ = try m.do(.drawSupport, .{si});
     _ = try m.do(.editSketch, .{ si, .{ .point = .{ .at = at } } });
-    const layers = try m.a.alloc(model.FabLayer, now.layers.len + 1);
-    @memcpy(layers[0..now.layers.len], now.layers);
-    layers[now.layers.len] = .{
-        .name = try m.a.dupe(u8, m.doc.freshName(&buf, .{ .fab = pi }, "Hole")),
+    _ = try m.doOr(.addFabLayer, .{ pi, .{
+        .name = "Hole1",
         .source = .{ .holes = .{ .sketch = m.doc.refFor(model.SketchItem, id) } },
         .on = face,
         .op = .subtract,
-    };
-    now.layers = layers;
-    _ = try m.doOr(.setPanelFab, .{ pi, now }, "The hole was not made. ");
+    } }, "The hole was not made. ");
     m.choose = .{ .holes = .{ .panel = pi, .sketch = id } };
 }
 
 /// The panel a hole at `p` goes in: the one chosen, or the last drawn there.
-fn panelAt(m: *canvas.Maker, p: canvas.Point) ?usize {
+pub fn panelAt(m: *canvas.Maker, p: canvas.Point) ?usize {
     const d = m.doc;
     if (m.options.space >= d.spaces.items.len) return null;
     const space = d.spaces.items[m.options.space].id;
@@ -71,25 +63,4 @@ fn panelAt(m: *canvas.Maker, p: canvas.Point) ?usize {
         found = k;
     }
     return found;
-}
-
-fn outline(m: *canvas.Maker, pi: usize) canvas.Maker.Error![]const []const canvas.Point {
-    const pn = m.doc.panels.items[pi];
-    var out: std.ArrayList([]const canvas.Point) = .empty;
-    if (pn.edge) |e| {
-        for (e.shapes) |sh| for (sh.outline.wires) |w| {
-            const pts = try geom.grow.flatten(m.a, w, 0.02);
-            if (pts.len < 2) continue;
-            const closed = try m.a.alloc(canvas.Point, pts.len + 1);
-            for (pts, closed[0..pts.len]) |p, *q| q.* = .{ .x = p.x + e.at.x, .y = p.y + e.at.y };
-            closed[pts.len] = closed[0];
-            try out.append(m.a, closed);
-        };
-    }
-    if (out.items.len == 0) {
-        const w = pn.wMm();
-        const h = pn.hMm();
-        try out.append(m.a, try m.a.dupe(canvas.Point, &.{ .{ .x = 0, .y = 0 }, .{ .x = w, .y = 0 }, .{ .x = w, .y = h }, .{ .x = 0, .y = h }, .{ .x = 0, .y = 0 } }));
-    }
-    return out.items;
 }

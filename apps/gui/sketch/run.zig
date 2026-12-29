@@ -320,7 +320,7 @@ fn hold(t: *const tools.Tool, v: tools.Session.View, a: tools.Answer) bool {
     s.choose(t);
     pressed = s.answer(v, a) == null;
     pressed_at = a.at;
-    pressed_free = if (t.next(&.{a}, &v.conditions.options)) |q| q.kind == .free else false;
+    pressed_free = if (t.question(&.{a}, &v.conditions.options)) |q| q.kind == .free else false;
     return pressed;
 }
 

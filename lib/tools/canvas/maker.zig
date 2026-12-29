@@ -21,6 +21,9 @@ pub const Maker = struct {
     n: usize,
     /// This is the result, not a preview.
     final: bool,
+    /// The tool it is, and the job it runs in.
+    tool: *const canvas.Tool,
+    task: ?*job.Task = null,
     /// Whether to stop: asked by loops.
     stop: job.Stop = null,
 
@@ -28,6 +31,9 @@ pub const Maker = struct {
     choose: job.Choice = .nothing,
     /// A constraint whose value is to be asked for.
     ask: ?job.Asked = null,
+    /// Kept for the tool's next use, while it stays chosen
+    /// (`Options.memory`). A constant.
+    memory: []const u8 = "",
     /// What the preview is said to be: its box, and how it is divided.
     plan: ?job.Plan = null,
     /// A style made for new text, for the app to go on with.

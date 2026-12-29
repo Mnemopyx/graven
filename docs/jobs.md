@@ -25,6 +25,7 @@ Mnemopyx, 2026-12-23:
 3. A result nobody wants any more is dropped by the lane. `cancel` when the document or the question changes.
 4. `deinit` is the one call that waits, at the end of the program.
 5. Another program (a slicer) is run with `t.program(…)`: it gives what the program said, and ends it when the job is told to stop.
+6. What cannot check for itself (a Wasm module's code) runs between `t.endedBy(ctx, f, longest)` and `t.endedByNone()`: `f` ends it when the job is told to stop, or after that long.
 
 ## Order of the work
 

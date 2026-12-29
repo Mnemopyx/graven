@@ -88,6 +88,16 @@ A tool knows nothing of guides but `Tool.centred` (Mnemopyx, 2026-12-29; `guides
 5. A refusal changes nothing, says why, and asks again.
 6. All of it is made, or none.
 
+## A tool in an extension
+
+Since 2026-12-29 (Mnemopyx: "I think of the extension installing a tool state machine into Graven"; "we define some standard interactions for our state machine that return the data needed to inform geometry"). Graven runs the tool, in this same kit; the extension says what it asks and makes what was asked for. `extensions/hole-tool` is the example to copy: Graven's own Hole tool, made so (a GUI test holds the two alike).
+
+- **What it asks** is in its `schema.json`, not in code: an operation, as extensions already declare them, some of whose inputs say how they are answered on the canvas (`"x-graven-ask": "place"`). The same description serves the canvas, a form and an MCP client. Only `place` so far; a new way of asking is a line in `asks` (`apps/gui/ext_tools.zig`).
+- **What it makes**: the module exports `op_input` and `op_run` (as any operation), called for previews and for the result alike, on a lane, in a copy of the document, with the answers as JSON. It calls the document's actions by name (as `graven_app` does) and may ask a few things of it (`extapi.queries`); it leaves ordinary objects, one undo step. All of module `graven_tool` is described at the top of `ext_tools.zig`.
+- **It cannot hold Graven up**: told to stop, or after 5 seconds, it is ended wherever it is. Each call starts afresh; what it wants back at its next use it gives to `remember`.
+- `extension.toml`: `kind = "tool"`, `[api] graven_tool = "1.0"`. It may import nothing else.
+- Its button joins the ribbon beside the Extensions key. Not yet: a key of its own (the keymap is fixed when Graven is built), tools in a sketch, and answers that say what was clicked (a circle and its diameter).
+
 ## While it works
 
 - A preview still running when the pointer moves goes on, and the next is of where the pointer is then: frames are skipped, never queued. Each starts from the sketch as it was, so skipping does not change the result.

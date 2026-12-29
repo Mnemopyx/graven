@@ -2069,3 +2069,9 @@ Mnemopyx: "I'd already thought of using +/- as adjustments to radius, but [/] as
 - A value stepped is as if typed beside the pointer: the pointer no longer changes it, until the click. A value being typed keeps its keys ("-" is a minus).
 - Counts can be set from when the tool is chosen, before its first click.
 - In the kit: `Question.size` says what an answer sizes, `Tool.count` what a tool makes several of; the keys know no tool (`skAdjust`, `sketch_run.count`; `sketch.adjust.*` in the keymap). Tab types a value for all of the same steps, fillets, slots, round-rects' corners and polygons now among them.
+
+## Tools made by extensions (2026-12-29)
+
+An extension can add a tool to the canvas: it describes what the tool asks, Graven runs it in the tool kit. [tools.md](tools.md), "A tool in an extension". The first, `extensions/hole-tool`, is Graven's own Hole tool done so, as proof; H still chooses the built-in one. A module that hangs is ended (Castle 16fb31a, `castle_wamr.stop`; a small formula costs 50 to 110 ns more by it, a whole sheet no more).
+
+Next: a tool for fasteners (a drawn circle's diameter read as a screw's clearance), once answers say what was clicked.

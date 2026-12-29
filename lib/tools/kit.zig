@@ -79,7 +79,13 @@ pub fn Kit(comptime W: type) type {
             name: []const u8,
             /// What is asked next, given the answers so far; null: nothing
             /// more.
-            next: *const fn (given: []const W.Answer, o: *const W.Options) ?Question,
+            next: *const fn (given: []const W.Answer, o: *const W.Options) ?Question = asksNothing,
+            /// What is asked, written down, in place of `next`: a tool that is
+            /// not of Graven's own code (an extension's: `of`).
+            list: []const Question = &.{},
+            /// What `make` finds its tool's own by, where one `make` serves
+            /// several (`Maker.tool`).
+            of: ?*const anyopaque = null,
             /// Why the last of `given` will not do, beyond its question's
             /// kind; null: it will. It may be changed to what is meant (an
             /// end, to its curve). Quick: asked on the event thread.
@@ -132,8 +138,14 @@ pub fn Kit(comptime W: type) type {
             count: ?*const fn (o: *W.Options, by: i32) Counted = null,
             /// Answers that make something of the example, for the tests,
             /// and what is chosen for them.
-            example: []const W.Answer,
+            example: []const W.Answer = &.{},
             example_chosen: []const W.Id = &.{},
+
+            /// What is asked next, given the answers so far.
+            pub fn question(t: *const Tool, given: []const W.Answer, o: *const W.Options) ?Question {
+                if (t.list.len == 0) return t.next(given, o);
+                return if (given.len < t.list.len) t.list[given.len] else null;
+            }
         };
 
         pub const Gather = union(enum) {
@@ -154,7 +166,7 @@ pub fn Kit(comptime W: type) type {
 
             /// What is asked now.
             pub fn question(r: *const Run, o: *const W.Options) ?Question {
-                return (r.tool orelse return null).next(r.given[0..r.n], o);
+                return (r.tool orelse return null).question(r.given[0..r.n], o);
             }
         };
 
@@ -166,6 +178,10 @@ pub fn Kit(comptime W: type) type {
                     return if (given.len < list.len) list[given.len] else null;
                 }
             }.f;
+        }
+
+        fn asksNothing(_: []const W.Answer, _: *const W.Options) ?Question {
+            return null;
         }
 
         /// Answers not given yet are where the pointer is.

@@ -4433,3 +4433,58 @@ test "the Hole tool: each click on a panel a hole, those made in one go alike; o
     try r.frames(2);
     try std.testing.expectEqual(@as(usize, 1), (try m.holePlaces(arena.allocator(), sketch)).len);
 }
+
+test "a tool an extension makes: the same holes as Graven's own Hole tool, its preview, undo and Escape the kit's" {
+    var r = try Run.start(@src());
+    defer r.stop();
+    try r.key(.m, .none);
+    try r.key(.c, .none);
+    try r.frames(2);
+    const m = api.model();
+    var made: [2][]const u8 = undefined;
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for (&made, 0..) |*text, k| {
+        const y: f64 = 60 * @as(f64, @floatFromInt(k));
+        const pi = try api.act(.addShape, .{ 0, .none, .round_rect, .{ .x0 = 0, .y0 = y, .x1 = 60, .y1 = y + 40 }, 0 });
+        try api.act(.setPanelPromoted, .{ pi, true });
+        try r.frames(2);
+        if (k == 0) try r.run("tool.hole") else {
+            const i = wasm_widgets.indexOf("hole-tool") orelse return error.NoExtension;
+            try std.testing.expect(wasm_widgets.ready(i));
+            gui.showExtension(i);
+            try r.frames(1);
+            try std.testing.expectEqualStrings("extension", api.toolName());
+        }
+        for ([_][2]f64{ .{ 20, y + 10 }, .{ 40, y + 30 } }) |at| {
+            try r.clickAt(api.screenOf(at[0], at[1]).?);
+            try r.frames(2);
+        }
+        const layers = m.panels.items[pi].part.fab.layers;
+        const last = layers[layers.len - 1];
+        try std.testing.expect(last.source == .holes);
+        const si = m.sketchIndex(m.sketches.items[m.sketches.items.len - 1].id).?;
+        const places = try m.holePlaces(a, m.sketches.items[si].id);
+        try std.testing.expectEqual(2, places.len);
+        // Where they are, what the layer is, and what the sketch holds.
+        text.* = try std.fmt.allocPrint(a, "{d} {any} {t} {any} {any} {d:.3}", .{ layers.len, last.on, last.op, last.depth, last.source.holes.diameter, m.sketches.items[si].usedConst().geometry.items.len });
+        for (places, [_][2]f64{ .{ 20, 10 }, .{ 40, 30 } }) |p, want| {
+            try std.testing.expectApproxEqAbs(want[0], p.x, 0.6);
+            try std.testing.expectApproxEqAbs(want[1], p.y, 0.6);
+        }
+        if (k == 1) {
+            // Off a panel: refused in the tool's own words.
+            try r.clickAt(api.screenOf(90, y + 20).?);
+            try r.frames(2);
+            try std.testing.expectEqualStrings("Holes: click on a panel (a shape is made one with P). ", api.statusText());
+            try r.run("edit.undo");
+            try r.frames(2);
+            try std.testing.expectEqual(1, (try m.holePlaces(a, m.sketches.items[si].id)).len);
+        }
+        try r.key(.escape, .none);
+        try r.frames(1);
+        try std.testing.expectEqualStrings("select", api.toolName());
+    }
+    try std.testing.expectEqualStrings(made[0], made[1]);
+}

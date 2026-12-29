@@ -90,6 +90,7 @@ fn string(doc: *const toml.Doc, key: []const u8) ?[]const u8 {
 pub const api_versions = [_]struct { module: []const u8, version: []const u8 }{
     .{ .module = "graven", .version = "1.0" },
     .{ .module = "graven_app", .version = "1.0" },
+    .{ .module = "graven_tool", .version = "1.0" },
     .{ .module = "graven_geom", .version = "1.0" },
     .{ .module = "zparades", .version = "1.0" },
 };

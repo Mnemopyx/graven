@@ -279,7 +279,7 @@ pub const State = struct {
 
 /// The canvas's tools: picking and dragging things, or one of the kit's
 /// (`lib/tools/canvas`) by its name there.
-pub const Tool = enum { select, construction, add_tracks, add_art, select_area, constrain, join, insert_figure, add_array, transform, hole, reference_plane, project_plane };
+pub const Tool = enum { select, construction, add_tracks, add_art, select_area, constrain, join, insert_figure, add_array, transform, hole, reference_plane, project_plane, extension };
 
 /// The array tool's choices (its drop): the cell counts across and down.
 /// Apply arms the tool; a drag then lays the array's cells over the area
@@ -5563,6 +5563,7 @@ pub fn showExtension(index: usize) void {
         tell("Open or make a part first. ");
         return;
     }
+    if (wasm_widgets.exts[index].tools.len > 0) return canvas_run.toggleExtension(wasm_widgets.exts[index].tools[0]);
     if (wasm_widgets.makesGeometry(index)) return placeGenerated(index);
     var buf: [docviews.max_views]u8 = undefined;
     const target: u32 = @intCast(index);
@@ -14142,6 +14143,7 @@ fn statusContent() void {
     const hint = switch (if (sketch_tools.sk_xf and doc.sketch_edit != null) .transform else doc.state.tool) {
         .select => doc.state.status,
         .add_art => "Add shape: drag out its box, or click two corners · Esc cancels",
+        .extension => canvas_run.asked(),
         .hole => "Hole: click where each goes on a panel; those made in one go are alike, their size in Properties · Esc ends",
         .reference_plane => "Reference plane: click a face (or the canvas's plane) in the 3D view; the plane goes there, its normal the face's · Esc cancels",
         .project_plane => "Project plane onto surface: click an object's face; the sketch goes on the plane touching it there and is cut through · Esc cancels",

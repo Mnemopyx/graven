@@ -11,6 +11,7 @@ const ObjectId = canvas.ObjectId;
 const Parent = canvas.Parent;
 
 pub const Lane = jobs.Lane(Job);
+pub const Task = jobs.Task;
 pub const Stop = @FieldType(layout.model.sketch_.Sketch, "stop");
 
 /// What tools are set to, on the ribbon and in Properties, and where on the
@@ -38,6 +39,8 @@ pub const Options = struct {
     /// The sketch whose points the holes being made are at (`.none`: the
     /// next begins a layer of its own).
     holes: ObjectId = .none,
+    /// What an extension's tool kept from its last use (`Maker.memory`).
+    memory: []const u8 = "",
     /// The figure to insert.
     figure: ObjectId = .none,
     /// The sketch Project plane onto surface puts there.
@@ -154,6 +157,7 @@ pub const Made = struct {
     doc: ?canvas.Model,
     done: history.History,
     choose: Choice = .nothing,
+    memory: []const u8 = "",
     ask: ?Asked = null,
     plan: ?Plan = null,
     label_style: ?layout.model.StyleId = null,
@@ -213,21 +217,22 @@ pub const Job = struct {
         var out: Made = .{ .tool = j.tool, .final = j.final, .rev = j.base.rev, .doc = try doc.open(), .done = .init(j.base.gpa) };
         errdefer out.drop();
         try t.at("making it in a copy of the document");
-        try make(j, &out, .{ .ctx = t, .asked = jobs.Task.hook });
+        try make(j, &out, t);
         return out;
     }
 };
 
 /// Makes it now, on this thread, in the copy `out` has.
-fn make(j: *const Job, out: *Made, stop: Stop) error{ OutOfMemory, Canceled }!void {
+fn make(j: *const Job, out: *Made, t: *Task) error{ OutOfMemory, Canceled }!void {
     var scratch: std.heap.ArenaAllocator = .init(j.base.gpa);
     defer scratch.deinit();
-    var m: canvas.Maker = .{ .doc = &out.doc.?, .done = &out.done, .a = scratch.allocator(), .options = j.conditions.options, .chosen = j.conditions.chosen, .n = j.n, .final = j.final, .stop = stop };
+    var m: canvas.Maker = .{ .doc = &out.doc.?, .done = &out.done, .a = scratch.allocator(), .options = j.conditions.options, .chosen = j.conditions.chosen, .n = j.n, .final = j.final, .stop = .{ .ctx = t, .asked = Task.hook }, .tool = j.tool, .task = t };
     j.tool.make(&m, j.given) catch |err| switch (err) {
         error.Refused => out.refused = m.why,
         else => |e| return e,
     };
     out.choose = m.choose;
+    out.memory = m.memory;
     out.ask = m.ask;
     out.plan = m.plan;
     out.label_style = m.label_style;

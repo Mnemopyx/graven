@@ -145,6 +145,49 @@ test "cancel: the one running stops at its check, nothing is handed over, the ne
     try testing.expectEqual(0, live.load(.monotonic));
 }
 
+test "what cannot check is ended: told to stop, and after its time though its result is wanted" {
+    // Goes on until it is ended, as a Wasm module's loop does.
+    const Endless = struct {
+        ended: *std.Io.Event,
+        gate: *Gate,
+        ns: u64,
+
+        pub const name = "endless test job";
+        pub const order: jobs.Order = .newest;
+        pub const Result = void;
+
+        pub fn run(w: *@This(), t: *jobs.Task) !void {
+            try t.endedBy(w.ended, end, w.ns);
+            defer t.endedByNone();
+            w.gate.arrived.post(io);
+            w.ended.waitUncancelable(io);
+        }
+        fn end(ctx: *anyopaque) void {
+            const e: *std.Io.Event = @ptrCast(@alignCast(ctx));
+            e.set(io);
+        }
+        pub fn deinit(_: *@This()) void {}
+        pub fn drop(_: *Result) void {}
+    };
+    var host: jobs.Host = .{ .gpa = testing.allocator, .io = io, .wake = noWake };
+    defer host.deinit();
+    var gate: Gate = .{};
+    var lane: jobs.Lane(Endless) = .init(&host);
+    defer lane.deinit();
+    var told_to: std.Io.Event = .unset;
+    _ = try lane.post(.{ .ended = &told_to, .gate = &gate, .ns = std.math.maxInt(u64) });
+    gate.arrived.waitUncancelable(io);
+    try testing.expect(!told_to.isSet());
+    lane.cancel();
+    try testing.expect(told_to.isSet());
+    var late: std.Io.Event = .unset;
+    const second = try lane.post(.{ .ended = &late, .gate = &gate, .ns = 1 });
+    gate.arrived.waitUncancelable(io);
+    const d = waitTake(&lane);
+    try testing.expectEqual(second, d.ticket);
+    try testing.expect(late.isSet());
+}
+
 /// The time, as the tests set it.
 var clock: std.atomic.Value(u64) = .init(0);
 fn told(_: std.Io) u64 {

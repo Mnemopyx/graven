@@ -112,6 +112,40 @@ pub const Task = struct {
     /// The lane's, to be woken from a pause by.
     mutex: ?*std.Io.Mutex = null,
     stopped: ?*std.Io.Condition = null,
+    /// How what it is running is ended (`endedBy`); the lane's lock's.
+    end: ?End = null,
+
+    /// Ends what a job runs that cannot check for itself (a Wasm module's
+    /// loop), from another thread, without waiting.
+    pub const End = struct {
+        ctx: *anyopaque,
+        f: *const fn (ctx: *anyopaque) void,
+        /// By when it is ended though its result is wanted; the lane's
+        /// `take`, once a frame, looks.
+        by: u64 = std.math.maxInt(u64),
+    };
+
+    /// From here to `endedByNone`, being told to stop ends what runs by
+    /// `f`, and so does its going on for `ns`.
+    pub fn endedBy(t: *Task, ctx: *anyopaque, f: *const fn (ctx: *anyopaque) void, ns: u64) error{Canceled}!void {
+        try t.check();
+        const m = t.mutex.?;
+        m.lockUncancelable(t.host.io);
+        defer m.unlock(t.host.io);
+        // (Told between the check and here: nothing would end it.)
+        if (t.stop.load(.acquire)) return error.Canceled;
+        t.end = .{ .ctx = ctx, .f = f, .by = t.last +| ns };
+    }
+
+    /// Nothing is running that needs it. What ran was no drain: it could
+    /// be ended.
+    pub fn endedByNone(t: *Task) void {
+        const m = t.mutex.?;
+        m.lockUncancelable(t.host.io);
+        t.end = null;
+        m.unlock(t.host.io);
+        t.last = t.host.now(t.host.io);
+    }
 
     /// Whether to go on: `error.Canceled` when its result is no longer
     /// wanted. Costs a clock reading: once a pass, not once an item of a
@@ -291,6 +325,7 @@ pub fn Lane(comptime Work: type) type {
         pub fn take(l: *Self) ?Done {
             l.mutex.lockUncancelable(l.host.io);
             defer l.mutex.unlock(l.host.io);
+            for (l.running) |r| if (r) |t| if (t.end) |e| if (l.host.now(l.host.io) > e.by) e.f(e.ctx);
             return if (l.done.items.len == 0) null else l.done.orderedRemove(0);
         }
 
@@ -323,6 +358,7 @@ pub fn Lane(comptime Work: type) type {
             l.done = .empty;
             for (l.running, &l.stopped_at) |r, *at| if (r) |t| if (!t.stop.swap(true, .acq_rel)) {
                 at.* = l.host.now(io);
+                if (t.end) |e| e.f(e.ctx);
             };
             l.stopped.broadcast(io);
             l.mutex.unlock(io);
