@@ -2130,5 +2130,5 @@ Mnemopyx asked for the next steps toward eliminating the text pull-down menus an
 - **Step 2, the view keys:** every view's ribbon ends with the `views` track: zoom to fit, zoom to selection, 2D/3D, split view (faint where they do not apply).
 - **Step 3, the text track** (`[ribbon] text`, on the canvas's and a flow's ribbons): New flow and Fonts always; the paragraph's kind (one key standing for the kind at the caret, its ▾ listing them), the marks, tables (rows and columns while the caret is in one), letter case (the one chosen last, its ▾ listing the three). On a canvas the caret keys show only while text is being written.
 - **A list for any key with variants:** a tile with `drop = "list"` gets a ▾ listing its variants' actions with their keys (`ribbon_pane.openList`); each variant's icon is its own tile's.
-- Seen on the way, not fixed: in the `text` sample, Heading 1 (by key or menu) says "The heading's style was not made."
+- Fixed on the way: Heading 1 in a flow with no paragraph style of its own said "The heading's style was not made." (its template was asked for with `.none` as its paragraph style, which is refused).
 - Not yet (each waits for Mnemopyx): Edit's verbs in right-click and touch-hold pop-ups, a check that every menu command has another way in, hiding the menu bar.
