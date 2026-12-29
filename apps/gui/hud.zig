@@ -18,6 +18,7 @@ const app = @import("main.zig");
 const title_bar = @import("title_bar.zig");
 const doc = @import("doc.zig");
 const elements = @import("elements.zig");
+const ext_tools = @import("ext_tools.zig");
 const i18n = @import("i18n.zig");
 const icons = @import("icons.zig");
 const keymap = @import("keymap.zig");
@@ -114,12 +115,33 @@ pub fn draw(area: dvui.Rect.Physical) void {
     }
     if (!t.sketch) {
         if (canvas_run.counted()) |c| counted(c.what, c.n);
+        if (canvas_run.extensionTool()) |x| {
+            ext_tools.rows(x);
+            if (canvas_run.suggestion()) |s| suggested(s);
+        }
         return;
     }
     // (A tool is changed for another before its first click.)
     if (sketch_run.clicks().len == 0) sketch_ribbon.toolVariants();
     sketch_ribbon.toolSettings();
     offering();
+}
+
+/// What the tool offers to be set to, from what the pointer is on, and the
+/// key that takes it.
+fn suggested(text: []const u8) void {
+    const id = "drawing.suggestion.take";
+    var col = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal, .background = true, .color_fill = .{ .color = app.colors.accent_tint }, .corners = .all(5), .padding = .all(6), .margin = .{ .y = 4 } });
+    defer col.deinit();
+    {
+        var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .padding = .all(0), .margin = .all(0) });
+        defer tl.deinit();
+        tl.addText(text, .{ .font = words.font(.small) });
+    }
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
+    defer row.deinit();
+    app.keyButton(@src(), id, 0, .{ .tag = app.uniqueTag(id), .gravity_y = 0.5 });
+    app.keyCap(@src(), "S", 0, false);
 }
 
 /// `by` more of what the tool in use makes several of.

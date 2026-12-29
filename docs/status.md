@@ -2074,7 +2074,7 @@ Mnemopyx: "I'd already thought of using +/- as adjustments to radius, but [/] as
 
 An extension can add a tool to the canvas: it describes what the tool asks, Graven runs it in the tool kit. [tools.md](tools.md), "A tool in an extension". The first, `extensions/hole-tool`, is Graven's own Hole tool done so, as proof; H still chooses the built-in one. A module that hangs is ended (Castle 16fb31a, `castle_wamr.stop`; a small formula costs 50 to 110 ns more by it, a whole sheet no more).
 
-Next: a tool for fasteners (a drawn circle's diameter read as a screw's clearance), once answers say what was clicked.
+**Fastener holes** (`extensions/fastener-holes`, 2026-12-29; Mnemopyx: the 2D circle might "indicate 'use a 3D hole profile suitable for an M3 screw'"): the screw (M1.6 to M24, #2 to 1 inch) and its fit are chosen in the HUD, + and - step the screw. On a circle it offers the screw that size is for, the nearest clearance within 0.15 mm or 2 %, and S takes it; the hole goes in the circle's middle. The hole's diameter is an expression of the fastener sheet's cell (`=ISO_metric_coarse.M4.Clearance_normal`), the sheet brought into the document with the first, so the size follows the sheet and says what it is for. A hole that would cut nothing out of a wider circle is refused. An extension's tool is shown from before its first click; undo then goes to the step before, not to what is only shown. Not yet: counterbores and countersinks by screw (the sheets have no head sizes), tapped holes, and a circle drawn after that follows the hole.
 
 ## The HUD: what a tool tells that is not of one place (2026-12-29)
 

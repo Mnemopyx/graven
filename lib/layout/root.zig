@@ -40,6 +40,7 @@ pub const format_image = @import("graven_format_image");
 pub const linked = @import("linked.zig");
 pub const history = @import("history.zig");
 pub const extapi = @import("extapi.zig");
+pub const circles = @import("circles.zig");
 pub const fonts = @import("fonts.zig");
 pub const import = @import("import.zig");
 pub const xlsx_sheets = @import("xlsx_sheets.zig");

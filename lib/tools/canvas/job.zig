@@ -41,6 +41,8 @@ pub const Options = struct {
     holes: ObjectId = .none,
     /// What an extension's tool kept from its last use (`Maker.memory`).
     memory: []const u8 = "",
+    /// What an extension's tool is set to, as JSON.
+    settings: []const u8 = "",
     /// The figure to insert.
     figure: ObjectId = .none,
     /// The sketch Project plane onto surface puts there.
@@ -107,6 +109,15 @@ pub const Asked = struct {
     value: f64,
 };
 
+/// What a tool offers to be set to instead, from what is where it is used:
+/// never done unasked. Constants.
+pub const Suggestion = struct {
+    /// Why, and what: "Circle of 4.5 mm: M4, normal fit".
+    text: []const u8 = "",
+    /// The settings it would have, as JSON (`Options.settings`).
+    set: []const u8 = "",
+};
+
 /// Tracks being laid out: their box on the canvas, how many, and how long
 /// each is, in units of `pitch` mm.
 pub const Plan = struct {
@@ -163,6 +174,7 @@ pub const Made = struct {
     label_style: ?layout.model.StyleId = null,
     next: ?canvas.Answer = null,
     note: []const u8 = "",
+    suggest: Suggestion = .{},
 
     pub fn drop(m: *Made) void {
         if (m.doc) |*d| d.deinit();
@@ -237,4 +249,5 @@ fn make(j: *const Job, out: *Made, t: *Task) error{ OutOfMemory, Canceled }!void
     out.plan = m.plan;
     out.label_style = m.label_style;
     out.note = m.note;
+    out.suggest = m.suggest;
 }

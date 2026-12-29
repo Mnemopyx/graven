@@ -411,6 +411,8 @@ fn valueKeys(e: *dvui.Event) bool {
     }
     const inv = keymap.match1(e, kmode("drawing")) orelse return false;
     if (inv.action == kact("drawing.adjust.count")) return canvas_run.count(inv.arg) or canvas_run.given().len > 0;
+    if (inv.action == kact("drawing.suggestion.take")) return canvas_run.takeSuggestion();
+    if (inv.action == kact("drawing.adjust.size") and canvas_run.resize(inv.arg > 0)) return true;
     if (canvas_run.given().len == 0) return false;
     if (inv.action == kact("drawing.adjust.size"))
         canvas_values.resize(inv.arg > 0, @abs(inv.arg) > 1)

@@ -4497,6 +4497,75 @@ test "a tool an extension makes: the same holes as Graven's own Hole tool, its p
     try std.testing.expectEqualStrings(made[0], made[1]);
 }
 
+test "a tool of an extension that knows what a circle is for: the screw suggested, taken, and the hole linked to the sheet" {
+    var r = try Run.start(@src());
+    defer r.stop();
+    try r.key(.m, .none);
+    try r.key(.c, .none);
+    try r.frames(2);
+    const m = api.model();
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const pi = try api.act(.addShape, .{ 0, .none, .round_rect, .{ .x0 = 0, .y0 = 0, .x1 = 60, .y1 = 40 }, 0 });
+    try api.act(.setPanelPromoted, .{ pi, true });
+    // Circles drawn on it, for an M4 screw and for a 1/4 inch one.
+    const si = try api.act(.newSketch, .{});
+    try api.act(.setSketchSupport, .{ si, .{ .panel = m.refFor(layout.model.Face, m.panels.items[pi].id) } });
+    _ = try api.act(.editSketch, .{ si, .{ .circle = .{ .c = .{ .x = 20, .y = 20 }, .r = 2.25 } } });
+    _ = try api.act(.editSketch, .{ si, .{ .circle = .{ .c = .{ .x = 45, .y = 20 }, .r = 3.37 } } });
+    try r.frames(2);
+    const i = wasm_widgets.indexOf("fastener-holes") orelse return error.NoExtension;
+    try std.testing.expect(wasm_widgets.ready(i));
+    gui.showExtension(i);
+    try r.frames(1);
+    const steps = api.history().stepCount();
+
+    // Clicked with M3 chosen, which is smaller: not made, and M4 offered.
+    try r.clickAt(api.screenOf(20.5, 20.3).?);
+    try r.frames(4);
+    try std.testing.expectEqual(steps, api.history().stepCount());
+    try std.testing.expectEqual(0, m.panels.items[pi].part.fab.layers.len);
+    try r.press("drawing.suggestion.take");
+    try r.frames(2);
+    try std.testing.expect(dvui.tagGet("drawing.suggestion.take") == null);
+    try r.clickAt(api.screenOf(20.5, 20.3).?);
+    try r.frames(4);
+    try std.testing.expectEqual(steps + 1, api.history().stepCount());
+    const made = m.panels.items[pi].part.fab.layers;
+    const first = made[made.len - 1].source.holes;
+    try std.testing.expectApproxEqAbs(4.5, layout.model.measure.mmOf(first.diameter), 1e-9);
+    const places = try m.holePlaces(a, layout.model.refId(first.sketch));
+    try std.testing.expectEqual(1, places.len);
+    try std.testing.expectApproxEqAbs(20, places[0].x, 1e-6);
+    try std.testing.expectApproxEqAbs(20, places[0].y, 1e-6);
+    // Its size is the sheet's.
+    const id = layout.model.refId(first.sketch);
+    const b = m.bindings.items[m.bindingOf(.{ .hole = .{ .sketch = id, .size = .diameter } }).?];
+    try std.testing.expectEqualStrings("=ISO_metric_coarse.M4.Clearance_normal", b.formula.source);
+    const sheet = m.sheets.items[0].id;
+    try api.act(.setSheetCell, .{ sheet, m.sheetRowNamed(sheet, "M4").?, m.sheetColumnNamed(sheet, "Clearance normal").?, "4.6" });
+    try std.testing.expectApproxEqAbs(4.6, layout.model.measure.mmOf(m.holeSizeOf(id, .diameter).?), 1e-9);
+
+    // An inch screw, whose name a formula cannot hold: by its cell.
+    _ = try dvui.currentWindow().addEventMouseMotion(.{ .pt = api.screenOf(45, 20.4).? });
+    try r.frames(4);
+    try r.key(.s, .none);
+    try r.frames(2);
+    try r.clickAt(api.screenOf(45, 20.4).?);
+    try r.frames(4);
+    const layers = m.panels.items[pi].part.fab.layers;
+    try std.testing.expectEqual(made.len + 1, layers.len);
+    try std.testing.expectApproxEqAbs(0.2656 * 25.4, layout.model.measure.mmOf(layers[layers.len - 1].source.holes.diameter), 1e-6);
+    // Undone with the next one shown under the pointer already.
+    try r.run("edit.undo");
+    try r.frames(2);
+    try std.testing.expectEqual(steps + 2, api.history().stepCount());
+    _ = try dvui.currentWindow().addEventMouseMotion(.{ .pt = api.screenOf(90, 20).? });
+    try r.frames(4);
+    try std.testing.expectEqual(layers.len - 1, m.panels.items[pi].part.fab.layers.len);
+}
+
 test "the HUD while drawing: how many, stepped and typed there; away with the tool" {
     var r = try Run.start(@src());
     defer r.stop();
