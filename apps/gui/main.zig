@@ -3066,7 +3066,8 @@ fn frame() !dvui.App.Result {
     // The ribbon's drops, over the panes.
     tips.frame += 1;
     sketch_pulldowns.draw();
-    if (!canvas_prompt and !doc.state.model.isEmptyPart()) ribbon_pane.ribbonDrops();
+    // (The title bar's Import and Export hang from it on the start screen too.)
+    ribbon_pane.ribbonDrops();
     savePrefsIfChanged();
     updateWindowTitle();
     if (quits()) return .close;
@@ -10488,6 +10489,26 @@ fn keyHandler(comptime name: []const u8) ButtonHandler {
 /// The window shell's buttons: views and tabs, the ribbon, dialogs, the project, tools.
 const handlers_shell = [_]ButtonHandler{
     // Part Design's tools and the 3D view's planes: their keys' actions.
+    // The title bar's app keys and the view keys on every ribbon: their
+    // actions, as their keys and the menus run them.
+    keyHandler("file.new"),
+    keyHandler("file.open"),
+    keyHandler("file.save"),
+    keyHandler("edit.undo"),
+    keyHandler("edit.redo"),
+    keyHandler("help.guide"),
+    keyHandler("view.zoom-selection"),
+    keyHandler("view.depth"),
+    handler("app.import", struct {
+        fn f(_: i32) void {
+            ribbon_pane.openDrop(.import_files);
+        }
+    }.f),
+    handler("app.export", struct {
+        fn f(_: i32) void {
+            ribbon_pane.openDrop(.export_files);
+        }
+    }.f),
     keyHandler("tool.pad"),
     keyHandler("tool.pocket"),
     keyHandler("tool.hole"),

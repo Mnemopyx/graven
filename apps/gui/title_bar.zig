@@ -17,6 +17,8 @@ const kact = keymap.act;
 const kmode = keymap.mode;
 const bg_grid = @import("grid.zig");
 const ui_labels = @import("labels.zig");
+const ribbon_pane = @import("ribbon_pane.zig");
+const ribbon_tiles = @import("ribbon_tiles.zig");
 const sheet_view = @import("sheet/root.zig");
 const browser_pane = @import("browser_pane.zig");
 const app = @import("main.zig");
@@ -176,6 +178,22 @@ pub fn titleBar() ?dvui.App.Result {
     }
 
     if (menu()) |r| return r;
+    // The app's own keys (Mnemopyx, 2026-12-29): a track of ribbon tiles,
+    // smaller, then command search.
+    {
+        var track = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_y = 0.5, .margin = .{ .x = 8 } });
+        defer track.deinit();
+        // Pressed, not a drag of the window.
+        frameHole(track.data().borderRectScale().r);
+        const was = ribbon_pane.in_ribbon;
+        ribbon_pane.in_ribbon = true;
+        ribbon_pane.pitch_override = title_height - 6;
+        defer {
+            ribbon_pane.in_ribbon = was;
+            ribbon_pane.pitch_override = null;
+        }
+        ribbon_tiles.drawApp();
+    }
     app.command_search.field();
 
     // The title fills the middle and is part of the draggable bar.
