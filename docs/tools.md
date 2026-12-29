@@ -88,6 +88,10 @@ A tool knows nothing of guides but `Tool.centred` (Mnemopyx, 2026-12-29; `guides
 5. A refusal changes nothing, says why, and asks again.
 6. All of it is made, or none.
 
+## What it says, and where
+
+A tool draws nothing of its own to be read. Its `ask` is shown in the HUD (`apps/gui/hud.zig`) with its name, its variants and its `count`; the value its `size` asks for, and what it `offers`, stand by the pointer, being of that place. (Mnemopyx, 2026-12-29.) An `ask` is a sentence or two that starts with what to do, without the tool's name.
+
 ## A tool in an extension
 
 Since 2026-12-29 (Mnemopyx: "I think of the extension installing a tool state machine into Graven"; "we define some standard interactions for our state machine that return the data needed to inform geometry"). Graven runs the tool, in this same kit; the extension says what it asks and makes what was asked for. `extensions/hole-tool` is the example to copy: Graven's own Hole tool, made so (a GUI test holds the two alike).

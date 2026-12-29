@@ -25,6 +25,7 @@ const occt3d = @import("graven_occt3d");
 const SkTool = @import("tools.zig").SkTool;
 const app = @import("../main.zig");
 const canvas_grids = @import("../canvas/grids.zig");
+const hud = @import("../hud.zig");
 const sketch_run = @import("run.zig");
 const sketch_session = @import("session.zig");
 const sketch_tools = @import("tools.zig");
@@ -161,17 +162,12 @@ pub const states = std.StaticStringMap(ribbon_tiles.StateFn).initComptime(.{
     }.f },
 });
 
-/// The active tool's options, hanging from its Geometry key (the
-/// ribbon's "@sketch-tool-options"); first, where each Geometry key was
-/// drawn, for its variant strip.
+/// Where each Geometry key was drawn, for its variant strip (the ribbon's
+/// "@sketch-tool-options").
 pub fn toolOptions() void {
     for (sk_palette_ids, 0..) |id, gi| if (ribbon_tiles.rectOf(id)) |r| {
         sk_key_rects[gi] = r;
     };
-    const g = sketch_tools.skGeoOf(sketch_tools.sk_tool) orelse return;
-    const ns = dvui.windowNaturalScale();
-    const kr = sk_key_rects[@backingInt(g)];
-    skToolOverlay(g, .{ .x = kr.x * ns, .y = kr.y * ns, .w = kr.w * ns, .h = kr.h * ns });
 }
 
 /// Where each Geometry key was last drawn (natural): a variant strip
@@ -211,6 +207,11 @@ pub fn variantStrip(items: []const StripItem) void {
         app.pushButtonEvent(items[i].tag, items[i].arg);
         return;
     }
+    variantRow(items);
+}
+
+/// Its keys alone.
+fn variantRow(items: []const StripItem) void {
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .padding = .all(4) });
     defer row.deinit();
     const was = ribbon_pane.in_ribbon;
@@ -244,7 +245,7 @@ fn toolElementId(t: sketch_tools.SkTool) ?[]const u8 {
 }
 
 /// Tool `t`'s name as its tooltip gives it ("3 point circle").
-fn toolTipName(t: sketch_tools.SkTool) []const u8 {
+pub fn toolTipName(t: sketch_tools.SkTool) []const u8 {
     const id = toolElementId(t) orelse return sketch_tools.skToolName(t);
     const e = elements.find(id) orelse return sketch_tools.skToolName(t);
     const label = ui_labels.of(e.id) orelse e.label;
@@ -267,14 +268,25 @@ fn otherWays(gi: usize, now: sketch_tools.SkTool) ?[]const u8 {
 
 /// A sketch tool's variants (`variantStrip`).
 pub fn skVariantStrip() void {
-    const g = drop_sk_group;
-    if (g >= sketch_tools.sk_geo_tools.len) return;
+    var items: [8]StripItem = undefined;
+    variantStrip(variantsOf(drop_sk_group, &items));
+}
+
+/// The other ways of the tool in use, where it has any (the HUD).
+pub fn toolVariants() void {
+    const g = sketch_tools.skGeoOf(sketch_tools.sk_tool) orelse return;
+    var items: [8]StripItem = undefined;
+    const of = variantsOf(@backingInt(g), &items);
+    if (of.len > 1) variantRow(of);
+}
+
+fn variantsOf(g: usize, items: *[8]StripItem) []const StripItem {
+    if (g >= sketch_tools.sk_geo_tools.len) return &.{};
     const tools = sketch_tools.sk_geo_tools[g];
     const ar = dvui.currentWindow().arena();
-    var items: [8]StripItem = undefined;
     for (tools, 0..) |t, i| {
         const allowed = sketch_tools.skToolAllowed(t);
-        const id = std.fmt.allocPrint(ar, "sketch.tool.{s}", .{sketch_tools.skToolId(t)}) catch return;
+        const id = std.fmt.allocPrint(ar, "sketch.tool.{s}", .{sketch_tools.skToolId(t)}) catch return &.{};
         app.recordDrawn(id, @backingInt(t));
         items[i] = .{
             .tag = app.uniqueTag(id),
@@ -287,7 +299,7 @@ pub fn skVariantStrip() void {
             .allowed = allowed,
         };
     }
-    variantStrip(items[0..tools.len]);
+    return items[0..tools.len];
 }
 
 /// Every variant of Geometry key `g` (its strip's options, open or not),
@@ -365,29 +377,20 @@ fn skDrawingChoice() void {
     app.elementTip(@src(), wd.borderRectScale().r, "ink.new-drawing", false, 0);
 }
 
-/// The drop below the geometry buttons for the active tool: only for a
-/// tool with something to choose before it is placed (a polygon's sides,
-/// an array's counts, a tessellation's tile). Drawing tools otherwise hang
-/// nothing in the way of drawing (Travis, 2026-12-02): variants are in the
-/// strip its key's ▾ opens (M still steps through them), and what a
-/// step wants shows on the canvas as it is placed.
-fn skToolOverlay(g: sketch_tools.SkGeo, key: dvui.Rect.Physical) void {
-    const has_options = (g == .array and sketch_tools.sk_tool != .polar_grid) or g == .polygon or g == .tessellate or g == .guide or sketch_tools.sk_tool == .radial or sketch_tools.sk_tool == .offset;
-    if (!has_options) return;
+/// What the tool in use is set to, in the HUD (hud.zig): a polygon's sides,
+/// an array's counts, a tessellation's tile, "Offset as you draw".
+pub fn toolSettings() void {
+    const tool = sketch_tools.sk_tool;
+    const g = sketch_tools.skGeoOf(tool) orelse return;
     const saved_group = app.pushGroup("sketch.tool");
     defer app.popGroup(saved_group);
-    // Hanging from the tool's key, as every drop does; it stays while the
-    // tool is on.
-    var hp = ribbon_pane.hangBegin(@src(), key, ribbon_pane.hang_sketch_tool, false);
-    defer hp.end();
-    var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .min_size_content = .{ .w = 300 }, .padding = .all(6) });
-    defer body.deinit();
     switch (g) {
-        .array => skArrayCounts(),
+        .array => if (tool == .polar_grid) skCount("grid") else skArrayCounts(),
+        .dial => skCount("dial"),
         .polygon => skPolygonSides(),
         .guide => skGuideOptions(),
         .tessellate => skTessOptions(),
-        .copy => if (sketch_tools.sk_tool == .offset) skOffsetOptions() else skRadialOptions(),
+        .copy => if (tool == .offset) skCount("offset") else if (tool == .radial) skRadialOptions(),
         else => {},
     }
     if (sketch_run.finely()) {
@@ -397,26 +400,29 @@ fn skToolOverlay(g: sketch_tools.SkGeo, key: dvui.Rect.Physical) void {
         var kb: [48]u8 = undefined;
         if (ribbon_pane.badgeText(&kb, "sketch.tool.magnify", 0)) |by| dvui.labelNoFmt(@src(), by, .{}, .{ .font = words.font(.small), .gravity_y = 0.5 });
     }
+    app.popGroup(saved_group);
+    defer _ = app.pushGroup("sketch.tool");
+    // (Before the first click; then it stands less in the way.)
+    if (sketch_run.clicks().len == 0) @import("properties.zig").asDrawn();
 }
 
-/// The array macro's counts (the array tool's, shared): a polar array's
-/// columns round, rings and sweep; a rectangular one's columns and rows.
+/// How many the tool in use makes, in group `group`.
+fn skCount(comptime group: []const u8) void {
+    const c = sketch_run.counted() orelse return;
+    const saved = app.pushGroup(group);
+    defer app.popGroup(saved);
+    hud.counted(c.what, c.n);
+}
+
+/// The array tool's columns and rows (the canvas's, shared).
 fn skArrayCounts() void {
+    skCount("array");
     const saved = app.pushGroup("array");
     defer app.popGroup(saved);
-    const polar = false;
-    const labels: [3][]const u8 = if (polar) .{ "Around", "Rings", "Sweep, °" } else .{ "Columns", "Rows", "" };
-    inline for (0..3) |i| if (i < 2 or polar) {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = i });
-        defer row.deinit();
-        app.propName(labels[i]);
-        if (i == 2) {
-            if (accepted.numberField(@src(), f64, app.array_tool.sweep, 1, 360, .{ .id_extra = i, .expand = .horizontal })) |v| app.array_tool.sweep = v;
-        } else {
-            const cur: *u32 = if (polar) (if (i == 0) &app.array_tool.around else &app.array_tool.rings) else (if (i == 0) &app.array_tool.cols else &app.array_tool.rows);
-            if (accepted.numberField(@src(), f64, @floatFromInt(cur.*), 1, 999, .{ .id_extra = i, .expand = .horizontal })) |v| cur.* = @intFromFloat(@round(v));
-        }
-    };
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
+    defer row.deinit();
+    app.propName("Rows");
+    if (accepted.numberField(@src(), f64, @floatFromInt(app.array_tool.rows), 1, 999, .{ .expand = .horizontal })) |v| app.array_tool.rows = @intFromFloat(@round(v));
 }
 
 /// The tessellate tool's tile, and whether only whole tiles are kept.
@@ -439,40 +445,20 @@ fn skTessOptions() void {
     _ = app.tcheckbox(@src(), &sketch_tools.options.whole, "Whole tiles only", .{});
 }
 
-/// The offset tool's number of parallels.
-fn skOffsetOptions() void {
-    const saved = app.pushGroup("offset");
-    defer app.popGroup(saved);
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
-    defer row.deinit();
-    app.propName("Copies");
-    if (accepted.numberField(@src(), f64, @floatFromInt(sketch_tools.options.parallels), 1, skl.offset.max_copies, .{ .expand = .horizontal })) |v| sketch_tools.options.parallels = @intFromFloat(@round(v));
-}
-
 /// The radial tool's copies in a turn, and whether each is reflected.
 fn skRadialOptions() void {
+    skCount("radial");
     const saved = app.pushGroup("radial");
     defer app.popGroup(saved);
-    {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
-        defer row.deinit();
-        app.propName("Copies");
-        if (accepted.numberField(@src(), f64, @floatFromInt(sketch_tools.options.around), 2, 360, .{ .expand = .horizontal })) |v| sketch_tools.options.around = @intFromFloat(@round(v));
-    }
     if (app.tcheckbox(@src(), &sketch_tools.options.reflected, "Reflected within each", .{})) sketch_run.chose(sketch_tools.sk_tool);
 }
 
 /// A new guide's sections, and what is done with what is drawn in them.
 fn skGuideOptions() void {
+    skCount("new-guide");
     const saved = app.pushGroup("new-guide");
     defer app.popGroup(saved);
     const o = &sketch_tools.options.guide;
-    {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
-        defer row.deinit();
-        app.propName("Sections");
-        if (accepted.numberField(@src(), f64, @floatFromInt(o.sections), 1, skl.guide.max_sections, .{ .expand = .horizontal })) |v| o.sections = @intFromFloat(@round(v));
-    }
     _ = app.tcheckbox(@src(), &o.rotary, "Rotary symmetry", .{});
     _ = app.tcheckbox(@src(), &o.mirrored, "Mirror symmetry", .{});
 }
@@ -481,6 +467,7 @@ fn skGuideOptions() void {
 const polygon_names = [_][]const u8{ "triangle", "square", "pentagon", "hexagon", "heptagon", "octagon" };
 
 fn skPolygonSides() void {
+    skCount("polygon");
     const saved = app.pushGroup("polygon");
     defer app.popGroup(saved);
     const pad: dvui.Rect = .{ .x = 6, .w = 6, .y = 3, .h = 3 };
@@ -492,10 +479,6 @@ fn skPolygonSides() void {
             app.keyButton(@src(), name, @intCast(n), .{ .id_extra = n, .margin = .all(1), .padding = pad, .color_fill = if (on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null });
         }
     }
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
-    defer row.deinit();
-    app.propName("Sides");
-    if (accepted.numberField(@src(), f64, @floatFromInt(sketch_tools.options.sides), 3, 360, .{ .expand = .horizontal })) |v| sketch_tools.options.sides = @intFromFloat(@round(v));
 }
 
 /// The canvas area in physical pixels, from the last frame.

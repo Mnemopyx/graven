@@ -17,6 +17,7 @@ const accepted = @import("../fields.zig");
 const flow_view = @import("../flow/view.zig");
 const flow_props = @import("../flow/props.zig");
 const settings_file = @import("../settings.zig");
+const sketch_place = @import("../sketch/place.zig");
 const canvas_grids = @import("../canvas/grids.zig");
 const construction_style = @import("../canvas/construction.zig");
 
@@ -114,6 +115,21 @@ pub fn general() void {
         }
     }
     controls.note("How long the pointer, a pen, a held key or the keyboard's focus rests on a button before its options open. Its tooltip waits as long, and on a button with options comes after them. A tap or click still runs the button. This computer's setting only.", 63);
+    // How far from level, upright, parallel or square a line still is, to
+    // be offered so.
+    {
+        const steps = [_]f32{ 1, 2, 5, 10, 20 };
+        const names = [_][]const u8{ "1 %", "2 %", "5 %", "10 %", "20 %" };
+        var row = dvui.box(@src(), .{ .dir = controls.rowDir() }, .{ .expand = .horizontal, .id_extra = 71, .margin = .{ .y = 3 } });
+        defer row.deinit();
+        controls.rowName("Nearly level");
+        var k: usize = 0;
+        for (steps, 0..) |m, j| if (m <= sketch_place.sk_auto.level_pct) {
+            k = j;
+        };
+        if (app.tdropdown(@src(), &names, .{ .choice = &k }, .{}, .{ .min_size_content = .{ .w = 220 }, .id_extra = 72 })) sketch_place.sk_auto.level_pct = steps[k];
+    }
+    controls.note("The slope within which a line being drawn is offered as level or upright, or as parallel or square to another.", 73);
     // What escape does part way through a tool (Mnemopyx, 2026-12-23): one
     // setting for every tool.
     {

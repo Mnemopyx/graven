@@ -12,7 +12,7 @@ const Box = layout.geom.Box;
 const Variant = skl.library.RoundRectVariant;
 
 const by_corners = [_]tools.Question{ .{ .kind = .place, .ask = "Click one corner. " }, .{ .kind = .place, .ask = "Click the opposite corner. ", .size = .box } };
-const by_centre = [_]tools.Question{ .{ .kind = .place, .ask = "Click the centre. ", .offers = .{ .on = .held } }, .{ .kind = .place, .ask = "Click a corner. ", .size = .box } };
+const by_centre = [_]tools.Question{ .{ .kind = .place, .ask = "Click the center. ", .offers = .{ .on = .held } }, .{ .kind = .place, .ask = "Click a corner. ", .size = .box } };
 const rounded = [_]tools.Question{.{ .kind = .place, .ask = "Click how far in the corners are rounded. ", .size = .made }};
 
 const two = [_]tools.Answer{ .{ .at = .{ .x = 40, .y = 10 }, .on = .{ .point = .{ .geom = 3, .role = .end } } }, .{ .at = .{ .x = 60, .y = 25 } } };

@@ -4488,3 +4488,32 @@ test "a tool an extension makes: the same holes as Graven's own Hole tool, its p
     }
     try std.testing.expectEqualStrings(made[0], made[1]);
 }
+
+test "the HUD while drawing: how many, stepped and typed there; away with the tool" {
+    var r = try Run.start(@src());
+    defer r.stop();
+    try r.key(.m, .none);
+    try r.key(.c, .none);
+    try r.frames(2);
+    try r.run("file.new-drawing");
+    try r.frames(4);
+    const tools = @import("sketch/tools.zig");
+    const place = @import("sketch/place.zig");
+    const before = .{ tools.options.sides, place.sk_auto };
+    defer tools.options.sides, place.sk_auto = before;
+    tools.options.sides = 6;
+    place.sk_auto = .{};
+    api.chooseTool("polygon");
+    try r.frames(2);
+    try r.press("sketch.count.more");
+    try std.testing.expectEqual(7, tools.options.sides);
+    try r.press("sketch.count.fewer");
+    try r.press("sketch.count.fewer");
+    try r.field("polygon.sides", "8");
+    try std.testing.expectEqual(8, tools.options.sides);
+    try r.press("auto-constraints.join-to-points");
+    try std.testing.expectEqual(.apply, place.sk_auto.join);
+    try r.key(.escape, .none);
+    try r.frames(2);
+    try std.testing.expect(dvui.tagGet("sketch.count.more") == null);
+}

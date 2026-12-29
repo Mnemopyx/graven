@@ -2075,3 +2075,20 @@ Mnemopyx: "I'd already thought of using +/- as adjustments to radius, but [/] as
 An extension can add a tool to the canvas: it describes what the tool asks, Graven runs it in the tool kit. [tools.md](tools.md), "A tool in an extension". The first, `extensions/hole-tool`, is Graven's own Hole tool done so, as proof; H still chooses the built-in one. A module that hangs is ended (Castle 16fb31a, `castle_wamr.stop`; a small formula costs 50 to 110 ns more by it, a whole sheet no more).
 
 Next: a tool for fasteners (a drawn circle's diameter read as a screw's clearance), once answers say what was clicked.
+
+## The HUD: what a tool tells that is not of one place (2026-12-29)
+
+Mnemopyx: "Values and hotkeys displayed near the pointer are those things that are position-specific. Other tool info and options probably gets a HUD region more toward a corner of the active space"; "This does need to be a HUD overlay of the space." `apps/gui/hud.zig`, drawn over the active view at its lower left, partly clear, while a tool is in use; one for sketches, the canvas, 3D views and extensions' tools.
+
+| In the HUD | By the pointer |
+|---|---|
+| the tool's name, what it asks next, Esc | the values being placed; + - beside a size and < > beside an angle, which step them |
+| its variants with their numbers, before the first click | the constraints offered there, with their keys |
+| how many it makes: a field, [ and ] | what does not fit there, in red |
+| its other options (a guide's symmetry, a tessellation's tile, Offset as you draw), Magnify | |
+| what is offered while drawing (join, on a curve, level, relate): each off, offered, or applied unasked | |
+
+- It took over the drop that hung below a sketch tool's key, the tool hints in the status line (which shows messages all the time now) and in a 3D view's caption, and two sections of a sketch's Properties: Offset as you draw, and Auto constraints (its slope is in Settings, "Nearly level").
+- The list of a key choice's next keys (K …) stands in the same corner, in its place.
+- After 1.0: it can be moved (Mnemopyx: "This becomes moveable at some point. Not for 1.0.").
+- Not on it yet: the ink tools (strokes, fills), the canvas's own choices (an array's columns and rows, a layout's), which are still in the ribbon's drops.

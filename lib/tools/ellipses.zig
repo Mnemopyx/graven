@@ -12,7 +12,7 @@ const passes = "Click a place the ellipse passes through. ";
 
 pub const centre: tools.Tool = .{
     .name = "ellipse_centre",
-    .next = tools.asks(&.{ .{ .kind = .place, .ask = "Click the ellipse's centre. ", .offers = .{ .on = .held } }, .{ .kind = .place, .ask = "Click the end of its first axis. ", .size = .last, .offers = .{ .on = .held } }, .{ .kind = .place, .ask = passes, .offers = .{ .on = .passes } } }),
+    .next = tools.asks(&.{ .{ .kind = .place, .ask = "Click the ellipse's center. ", .offers = .{ .on = .held } }, .{ .kind = .place, .ask = "Click the end of its first axis. ", .size = .last, .offers = .{ .on = .held } }, .{ .kind = .place, .ask = passes, .offers = .{ .on = .passes } } }),
     .stand = standCentre,
     .make = makeCentre,
     .after = .stay,
@@ -65,7 +65,7 @@ fn makeAxis(m: *Maker, c: Answers) Maker.Error!void {
 pub const arc: tools.Tool = .{
     .name = "ellipse_arc",
     .next = tools.asks(&.{
-        .{ .kind = .place, .ask = "Click the ellipse's centre. ", .offers = .{ .on = .held } },
+        .{ .kind = .place, .ask = "Click the ellipse's center. ", .offers = .{ .on = .held } },
         .{ .kind = .place, .ask = "Click the end of its first axis. ", .size = .last, .offers = .{ .on = .held } },
         .{ .kind = .place, .ask = "Click where the arc starts. ", .offers = .{ .on = .held } },
         .{ .kind = .place, .ask = "Click where the arc ends, counter-clockwise. ", .offers = .{ .on = .held } },

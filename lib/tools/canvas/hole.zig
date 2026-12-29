@@ -12,7 +12,7 @@ const model = layout.model;
 
 pub const tool: canvas.Tool = .{
     .name = "hole",
-    .next = canvas.asks(&.{.{ .kind = .place, .ask = "Click where the hole goes. " }}),
+    .next = canvas.asks(&.{.{ .kind = .place, .ask = "Click where each goes on a panel. Those made in one go are alike; their size is in Properties. " }}),
     .make = make,
     .after = .stay,
     .example = &.{.{ .at = .{ .x = 30, .y = 10 } }},

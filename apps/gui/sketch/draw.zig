@@ -834,7 +834,15 @@ fn drawValuesBox(area: dvui.Rect.Physical, near: struct { x0: f32, y0: f32, x1: 
     const padx = 9 * px;
     const pady = 5 * px;
     const gapc = 8 * px;
-    const bw = padx + name_w + gapc + val_w + padx;
+    // The keys that step a value, beside it: + and -, < and > (as
+    // `sketch_place.skAdjust` has them).
+    const stepped = typeable and sketch_place.skBox() == .drawing and sketch_run.clicks().len > 0;
+    const keys: [4][]const u8 = .{ "", "", if (sketch_run.sized() != .none) "+ −" else "", if (sized) "" else if (sketch_run.turns() or sketch_run.sized() == .last) "< >" else "" };
+    var key_w: f32 = 0;
+    if (stepped) for (field[0..n]) |f| if (keys[f].len > 0) {
+        key_w = @max(key_w, gapc + font.textSize(keys[f]).w * px);
+    };
+    const bw = padx + name_w + gapc + val_w + key_w + padx;
     const bh = pady * 2 + lh * @as(f32, @floatFromInt(n));
     const gap = 16 * px;
     var x = near.x1 + gap;
@@ -858,6 +866,10 @@ fn drawValuesBox(area: dvui.Rect.Physical, near: struct { x0: f32, y0: f32, x1: 
     for (texts[0..n], names[0..n], field[0..n], 0..) |t, nm, f, i| {
         const ly = y + pady + lh * @as(f32, @floatFromInt(i));
         dvui.renderText(.{ .font = font, .text = nm, .rs = .{ .r = .{ .x = x + padx, .y = ly, .w = name_w, .h = lh }, .s = px }, .color = text.opacity(0.6) }) catch {};
+        if (stepped and keys[f].len > 0) {
+            const kw = font.textSize(keys[f]).w * px;
+            dvui.renderText(.{ .font = font, .text = keys[f], .rs = .{ .r = .{ .x = x + bw - padx - kw, .y = ly, .w = kw, .h = lh }, .s = px }, .color = text.opacity(0.5) }) catch {};
+        }
         const tw = font.textSize(t).w * px;
         // Values right-aligned in their column.
         const vx = x + padx + name_w + gapc + val_w - tw;

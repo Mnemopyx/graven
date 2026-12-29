@@ -10,7 +10,7 @@
           "place": {
             "type": "object",
             "title": "Place",
-            "description": "Hole: click where each goes on a panel; those made in one go are alike, their size in Properties",
+            "description": "Click where each goes on a panel. Those made in one go are alike; their size is in Properties.",
             "x-graven-ask": "place"
           }
         },

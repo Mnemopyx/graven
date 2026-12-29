@@ -22,6 +22,7 @@ const project_tool = @import("project_tool.zig");
 const faces = @import("faces.zig");
 const slots3d = @import("slots3d.zig");
 const ref_planes = @import("ref_planes.zig");
+const hud = @import("../hud.zig");
 const face_tool = @import("face_tool.zig");
 const canvas_run = @import("../canvas/run.zig");
 const shade3d = @import("shade3d.zig");
@@ -364,18 +365,12 @@ pub fn canvasDepth(v: u8) void {
         if (cut_view.cut_space) |si| ref_planes.draw(v, si, area, cam.*);
         if (doc.state.tool == .project_plane) if (cut_view.cut_space) |si| project_tool.projPreview(v, si, area, cam.*);
     }
+    if (active and face_tool.on()) hud.draw(area);
     var cap = dvui.textLayout(@src(), .{}, .{ .background = true, .color_fill = .{ .color = app.colors.desk.opacity(0.85) }, .gravity_x = 0, .gravity_y = 0, .margin = .all(8), .padding = .all(4), .id_extra = v + 100 });
     defer cap.deinit();
     if (got) |ms| {
-        if (doc.state.tool == .reference_plane) {
-            cap.addText(i18n.text("Reference plane: click a face, or the canvas's plane; the plane goes there, its normal the face's. Drag turns; 6 or Esc stops."), .{ .color_text = .{ .color = canvas_colours.now.name } });
-        } else if (doc.state.tool == .project_plane) {
-            const name = if (project_tool.projSketch()) |k| doc.state.model.nameOf(doc.state.model.sketches.items[k]) else "";
-            cap.addText(words.fmt("Project plane onto surface: click a face; {s} goes on the plane touching it there. Drag turns; 5 or Esc stops.", .{name}), .{ .color_text = .{ .color = canvas_colours.now.name } });
-        } else {
-            if (describeUnrounded(ms)) |t| cap.addText(words.fmt("{s} ", .{t}), .{ .color_text = .{ .color = canvas_colours.now.problem } });
-            cap.addText(words.fmt("In depth: {d} triangles, {d:.0} ms{s}. Drag turns, Shift-drag moves, wheel zooms; 3: the 2D view.", .{ ms.tris.len, slot.?.ms, if (mesh_jobs.meshBuilding(src)) " (updating)" else "" }), .{ .color_text = .{ .color = canvas_colours.now.name } });
-        }
+        if (describeUnrounded(ms)) |t| cap.addText(words.fmt("{s} ", .{t}), .{ .color_text = .{ .color = canvas_colours.now.problem } });
+        cap.addText(words.fmt("In depth: {d} triangles, {d:.0} ms{s}. Drag turns, Shift-drag moves, wheel zooms; 3: the 2D view.", .{ ms.tris.len, slot.?.ms, if (mesh_jobs.meshBuilding(src)) " (updating)" else "" }), .{ .color_text = .{ .color = canvas_colours.now.name } });
     } else if (mesh_jobs.anyBuilding()) {
         cap.addText(i18n.text("Giving the canvas depth…"), .{ .color_text = .{ .color = canvas_colours.now.name } });
     } else cap.addText(words.fmt("No depth: {s}.", .{(if (slot) |sl| sl.failed else null) orelse "the panels are still being laid out"}), .{ .color_text = .{ .color = canvas_colours.now.problem } });

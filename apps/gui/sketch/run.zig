@@ -265,24 +265,6 @@ pub fn click(p: geom.Point, l: sketch_place.SkLanding) void {
         s.gathered = null;
         alsoChosen(it.sketch, g);
     }
-    if (!s.making) if (s.question()) |now| {
-        var kb: [48]u8 = undefined;
-        const key = if (now.fine != null and !canvas_magnify.shown()) ribbon_pane.badgeText(&kb, "sketch.tool.magnify", 0) else null;
-        // (What is kept up is not copied.)
-        const S = struct {
-            var buf: [400]u8 = undefined;
-        };
-        var w: std.Io.Writer = .fixed(&S.buf);
-        const said = blk: {
-            w.writeAll(i18n.text(now.ask)) catch break :blk false;
-            if (now.size != .none) i18n.print(&w, "+ and -: its size. ", .{}) catch break :blk false;
-            if (now.size == .last or now.turns) i18n.print(&w, "< and >: turn it. ", .{}) catch break :blk false;
-            if (s.run.tool.?.count != null) i18n.print(&w, "[ and ]: how many. ", .{}) catch break :blk false;
-            if (key) |x| i18n.print(&w, "{s}: magnify. ", .{x}) catch break :blk false;
-            break :blk true;
-        };
-        sketch_session.tellKept(if (said) w.buffered() else now.ask);
-    };
 }
 
 /// Geometry `g`, or the object it is of, chosen with what is.
@@ -476,6 +458,13 @@ pub fn count(by: i32) bool {
     sketch_tools.options = o;
     app.tellFmt("{s}: {d}. ", .{ i18n.text(c.what), c.n });
     return true;
+}
+
+/// How many of what the tool chosen makes several of.
+pub fn counted() ?tools.Counted {
+    const f = (kitTool(sketch_tools.sk_tool) orelse return null).count orelse return null;
+    var o = options(false);
+    return f(&o, 0);
 }
 
 /// Whether the box being drawn is held square, about a guide's centre.

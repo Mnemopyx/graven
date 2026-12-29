@@ -11,8 +11,8 @@ const Answers = tools.Answers;
 pub const slot: tools.Tool = .{
     .name = "slot",
     .next = tools.asks(&.{
-        .{ .kind = .place, .ask = "Click the centre of one end. ", .offers = .{ .on = .held } },
-        .{ .kind = .place, .ask = "Click the centre of the other end. ", .size = .last, .offers = .{ .on = .held, .lie = .turned } },
+        .{ .kind = .place, .ask = "Click the center of one end. ", .offers = .{ .on = .held } },
+        .{ .kind = .place, .ask = "Click the center of the other end. ", .size = .last, .offers = .{ .on = .held, .lie = .turned } },
         .{ .kind = .place, .ask = "Click how far out its sides are. ", .size = .made },
     }),
     .stand = stand,
@@ -29,7 +29,7 @@ fn stand(c: *Answers, n: usize) void {
 }
 
 fn make(m: *Maker, c: Answers) Maker.Error!void {
-    if (!(tools.dist(c[0].at, c[1].at) > 1e-9)) return m.refuse("A slot needs its two ends' centres apart. ");
+    if (!(tools.dist(c[0].at, c[1].at) > 1e-9)) return m.refuse("A slot needs its two ends' centers apart. ");
     const r = if (c[2].typed) |t| @abs(t) else skl.library.slotRadius(c[0].at, c[1].at, c[2].at);
     if (!(r > 1e-9)) return m.refuse("A slot needs a width. ");
     m.size = r;
@@ -41,7 +41,7 @@ fn make(m: *Maker, c: Answers) Maker.Error!void {
 }
 
 const around = tools.asks(&.{
-    .{ .kind = .place, .ask = "Click the centre it runs round. ", .offers = .{ .on = .held } },
+    .{ .kind = .place, .ask = "Click the center it runs round. ", .offers = .{ .on = .held } },
     .{ .kind = .place, .ask = "Click the middle of its start. ", .size = .last },
     .{ .kind = .place, .ask = "Click where it ends, counter-clockwise. " },
     .{ .kind = .place, .ask = "Click how wide it is. ", .size = .made },

@@ -11,6 +11,8 @@ US = r"\b(colou?r(?:s|ed|ing)?|center(?:s|ed|ing|line|lines)?|license[ds]?|gr[a]
 us_re = re.compile(US.replace("colou?r", "color").replace("catalog(?:s|ue)?", "catalogs?"), re.I)
 skip = {"apps/gui/harness_test.zig", "apps/gui/i18n.zig", "apps/gui/desktop.zig", "apps/gui/ext_icon_rules.zig", "apps/gui/inspector.zig"}
 files = [f for f in glob.glob("apps/gui/**/*.zig", recursive=True) if f not in skip and not f.endswith("_test.zig")]
+# What the tools ask and say.
+files += [f for f in glob.glob("lib/tools/**/*.zig", recursive=True) if not f.endswith("_test.zig")]
 
 with open("apps/gui/i18n/en-001.toml", "rb") as fh:
     cat = tomllib.load(fh)

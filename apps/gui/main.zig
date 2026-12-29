@@ -136,6 +136,7 @@ const sketch_pick = @import("sketch/pick.zig");
 const sketch_place = @import("sketch/place.zig");
 const sketch_constrain = @import("sketch/constrain.zig");
 const sketch_strip = @import("sketch/strip.zig");
+const hud = @import("hud.zig");
 const sketch_select = @import("sketch/select.zig");
 const sketch_ink = @import("sketch/ink.zig");
 const sketch_paths = @import("sketch/paths.zig");
@@ -9201,6 +9202,17 @@ fn digraphEvents() void {
 /// time: the keys typed, then what each next key does (which-key's list,
 /// after Emacs), at the canvas's lower left. Read from the keymap each
 /// frame. (G's tools pull down under the ribbon instead.)
+/// Whether that list is shown.
+pub fn keyChoiceShown() bool {
+    const age = keymap.choiceAge() orelse return false;
+    return keymap.choice != null and age >= ribbon_pane.dwell_ms and !sketch_pulldowns.offered();
+}
+
+/// How much of the views' foot the bottom bar is drawn over, natural pixels.
+pub fn footOver() f32 {
+    return if (bottom_pane.drawn()) statusHeight() else 0;
+}
+
 fn keyChoiceHint() void {
     const S = struct {
         var shown: bool = false;
@@ -9232,7 +9244,7 @@ fn keyChoiceHint() void {
     // The canvas's lower left corner, over the expression bar (clear of the
     // drops that hang from the ribbon).
     const ca = doc.canvas_rect;
-    const foot: f32 = if (bottom_pane.drawn()) statusHeight() else 0;
+    const foot = footOver();
     const at: dvui.Rect = .{ .x = ca.x + 12, .y = @max(ca.y, ca.y + ca.h - foot - h - 12), .w = w, .h = h };
     var fw: dvui.FloatingWidget = undefined;
     fw.init(@src(), .{ .stay_above_parent = false, .mouse_events = false }, .{
@@ -9272,7 +9284,7 @@ fn keyChoiceHint() void {
 }
 
 /// A key's name in a small cap (`typed`: the keys typed so far, lit).
-fn keyCap(src: std.builtin.SourceLocation, text: []const u8, id_extra: usize, typed: bool) void {
+pub fn keyCap(src: std.builtin.SourceLocation, text: []const u8, id_extra: usize, typed: bool) void {
     const focus = dvui.themeGet().focus;
     dvui.labelNoFmt(src, text, .{}, .{
         .id_extra = id_extra,
@@ -11382,6 +11394,31 @@ const handlers_sketch = [_]ButtonHandler{
     handler("sketch.dimension.lock", struct {
         fn f(_: i32) void {
             _ = sketch_constrain.skToggleLock();
+        }
+    }.f),
+    handler("auto-constraints.join-to-points", struct {
+        fn f(_: i32) void {
+            hud.onSort(0);
+        }
+    }.f),
+    handler("auto-constraints.hold-on-curves", struct {
+        fn f(_: i32) void {
+            hud.onSort(1);
+        }
+    }.f),
+    handler("auto-constraints.level-lines", struct {
+        fn f(_: i32) void {
+            hud.onSort(2);
+        }
+    }.f),
+    handler("auto-constraints.relate-to-lines", struct {
+        fn f(_: i32) void {
+            hud.onSort(3);
+        }
+    }.f),
+    handler("sketch.adjust.count", struct {
+        fn f(by: i32) void {
+            _ = sketch_run.count(by);
         }
     }.f),
     handler("sketch.set.lead", struct {
@@ -14140,30 +14177,7 @@ fn statusContent() void {
         }) catch "", if (laying.behind()) status_idle else if (faults > 0) colors.overflow else status_green, 3);
     }
 
-    const hint = switch (if (sketch_tools.sk_xf and doc.sketch_edit != null) .transform else doc.state.tool) {
-        .select => doc.state.status,
-        .add_art => "Add shape: drag out its box, or click two corners · Esc cancels",
-        .extension => canvas_run.asked(),
-        .hole => "Hole: click where each goes on a panel; those made in one go are alike, their size in Properties · Esc ends",
-        .reference_plane => "Reference plane: click a face (or the canvas's plane) in the 3D view; the plane goes there, its normal the face's · Esc cancels",
-        .project_plane => "Project plane onto surface: click an object's face; the sketch goes on the plane touching it there and is cut through · Esc cancels",
-        .select_area => "Select area: drag around the objects to pick, or click two corners · Esc cancels",
-        .transform => switch (canvas_transform.xf_mode) {
-            .rotate => "Transform, rotate: drag round the object's origin (Shift: 15° steps) · M: skew, scale · Esc ends",
-            .skew => "Transform, skew: drag across to lean it along its own x (Shift: 5° steps) · M: scale, rotate · Esc ends",
-            .scale => "Transform, scale: drag out or in along its axes (Shift: both alike) · M: rotate, skew · Esc ends",
-        },
-        .construction => if (canvas_run.given().len > 0) "Construction line: click its second point (Shift: 15° steps) · Esc cancels" else "Construction line: drag from a point to another, or click both (Shift: 15° steps) · Esc ends",
-        .add_tracks => if (tracks_tool.kind == .track and tracks_tool.major == .row) "Layout: single track: drag it out; content runs right along it · Esc cancels" else if (tracks_tool.kind == .track) "Layout: single column: drag it out; content fills down it, upright · Esc cancels" else if (tracks_tool.major == .row) "Layout: column of rows: drag it out; content flows through its rows in order · Esc cancels" else "Layout: row of columns: drag it out; content flows through its columns in order · Esc cancels",
-        .join => "Join: click the track the flow goes on into · Esc cancels",
-        .add_array => (if (array_tool.polar)
-            i18n.allocPrint(dvui.currentWindow().arena(), "Add polar array: drag from its center out to its edge; {d} around, {d} rings · Esc cancels", .{ array_tool.around, array_tool.rings })
-        else
-            std.fmt.allocPrint(dvui.currentWindow().arena(), "Add array: drag out its {d} × {d} cells · Esc cancels", .{ array_tool.cols, array_tool.rows })) catch "Add array: drag out its cells · Esc cancels",
-        .insert_figure => "Insert figure: drag out its size (its proportions kept), or click for its own size · Esc cancels",
-        .constrain => if (canvas_run.firstFeature() == null) "Constrain: click an edge, center line or origin line of what is to move · Esc cancels" else "Constrain: click what it keeps to (its own, a peer's, or the parent's) · Esc cancels",
-    };
-    dvui.labelNoFmt(@src(), i18n.text(hint), .{}, field.override(.{ .expand = .horizontal }).override(muted));
+    dvui.labelNoFmt(@src(), i18n.text(doc.state.status), .{}, field.override(.{ .expand = .horizontal }).override(muted));
 
     var right_buf: [160]u8 = undefined;
     const font = if (doc.state.fonts.len > 0) doc.state.fonts[doc.state.font_choice].name else "-";

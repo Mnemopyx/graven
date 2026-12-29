@@ -77,7 +77,7 @@ fn makeMirror(m: *Maker, c: tools.Answers) Maker.Error!void {
 
 fn nextRadial(given: []const Answer, o: *const tools.Options) ?tools.Question {
     return switch (given.len) {
-        0 => .{ .kind = .centre, .ask = "Click the centre to repeat it round. " },
+        0 => .{ .kind = .centre, .ask = "Click the center to repeat it round. " },
         1 => if (o.reflected) .{ .kind = .axis, .ask = "Click where each is reflected: a line, or a point the axis runs through. " } else null,
         else => null,
     };
@@ -95,7 +95,7 @@ fn makeRadial(m: *Maker, c: tools.Answers) Maker.Error!void {
         if (tools.admits(.line, m.sketch, &.{}, c[1]) and std.mem.indexOfScalar(skl.GeomId, gs, c[1].on.curve) == null) {
             e.line = c[1].on.curve;
         } else {
-            if (!(tools.dist(c[0].at, c[1].at) > 1e-9)) return m.refuse("Click a place away from the centre for the axis to run through. ");
+            if (!(tools.dist(c[0].at, c[1].at) > 1e-9)) return m.refuse("Click a place away from the center for the axis to run through. ");
             e.angle = tools.angle(c[0].at, c[1].at);
         }
     }

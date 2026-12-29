@@ -87,6 +87,7 @@ const tile_sketch = @import("../tile_sketch.zig");
 const sketch_pick = @import("../sketch/pick.zig");
 const sketch_place = @import("../sketch/place.zig");
 const sketch_constrain = @import("../sketch/constrain.zig");
+const hud = @import("../hud.zig");
 const sketch_strip = @import("../sketch/strip.zig");
 const sketch_select = @import("../sketch/select.zig");
 const sketch_ink = @import("../sketch/ink.zig");
@@ -263,6 +264,7 @@ fn canvas(active: bool, view: u8) void {
     if (doc.sketch_edit != null) {
         sketch_draw.drawSketchMode(area);
         sketch_strip.draw(area);
+        hud.draw(area);
         canvas_snap.drawSnapGuides(area);
         canvas_transform.drawPivot(area);
         canvas_pointer.drawPointer(area);
@@ -290,6 +292,7 @@ fn canvas(active: bool, view: u8) void {
     canvas_snap.drawSnapGuides(area);
     canvas_transform.drawPivot(area);
     canvas_dims.drawLock(area);
+    hud.draw(area);
     canvas_pointer.drawPointer(area);
 
     // What the tool in use would make is in the document shown

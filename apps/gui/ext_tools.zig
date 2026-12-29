@@ -54,6 +54,11 @@ const Made = struct {
 const Ask = struct { name: []const u8, kind: kit.Kind };
 const asks = [_]Ask{.{ .name = "place", .kind = .place }};
 
+pub fn titleOf(t: *const kit.Tool) []const u8 {
+    const m: *const Made = @ptrCast(@alignCast(t.of.?));
+    return m.op.title;
+}
+
 /// The tools of `x`, whose module is loaded; null: why it can have none.
 pub fn install(x: *const wasm_widgets.Ext, why: *[]const u8) ?[]const *const kit.Tool {
     const a = std.heap.page_allocator;

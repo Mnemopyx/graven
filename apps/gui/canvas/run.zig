@@ -37,6 +37,7 @@ const canvas_snap = @import("snap.zig");
 const canvas_transform = @import("transform.zig");
 const geom = layout.geom;
 const constrain = layout.constrain;
+const ext_tools = @import("../ext_tools.zig");
 const kit = tools.canvas;
 const Point = geom.Point;
 const ObjectId = layout.model.ObjectId;
@@ -168,6 +169,11 @@ pub fn toggleExtension(t: *const kit.Tool) void {
 /// The extension's tool in use, if one is.
 pub fn extensionTool() ?*const kit.Tool {
     return if (doc.state.tool == .extension) of_extension else null;
+}
+
+/// Its name.
+pub fn extensionTitle() []const u8 {
+    return if (extensionTool()) |t| ext_tools.titleOf(t) else "";
 }
 
 /// What the tool in use asks now.

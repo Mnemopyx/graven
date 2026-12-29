@@ -7,7 +7,7 @@ const model = @import("graven_layout").model;
 
 pub const tool: canvas.Tool = .{
     .name = "project_plane",
-    .next = canvas.asks(&.{.{ .kind = .face, .ask = "Project plane onto surface: click a face of an object in a 3D view. " }}),
+    .next = canvas.asks(&.{.{ .kind = .face, .ask = "Click a face of an object in a 3D view. The sketch goes on the plane touching it there and is cut through. " }}),
     .check = check,
     .make = make,
     .after = .leave,

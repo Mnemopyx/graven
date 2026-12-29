@@ -7,7 +7,7 @@ const canvas = @import("root.zig");
 
 pub const tool: canvas.Tool = .{
     .name = "reference_plane",
-    .next = canvas.asks(&.{.{ .kind = .face, .ask = "Reference plane: click a face, or the canvas's plane, in a 3D view. " }}),
+    .next = canvas.asks(&.{.{ .kind = .face, .ask = "Click a face, or the canvas's plane, in a 3D view. The plane goes there, its normal the face's. " }}),
     .make = make,
     .after = .leave,
     .example = &.{.{ .at = .{ .x = 5, .y = 5 }, .on = .{ .face = .{ .of = .nothing, .plane = .{ .place = @import("graven_layout").model.standing(.{ 5, 5, 2 }, .{ 1, 0, 0 }, .{ 0, 1, 0 }) } } } }},
