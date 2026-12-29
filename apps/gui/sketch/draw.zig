@@ -44,6 +44,7 @@ const sketch_annotate = @import("annotate.zig");
 const sketch_sigils = @import("sigils.zig");
 const sketch_select = @import("select.zig");
 const sketch_run = @import("run.zig");
+const values_box = @import("../values_box.zig");
 const sketch_guides = @import("guides.zig");
 const sketch_ink = @import("ink.zig");
 const sketch_paths = @import("paths.zig");
@@ -795,94 +796,22 @@ fn drawSelectionBox(area: dvui.Rect.Physical, it: sketch_session.SkPlace, px: f3
     drawValuesBox(area, .{ .x0 = @min(p0.x, p1.x), .y0 = @min(p0.y, p1.y), .x1 = @max(p0.x, p1.x), .y1 = @max(p0.y, p1.y) }, of.vals, of.dname, true, px);
 }
 
-/// The values box (Mnemopyx 2026-12-22): a tight round-rect beside `near`
-/// (window pixels), its ground contrasting with the sketch's and partly
-/// clear so what is behind still shows, its text contrasting with its
-/// ground, set in the interface's font (Mnemopyx: a drawing aid, not
-/// drawing). Its border shows whether Tab has chosen it; the value being
-/// typed is underlined, values typed and not yet applied are in the
-/// accent. (A segment's H and V show on the ribbon's constraint keys.)
-fn drawValuesBox(area: dvui.Rect.Physical, near: struct { x0: f32, y0: f32, x1: f32, y1: f32 }, vals: [4]?f64, dname: []const u8, typeable: bool, px: f32) void {
-    var bufs: [4][40]u8 = undefined;
-    var texts: [4][]const u8 = undefined;
-    var names: [4][]const u8 = undefined;
-    var field: [4]u2 = undefined;
-    var n: usize = 0;
-    // A width goes with a height; a length or radius with an angle.
-    const sized = std.mem.eql(u8, dname, "w");
-    const labels = [_][]const u8{ "x", "y", dname, if (sized) "h" else "a" };
-    const typed = sketch_place.skTyped();
-    for (vals, labels, 0..) |v, nm, fi| if (v) |x| {
-        const f: u2 = @intCast(fi);
-        const per = if (f == 3 and !sized) app.angPerDeg() else app.lenPerMm();
-        texts[n] = if (typeable and sketch_place.sk_typing == f)
-            sketch_place.sk_typing_buf[0..sketch_place.sk_typing_len]
-        else if (typeable and typed[f] != null)
-            std.fmt.bufPrint(&bufs[n], "{d:.2}", .{typed[f].? * per}) catch return
-        else
-            std.fmt.bufPrint(&bufs[n], "{d:.2}", .{x}) catch return;
-        names[n] = nm;
-        field[n] = f;
-        n += 1;
-    };
-    if (n == 0) return;
-    const font = words.font(.note);
-    const lh = font.textSize("0").h * px;
-    const name_w = font.textSize(if (sized) "w" else "d").w * px;
-    var val_w: f32 = font.textSize("-0000.00").w * px;
-    for (texts[0..n]) |t| val_w = @max(val_w, font.textSize(t).w * px);
-    const padx = 9 * px;
-    const pady = 5 * px;
-    const gapc = 8 * px;
-    // The keys that step a value, beside it: + and -, < and > (as
-    // `sketch_place.skAdjust` has them).
+/// The values box (`values_box.draw`) as a sketch has it. (A segment's H and
+/// V show on the ribbon's constraint keys.)
+fn drawValuesBox(area: dvui.Rect.Physical, near: @typeInfo(@TypeOf(values_box.draw)).@"fn".param_types[1].?, vals: [4]?f64, dname: []const u8, typeable: bool, px: f32) void {
+    const boxed = std.mem.eql(u8, dname, "w");
     const stepped = typeable and sketch_place.skBox() == .drawing and sketch_run.clicks().len > 0;
-    const keys: [4][]const u8 = .{ "", "", if (sketch_run.sized() != .none) "+ −" else "", if (sized) "" else if (sketch_run.turns() or sketch_run.sized() == .last) "< >" else "" };
-    var key_w: f32 = 0;
-    if (stepped) for (field[0..n]) |f| if (keys[f].len > 0) {
-        key_w = @max(key_w, gapc + font.textSize(keys[f]).w * px);
-    };
-    const bw = padx + name_w + gapc + val_w + key_w + padx;
-    const bh = pady * 2 + lh * @as(f32, @floatFromInt(n));
-    const gap = 16 * px;
-    var x = near.x1 + gap;
-    var y = near.y1 + gap;
-    if (x + bw > area.x + area.w) x = near.x0 - gap - bw;
-    if (y + bh > area.y + area.h) y = near.y0 - gap - bh;
-    x = @max(x, area.x + px);
-    y = @max(y, area.y + px);
-    const ground = colours.now.readout;
-    const text = colours.now.readout_text;
-    const held = colours.now.readout_held;
-    const active = typeable and sketch_place.sk_box_active;
-    const box: dvui.Rect.Physical = .{ .x = x, .y = y, .w = bw, .h = bh };
-    // Round whatever the theme's corners (Mnemopyx: obviously rounded).
-    const rad: dvui.CornerRect.Physical = .round(@min(9 * px, bh / 2));
-    box.fill(rad, .{ .color = .{ .color = ground.opacity(0.78) } });
-    if (active)
-        box.stroke(rad, .{ .thickness = 2 * px, .color = .{ .color = colours.now.readout_typing } })
-    else
-        box.stroke(rad, .{ .thickness = px, .color = .{ .color = text.opacity(0.25) } });
-    for (texts[0..n], names[0..n], field[0..n], 0..) |t, nm, f, i| {
-        const ly = y + pady + lh * @as(f32, @floatFromInt(i));
-        dvui.renderText(.{ .font = font, .text = nm, .rs = .{ .r = .{ .x = x + padx, .y = ly, .w = name_w, .h = lh }, .s = px }, .color = text.opacity(0.6) }) catch {};
-        if (stepped and keys[f].len > 0) {
-            const kw = font.textSize(keys[f]).w * px;
-            dvui.renderText(.{ .font = font, .text = keys[f], .rs = .{ .r = .{ .x = x + bw - padx - kw, .y = ly, .w = kw, .h = lh }, .s = px }, .color = text.opacity(0.5) }) catch {};
-        }
-        const tw = font.textSize(t).w * px;
-        // Values right-aligned in their column.
-        const vx = x + padx + name_w + gapc + val_w - tw;
-        const typing = typeable and sketch_place.sk_typing == f;
-        const is_held = typeable and typed[f] != null;
-        if (typing) {
-            const u: dvui.Rect.Physical = .{ .x = x + padx + name_w + gapc, .y = ly + lh - 1.5 * px, .w = val_w, .h = 1.5 * px };
-            u.fill(.{}, .{ .color = .{ .color = colours.now.readout_typing } });
-            const c: dvui.Rect.Physical = .{ .x = vx + tw + px, .y = ly + 2 * px, .w = 1.5 * px, .h = lh - 4 * px };
-            c.fill(.{}, .{ .color = .{ .color = text } });
-        }
-        if (t.len > 0) dvui.renderText(.{ .font = font, .text = t, .rs = .{ .r = .{ .x = vx, .y = ly, .w = tw, .h = lh }, .s = px }, .color = if (is_held or typing) held else text }) catch {};
-    }
+    const size = sketch_run.sized();
+    values_box.draw(area, near, .{
+        .now = vals,
+        // A width goes with a height; a length or radius with an angle.
+        .names = .{ dname, if (boxed) "h" else "a" },
+        .angle = !boxed,
+        .typed = if (typeable) sketch_place.skTyped() else &@import("graven_tools").values.none,
+        .entry = if (typeable) &sketch_place.sk_entry else null,
+        .sizes = stepped and size != .none,
+        .turns = stepped and !boxed and (sketch_run.turns() or size == .last),
+    }, .{ .ground = colours.now.readout, .text = colours.now.readout_text, .held = colours.now.readout_held, .typing = colours.now.readout_typing }, px);
 }
 
 /// The status line's readout: conflicts, or freedom left, and a note.

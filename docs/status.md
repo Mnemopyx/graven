@@ -2068,7 +2068,7 @@ Mnemopyx: "I'd already thought of using +/- as adjustments to radius, but [/] as
 - A step of size is a tenth of the grid's at the zoom shown (1 mm at full size; in inches an eighth of it), from one whole step to the next; with Alt a tenth of that, and 1 degree.
 - A value stepped is as if typed beside the pointer: the pointer no longer changes it, until the click. A value being typed keeps its keys ("-" is a minus).
 - Counts can be set from when the tool is chosen, before its first click.
-- In the kit: `Question.size` says what an answer sizes, `Tool.count` what a tool makes several of; the keys know no tool (`skAdjust`, `sketch_run.count`; `sketch.adjust.*` in the keymap). Tab types a value for all of the same steps, fillets, slots, round-rects' corners and polygons now among them.
+- In the kit: `Question.size` says what an answer sizes, `Tool.count` what a tool makes several of; the keys know no tool (`skAdjust`, `sketch_run.count`; `drawing.adjust.*` in the keymap's mode `drawing`). Tab types a value for all of the same steps, fillets, slots, round-rects' corners and polygons now among them.
 
 ## Tools made by extensions (2026-12-29)
 
@@ -2108,3 +2108,12 @@ Mnemopyx: "I'm still struggling with the properties pane being a dumping ground 
 | a transform that is none | one line, "Transform: none", which opens its values |
 
 The transform line is for every kind of object; the rest of Properties (tracks, tiles, sketches, plans) waits for Mnemopyx's word on this much.
+
+## Values typed while drawing on the canvas (2026-12-29)
+
+What a sketch's tools had, the canvas's have too, from the same code: the first of the interactions shared between the two (Mnemopyx: "Does all this allow existing tool implementations in Graven to share code/state-actions they weren't sharing before?").
+
+- By the pointer: x and y of the place asked for; then a box's width and height, a round array's radius, a construction line's angle. Tab, Tab types the first ("1in" and "+2" read as in every field), Tab goes to the next, Enter places it. A circle or a polygon has one size for both.
+- + and - step the size, < and > a construction line's way, [ and ] a polygon's sides or an array's columns (cells round, when it is round), which the HUD shows as a field.
+- Shared: `lib/tools/values.zig` (what is typed and what a place comes to, no window), `apps/gui/values_box.zig` (drawn, units, keys). A canvas tool says only `Question.size` and `Tool.count`.
+- Not yet: tracks and figures, whose sizes go in steps of what they hold; an array's rows and rings in the HUD.

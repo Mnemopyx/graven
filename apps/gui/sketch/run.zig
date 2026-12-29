@@ -441,18 +441,13 @@ pub fn sized() tools.Size {
     return (s.question() orelse return .none).size;
 }
 
-/// Whether the tool chosen makes several of something.
-pub fn counts() bool {
-    return (kitTool(sketch_tools.sk_tool) orelse return false).count != null;
-}
-
 /// [ and ]: `by` more of what the tool chosen makes several of; false: it
 /// does not. (What is being drawn follows: its options are part of a
 /// preview's key.)
 pub fn count(by: i32) bool {
     const f = (kitTool(sketch_tools.sk_tool) orelse return false).count orelse return false;
     var o = options(false);
-    const c = f(&o, by);
+    const c = f(&o, by) orelse return false;
     app.array_tool.cols = o.cols;
     app.array_tool.around = o.sectors;
     sketch_tools.options = o;

@@ -54,12 +54,17 @@ pub fn Kit(comptime W: type) type {
             /// What its answer sizes: typed, or stepped with + and -
             /// (Mnemopyx, 2026-12-29).
             size: Size = .none,
+            /// A box as high as it is wide (`size` = `.box`).
+            square: bool = false,
         };
 
         pub const Size = enum {
             none,
             /// How far it is from the answer before, and which way it lies.
             last,
+            /// Only how far, or only which way.
+            far,
+            way,
             /// A box's width and height, from the first answer.
             box,
             /// What `make` says (`Maker.size`), from `Answer.typed` when that
@@ -69,6 +74,17 @@ pub fn Kit(comptime W: type) type {
 
         /// What a count was made, and what it is of.
         pub const Counted = struct { what: []const u8, n: u32 };
+
+        /// A tool's `count` of the option at `path`, from `lo` to `hi`.
+        pub fn counts(comptime what: []const u8, comptime path: anytype, comptime lo: u32, comptime hi: u32) *const fn (*W.Options, i32) ?Counted {
+            return struct {
+                fn f(o: *W.Options, by: i32) ?Counted {
+                    const n: *u32 = if (path.len == 1) &@field(o, @tagName(path[0])) else &@field(@field(o, @tagName(path[0])), @tagName(path[1]));
+                    n.* = @intCast(std.math.clamp(@as(i64, n.*) + by, lo, hi));
+                    return .{ .what = what, .n = n.* };
+                }
+            }.f;
+        }
 
         /// What to magnify: about `at`, a place `across` wide, mm (null: not
         /// known yet).
@@ -134,8 +150,8 @@ pub fn Kit(comptime W: type) type {
             fine: bool = false,
             /// How many of something it makes: `by` more (less, negative), as
             /// far as there may be. The keys [ and ] while drawing (Mnemopyx,
-            /// 2026-12-29).
-            count: ?*const fn (o: *W.Options, by: i32) Counted = null,
+            /// 2026-12-29). Null: with these options, of nothing.
+            count: ?*const fn (o: *W.Options, by: i32) ?Counted = null,
             /// Answers that make something of the example, for the tests,
             /// and what is chosen for them.
             example: []const W.Answer = &.{},

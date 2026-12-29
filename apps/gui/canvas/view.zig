@@ -132,6 +132,7 @@ const sketch_colours = @import("../sketch/colours.zig");
 const canvas_unhandled = @import("unhandled.zig");
 const canvas_paint = @import("paint.zig");
 const canvas_layers = @import("layers.zig");
+const canvas_values = @import("values.zig");
 const canvas_levels = @import("levels.zig");
 const canvas_pick = @import("pick.zig");
 const canvas_rulers = @import("rulers.zig");
@@ -214,7 +215,7 @@ fn canvas(active: bool, view: u8) void {
     // or a tile's text edited on the canvas, into that (a sketch's values
     // box takes it too): ask for text
     // input, which the backend sends only on request.
-    if (active and ((doc.state.context == .panel and writing.flow() == null) or writing.flow() != null or writing.expression() != null or (doc.sketch_edit != null and sketch_place.sk_box_active)) and !app.canvas_prompt and flow_view.cursorKeysReach()) {
+    if (active and ((doc.state.context == .panel and writing.flow() == null) or writing.flow() != null or writing.expression() != null or (doc.sketch_edit != null and sketch_place.sk_entry.chosen) or canvas_values.chosen()) and !app.canvas_prompt and flow_view.cursorKeysReach()) {
         const ns_ = dvui.windowNaturalScale();
         dvui.wantTextInput(.{ .x = area.x / ns_, .y = area.y / ns_, .w = area.w / ns_, .h = area.h / ns_ });
     }
@@ -308,6 +309,7 @@ fn canvas(active: bool, view: u8) void {
         .nothing, .panel => construction_style.point(doc.state.view.toPx(area, g.at), canvas_colours.now.assist, 3.5),
         else => {},
     };
+    canvas_values.draw(area);
 }
 
 /// The surface and the document's own drawing, as the view shows it: the

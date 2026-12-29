@@ -6,6 +6,7 @@ const canvas = @import("root.zig");
 pub const tool: canvas.Tool = .{
     .name = "add_array",
     .next = next,
+    .count = count,
     .make = make,
     .after = .leave,
     .drags = true,
@@ -15,9 +16,13 @@ pub const tool: canvas.Tool = .{
 fn next(given: []const canvas.Answer, o: *const canvas.Options) ?canvas.Question {
     return switch (given.len) {
         0 => .{ .kind = .place, .ask = if (o.polar) "Drag from the array's center out to its edge, or click both. " else "Drag out the array's area, or click two opposite corners. " },
-        1 => .{ .kind = .place, .ask = if (o.polar) "Its outer edge. " else "Its opposite corner. " },
+        1 => .{ .kind = .place, .ask = if (o.polar) "Its outer edge. " else "Its opposite corner. ", .size = if (o.polar) .far else .box },
         else => null,
     };
+}
+
+fn count(o: *canvas.Options, by: i32) ?canvas.Counted {
+    return if (o.polar) canvas.counts("Cells round", .{.around}, 1, 360)(o, by) else canvas.counts("Columns", .{.cols}, 1, 360)(o, by);
 }
 
 fn make(m: *canvas.Maker, c: canvas.Answers) canvas.Maker.Error!void {

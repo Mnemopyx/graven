@@ -135,19 +135,21 @@ fn onSummaryKey(e: *dvui.Event, box: *dvui.BoxWidget) void {
 /// Whether key event `e` is the sketch's now. (+ and -, [ and ], < and >
 /// only while there is something being drawn for them; else the view's.)
 pub fn wants(e: *const dvui.Event) bool {
-    const inv = keymap.match1(e, kmode("sketch")) orelse return false;
-    return switch (inv.action) {
-        kact("sketch.adjust.size"), kact("sketch.adjust.turn") => sketch_run.clicks().len > 0,
-        kact("sketch.adjust.count") => sketch_run.clicks().len > 0 or sketch_run.counts(),
-        else => true,
-    };
+    return adjusts(e) != null or keymap.match1(e, kmode("sketch")) != null;
+}
+
+/// The key of what is being drawn that `e` is, if there is something for it.
+fn adjusts(e: *const dvui.Event) ?keymap.Invocation {
+    const inv = keymap.match1(e, kmode("drawing")) orelse return null;
+    const drawing = sketch_run.clicks().len > 0 or (inv.action == kact("drawing.adjust.count") and sketch_run.counted() != null);
+    return if (drawing) inv else null;
 }
 
 /// A key of the sketch's: its action.
 fn onKey(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, it: SkIt) void {
     // Ctrl or Cmd with a letter is the app's (undo, copy), not a
     // constraint: the sketch's letters are bound unchorded.
-    const inv = keymap.match1(e, kmode("sketch")) orelse return;
+    const inv = adjusts(e) orelse keymap.match1(e, kmode("sketch")) orelse return;
     var used = true;
     switch (inv.action) {
         kact("sketch.tab") => if (sketch_ink.skAreaTool() or sketch_select.skRegionPicking()) sketch_ink.skAreaStep(inv.arg == 1) else skTab(area, inv.arg == 1),
@@ -184,9 +186,9 @@ fn onKey(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, it: SkI
             };
         } else sketch_tools.skCycleTool(),
         kact("sketch.tool.variant") => sketch_tools.skVariant(@intCast(inv.arg)),
-        kact("sketch.adjust.size") => used = sketch_place.skAdjust(.size, inv.arg > 0, @abs(inv.arg) > 1),
-        kact("sketch.adjust.turn") => used = sketch_place.skAdjust(.turn, inv.arg > 0, @abs(inv.arg) > 1),
-        kact("sketch.adjust.count") => used = sketch_run.count(inv.arg) or sketch_run.clicks().len > 0,
+        kact("drawing.adjust.size") => used = sketch_place.skAdjust(.size, inv.arg > 0, @abs(inv.arg) > 1),
+        kact("drawing.adjust.turn") => used = sketch_place.skAdjust(.turn, inv.arg > 0, @abs(inv.arg) > 1),
+        kact("drawing.adjust.count") => used = sketch_run.count(inv.arg) or sketch_run.clicks().len > 0,
         kact("sketch.transform") => sketch_tools.skToggleTransform(),
         kact("sketch.ink") => sketch_ink.skInk(),
         kact("sketch.stroke-tool") => sketch_ink.skStroke(),

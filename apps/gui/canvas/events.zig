@@ -113,6 +113,7 @@ const Feature = layout.model.Feature;
 const strokefont = geom.strokefont;
 const SkTool = @import("../sketch/tools.zig").SkTool;
 const canvas_loupe = @import("loupe.zig");
+const canvas_values = @import("values.zig");
 const canvas_groups = @import("groups.zig");
 const canvas_shapes = @import("shapes.zig");
 const canvas_transform = @import("transform.zig");
@@ -279,12 +280,17 @@ fn beforeCanvas(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, 
             return true;
         };
     }
+    // Values typed or stepped for what a tool is placing.
+    if (doc.sketch_edit == null and !app.canvas_prompt and valueKeys(e)) {
+        e.handle(@src(), box.data());
+        return true;
+    }
     // The view's keys (zoom), in any mode the canvas is in; an
     // unchorded one only while no text field has the keyboard. The
     // sketch editor's own keys come first (C, U), and every key while a
     // value is typed into its values box (a decimal point there is not
     // Reveal in Browser's).
-    const sketch_key = doc.sketch_edit != null and ((sketch_place.sk_typing != null and e.evt == .key and !e.evt.key.mod.control() and !e.evt.key.mod.command() and !e.evt.key.mod.alt()) or sketch_events.wants(e));
+    const sketch_key = doc.sketch_edit != null and ((sketch_place.sk_entry.at != null and e.evt == .key and !e.evt.key.mod.control() and !e.evt.key.mod.command() and !e.evt.key.mod.alt()) or sketch_events.wants(e));
     if (!sketch_key) if (keymap.match1(e, kmode("view"))) |inv| {
         if (inv.action == kact("view.pan-hold")) {
             if (flow_view.cursorKeysReach()) {
@@ -393,6 +399,24 @@ fn beforeCanvas(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, 
         return true;
     }
     return false;
+}
+
+/// Keys of what a canvas tool is placing: whether event `e` was one.
+fn valueKeys(e: *dvui.Event) bool {
+    if (e.handled or !flow_view.cursorKeysReach() or canvas_run.placing() == null) return false;
+    switch (e.evt) {
+        .text => |t| return t.action == .value and canvas_values.text(t.action.value.txt),
+        .key => |k| if (canvas_values.key(k)) return true,
+        else => return false,
+    }
+    const inv = keymap.match1(e, kmode("drawing")) orelse return false;
+    if (inv.action == kact("drawing.adjust.count")) return canvas_run.count(inv.arg) or canvas_run.given().len > 0;
+    if (canvas_run.given().len == 0) return false;
+    if (inv.action == kact("drawing.adjust.size"))
+        canvas_values.resize(inv.arg > 0, @abs(inv.arg) > 1)
+    else
+        canvas_values.turn(inv.arg > 0, @abs(inv.arg) > 1);
+    return true;
 }
 
 /// Keys for what is chosen or being typed into: tracks, equations, the

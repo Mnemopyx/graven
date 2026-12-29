@@ -4525,3 +4525,69 @@ test "the HUD while drawing: how many, stepped and typed there; away with the to
     try r.frames(2);
     try std.testing.expect(dvui.tagGet("sketch.count.more") == null);
 }
+
+test "canvas values typed: a shape's width and height, a circle's one for both, + and [ ] while it is drawn; the view's keys otherwise" {
+    var r = try Run.start(@src());
+    defer r.stop();
+    try r.key(.m, .none);
+    try r.key(.c, .none);
+    try r.frames(2);
+    const m = api.model();
+    const before = .{ gui.shape_kind, gui.shape_sides };
+    defer gui.shape_kind, gui.shape_sides = before;
+    const S = struct {
+        fn at(x: f64, y: f64) dvui.Point.Physical {
+            return api.toScreen(.{ .x = x, .y = y }).?;
+        }
+        fn begin(run: *Run, kind: @TypeOf(gui.shape_kind)) !void {
+            // (On the canvas, not in the shape made last.)
+            try run.select("Canvas");
+            gui.shape_kind = kind;
+            try run.run("tool.add-shape");
+            try run.clickAt(at(10, 10));
+            _ = try dvui.currentWindow().addEventMouseMotion(.{ .pt = at(30, 25) });
+            try run.frames(2);
+        }
+        fn type_(run: *Run, text: []const u8) !void {
+            try dvui.testing.writeText(text);
+            try run.frames(2);
+        }
+    };
+    const steps = api.history().stepCount();
+    try S.begin(&r, .rect);
+    try r.key(.tab, .none);
+    try r.key(.tab, .none);
+    try S.type_(&r, "1in");
+    try r.key(.tab, .none);
+    try S.type_(&r, "12.5");
+    try r.key(.enter, .none);
+    try r.frames(4);
+    const p = m.panels.items[m.panels.items.len - 1];
+    try std.testing.expectApproxEqAbs(25.4, p.wMm(), 1e-6);
+    try std.testing.expectApproxEqAbs(12.5, p.hMm(), 1e-6);
+    try std.testing.expectEqual(steps + 1, api.history().stepCount());
+    // A circle: one value is both.
+    try S.begin(&r, .circle);
+    try r.key(.tab, .none);
+    try r.key(.tab, .none);
+    try S.type_(&r, "40");
+    try r.key(.enter, .none);
+    try r.frames(4);
+    const c = m.panels.items[m.panels.items.len - 1];
+    try std.testing.expectApproxEqAbs(40, c.wMm(), 1e-6);
+    try std.testing.expectApproxEqAbs(40, c.hMm(), 1e-6);
+    // [ and ]: a polygon's sides; + a size, and no zoom of the view.
+    gui.shape_sides = 6;
+    try S.begin(&r, .polygon);
+    const zoom = @import("doc.zig").state.view.ppm;
+    try r.key(.right_bracket, .none);
+    try r.key(.right_bracket, .none);
+    try std.testing.expectEqual(8, gui.shape_sides);
+    try r.key(.equal, .none);
+    try r.frames(2);
+    try std.testing.expectEqual(zoom, @import("doc.zig").state.view.ppm);
+    try r.key(.escape, .none);
+    try r.key(.escape, .none);
+    try r.frames(2);
+    try std.testing.expectEqual(steps + 2, api.history().stepCount());
+}

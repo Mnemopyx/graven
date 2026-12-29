@@ -99,7 +99,7 @@ pub const testing_api = struct {
         return .{ .sketch = it.sketch, .free = if (sketch_session.skShownAnalysis()) |x| x.dof else null };
     }
     pub fn sketchBoxActive() bool {
-        return sketch_place.sk_box_active;
+        return sketch_place.sk_entry.chosen;
     }
     pub fn openDimension(ci: u32) void {
         doc.sk_dim = .{ .c = ci, .at = .{ .x = 600, .y = 600 } };

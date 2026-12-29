@@ -38,6 +38,8 @@ pub const Question = of_canvas.Question;
 pub const Tool = of_canvas.Tool;
 pub const Run = of_canvas.Run;
 pub const asks = of_canvas.asks;
+pub const Counted = of_canvas.Counted;
+pub const counts = of_canvas.counts;
 
 /// Every tool that works on the canvas's document.
 pub const all = [_]*const Tool{

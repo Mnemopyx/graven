@@ -11416,9 +11416,9 @@ const handlers_sketch = [_]ButtonHandler{
             hud.onSort(3);
         }
     }.f),
-    handler("sketch.adjust.count", struct {
+    handler("drawing.adjust.count", struct {
         fn f(by: i32) void {
-            _ = sketch_run.count(by);
+            hud.count(by);
         }
     }.f),
     handler("sketch.set.lead", struct {

@@ -112,11 +112,19 @@ pub fn draw(area: dvui.Rect.Physical) void {
         defer tl.deinit();
         tl.addText(std.mem.trimEnd(u8, i18n.text(t.ask), " "), .{ .font = words.font(.small), .color_text = .{ .color = app.colors.chrome_ink.opacity(0.85) } });
     }
-    if (!t.sketch) return;
+    if (!t.sketch) {
+        if (canvas_run.counted()) |c| counted(c.what, c.n);
+        return;
+    }
     // (A tool is changed for another before its first click.)
     if (sketch_run.clicks().len == 0) sketch_ribbon.toolVariants();
     sketch_ribbon.toolSettings();
     offering();
+}
+
+/// `by` more of what the tool in use makes several of.
+pub fn count(by: i32) void {
+    _ = if (doc.sketch_edit != null) sketch_run.count(by) else canvas_run.count(by);
 }
 
 /// How many of something the tool makes: a field, and [ and ].
@@ -126,7 +134,7 @@ pub fn counted(what: []const u8, n: u32) void {
     app.propName(what);
     // (What it may be is the tool's to say.)
     if (@import("fields.zig").numberField(@src(), f64, @floatFromInt(n), 1, 9999, .{ .min_size_content = .{ .w = 70 }, .max_size_content = .width(70), .gravity_y = 0.5 })) |v|
-        _ = sketch_run.count(@as(i32, @intFromFloat(@round(v))) - @as(i32, @intCast(n)));
+        count(@as(i32, @intFromFloat(@round(v))) - @as(i32, @intCast(n)));
     step("sketch.count.fewer", -1);
     step("sketch.count.more", 1);
 }

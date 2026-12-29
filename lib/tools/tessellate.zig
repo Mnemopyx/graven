@@ -21,7 +21,7 @@ pub const tool: tools.Tool = .{
     .fine = true,
     // Three, four or six sides: no other regular tile fills a plane.
     .count = struct {
-        fn f(o: *tools.Options, by: i32) tools.Counted {
+        fn f(o: *tools.Options, by: i32) ?tools.Counted {
             o.tile = if (by > 0) (if (o.tile == 3) 4 else 6) else if (o.tile == 6) 4 else 3;
             return .{ .what = "Tile sides", .n = o.tile };
         }

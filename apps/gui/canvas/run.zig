@@ -35,6 +35,8 @@ const canvas_pointer = @import("pointer.zig");
 const canvas_select = @import("select.zig");
 const canvas_snap = @import("snap.zig");
 const canvas_transform = @import("transform.zig");
+const canvas_values = @import("values.zig");
+const i18n = @import("../i18n.zig");
 const geom = layout.geom;
 const constrain = layout.constrain;
 const ext_tools = @import("../ext_tools.zig");
@@ -323,7 +325,7 @@ pub fn point(p: ?Point, px: dvui.Point.Physical) void {
 fn answerOf(k: kit.Kind, p: Point) ?kit.Answer {
     return switch (k) {
         .place => .{
-            .at = ofTruth(canvas_snap.snap, .{p}),
+            .at = canvas_values.place(ofTruth(canvas_snap.snap, .{p})),
             .on = if (doc.state.tool == .insert_figure) if (ofTruth(canvas_figures.panelUnderForFigure, .{p})) |pi| .{ .panel = truth().panels.items[pi].id } else .nothing else .nothing,
         },
         .free, .grip => .{ .at = p },
@@ -354,6 +356,57 @@ pub fn press(p: Point, px: dvui.Point.Physical) void {
     const n = s.run.n;
     if (s.answer(v, a)) |why| return app.tell(why);
     if (k == .feature and n == 0) first_feature = doc.constrain_hover;
+}
+
+/// What is being placed put where the values typed for it have it: Enter.
+pub fn place() void {
+    const s = sync();
+    const p = pointer orelse return;
+    // (A press held ends where it is let go.)
+    if (pressed or placing() == null) return;
+    const a = answerOf(.place, p).?;
+    if (s.run.n == 0 and !startsHere(a.at)) return;
+    if (s.answer(view(), a)) |why| app.tell(why);
+}
+
+/// The tool in use, if one is.
+pub fn using() ?*const kit.Tool {
+    return if (made) |*s| s.run.tool else null;
+}
+
+/// The question a place is asked for by, if one is now.
+pub fn placing() ?kit.Question {
+    const s = if (made) |*x| x else return null;
+    const t = s.run.tool orelse return null;
+    if (t.held or s.making) return null;
+    const q = s.question() orelse return null;
+    return if (q.kind == .place) q else null;
+}
+
+/// Where a click now would put it.
+pub fn aimed() ?Point {
+    if (placing() == null) return null;
+    return (answerOf(.place, pointer orelse return null) orelse return null).at;
+}
+
+/// How many of what the tool in use makes several of.
+pub fn counted() ?kit.Counted {
+    const f = (using() orelse return null).count orelse return null;
+    var o = options();
+    return f(&o, 0);
+}
+
+/// [ and ]: `by` more of it; false: it does not. (What is being drawn
+/// follows: its options are part of a preview's key.)
+pub fn count(by: i32) bool {
+    const f = (using() orelse return false).count orelse return false;
+    var o = options();
+    const c = f(&o, by) orelse return false;
+    app.array_tool.cols = o.cols;
+    app.array_tool.around = o.around;
+    app.shape_sides = o.sides;
+    app.tellFmt("{s}: {d}. ", .{ i18n.text(c.what), c.n });
+    return true;
 }
 
 /// The face `f`, touched at `p`, for the tool chosen: a click in a 3D view.

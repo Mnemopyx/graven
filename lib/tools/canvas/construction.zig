@@ -8,7 +8,7 @@ pub const tool: canvas.Tool = .{
     .name = "construction",
     .next = canvas.asks(&.{
         .{ .kind = .place, .ask = "Drag from a point to another, or click both. " },
-        .{ .kind = .place, .ask = "Its second point (Shift: 15° steps). " },
+        .{ .kind = .place, .ask = "Its second point (Shift: 15° steps). ", .size = .way },
     }),
     .make = make,
     .after = .stay,

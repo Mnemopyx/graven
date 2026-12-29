@@ -243,11 +243,11 @@ test "every tool: an answer that sizes it is made the size typed; a count stays 
         errdefer std.debug.print("tool: {s}\n", .{t.name});
         if (t.count) |f| {
             var o: tools.Options = .{};
-            const was = f(&o, 0).n;
-            try testing.expect(f(&o, 1).n >= was);
-            try testing.expect(f(&o, -1).n <= f(&o, 1).n);
-            const hi = f(&o, 100_000).n;
-            const lo = f(&o, -200_000).n;
+            const was = f(&o, 0).?.n;
+            try testing.expect(f(&o, 1).?.n >= was);
+            try testing.expect(f(&o, -1).?.n <= f(&o, 1).?.n);
+            const hi = f(&o, 100_000).?.n;
+            const lo = f(&o, -200_000).?.n;
             try testing.expect(lo >= 1 and lo <= was and was <= hi);
             if (t.held) continue;
             var b: Bench = undefined;

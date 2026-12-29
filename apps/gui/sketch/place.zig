@@ -42,6 +42,8 @@ const sketch_session = @import("session.zig");
 const sketch_tools = @import("tools.zig");
 const sketch_pick = @import("pick.zig");
 const tools = @import("graven_tools");
+const values = tools.values;
+const values_box = @import("../values_box.zig");
 const sketch_run = @import("run.zig");
 const sketch_ink = @import("ink.zig");
 const canvas_snap = @import("../canvas/snap.zig");
@@ -334,24 +336,13 @@ fn skStepBase() SkStepBase {
 /// y; what is not typed follows `p`.
 fn skTypedTarget(p: geom.Point) geom.Point {
     if (sk_step_of.tool != sketch_tools.sk_tool or sk_step_of.n != sketch_run.clicks().len) return p;
-    const t = sk_step_typed;
-    // A rectangle's width and height, on the pointer's side of its first
-    // click.
-    if (skStepBoxed() and (t[2] != null or t[3] != null)) {
-        const b = sketch_run.clicks()[0];
-        const k = skBoxedTimes();
-        return .{
-            .x = if (t[2]) |w| b.x + std.math.copysign(w / k, p.x - b.x) else t[0] orelse p.x,
-            .y = if (t[3]) |h| b.y + std.math.copysign(h / k, p.y - b.y) else t[1] orelse p.y,
-        };
-    }
     const sb = skStepBase();
-    if ((sb.from_prev or sb.arc_end) and (t[2] != null or t[3] != null)) if (sb.base) |b| {
-        const r = if (sb.arc_end) sketch_pick.skDist(sketch_run.clicks()[0], sketch_run.clicks()[1]) else t[2] orelse sketch_pick.skDist(b, p);
-        const a = if (t[3]) |deg| deg * std.math.pi / 180 else std.math.atan2(p.y - b.y, p.x - b.x);
-        return .{ .x = b.x + r * @cos(a), .y = b.y + r * @sin(a) };
-    };
-    return .{ .x = t[0] orelse p.x, .y = t[1] orelse p.y };
+    return values.place(&sk_step_typed, if (skStepBoxed())
+        .{ .box = .{ .from = sketch_run.clicks()[0], .times = skBoxedTimes() } }
+    else if ((sb.from_prev or sb.arc_end) and sb.base != null)
+        .{ .from = .{ .at = sb.base.?, .radius = if (sb.arc_end) sketch_pick.skDist(sketch_run.clicks()[0], sketch_run.clicks()[1]) else null } }
+    else
+        .free, p);
 }
 
 // Drawing tools -----------------------------------------------------------------
@@ -391,10 +382,7 @@ pub fn skLanding() SkLanding {
 /// back), Enter applies, Escape steps back out (typing, then the box).
 /// Typed values only set where things are (Mnemopyx: entering values sets
 /// current values); none becomes a constraint.
-pub var sk_box_active = false;
-pub var sk_typing: ?u2 = null;
-pub var sk_typing_buf: [24]u8 = undefined;
-pub var sk_typing_len: usize = 0;
+pub var sk_entry: values.Entry = .{};
 /// Values typed for the selected element, applied on Enter or a press
 /// elsewhere.
 pub var sk_sel_typed: [4]?f64 = .{ null, null, null, null };
@@ -518,12 +506,9 @@ pub fn skAdjust(what: Adjust, up: bool, fine: bool) bool {
     const p = skClickPoint() orelse return true;
     switch (what) {
         .size => {
-            // (An inch is halved, not cut in ten.)
-            const part: f64 = if (canvas_events.gridScale() == .imperial) 8 else 10;
-            const step = canvas_events.nudgeStep(false) / if (fine) part * part else part;
             const now: [2]?f64 = switch (size) {
                 .none => return none("This step has no size to change. "),
-                .last => .{ t[2] orelse sketch_pick.skDist(sb.base.?, p), null },
+                .last, .far, .way => .{ t[2] orelse sketch_pick.skDist(sb.base.?, p), null },
                 .made => .{ t[2] orelse (sketch_run.shown() orelse return true).size orelse return true, null },
                 .box => blk: {
                     const b = sketch_run.clicks()[0];
@@ -534,10 +519,7 @@ pub fn skAdjust(what: Adjust, up: bool, fine: bool) bool {
                     break :blk if (sketch_run.squared()) .{ @max(w, h), @max(w, h) } else .{ w, h };
                 },
             };
-            for (now, t[2..4]) |v, *x| if (v) |y| {
-                const to = tools.stepped(y, step, up);
-                x.* = if (to > step * 0.5) to else y;
-            };
+            values.resize(t, now, values_box.sizeStep(fine), up);
         },
         .turn => {
             const now = t[3] orelse if (sketch_run.turns())
@@ -546,8 +528,7 @@ pub fn skAdjust(what: Adjust, up: bool, fine: bool) bool {
                 std.math.radiansToDegrees(tools.angle(if (sb.arc_end) sketch_run.clicks()[0] else sb.base.?, p))
             else
                 return none("This step has no angle to turn. ");
-            const to = tools.stepped(now, if (fine) 1 else 15, up);
-            t[3] = to - 360 * @ceil((to - 180) / 360);
+            values.turn(t, now, values_box.turnStep(fine), up);
         },
     }
     redraw.ask();
@@ -602,20 +583,19 @@ pub fn skTypingOrder(buf: *[4]u2) []const u2 {
 pub fn skTypingSync() void {
     const box = skBox();
     if (box == .none) {
-        sk_box_active = false;
-        sk_typing = null;
+        sk_entry.leave();
         return;
     }
     if (sk_step_of.tool != sketch_tools.sk_tool or sk_step_of.n != sketch_run.clicks().len) {
         sk_step_typed = .{ null, null, null, null };
         sk_step_of = .{ .tool = sketch_tools.sk_tool, .n = sketch_run.clicks().len };
-        if (box == .drawing) sk_typing = null;
+        if (box == .drawing) sk_entry.at = null;
     }
     const now: ?sketch_pick.SkPick = if (box == .selection) doc.sk_sel.items[0] else null;
     if (!std.meta.eql(now, sk_sel_of)) {
         sk_sel_typed = .{ null, null, null, null };
         sk_sel_of = now;
-        sk_typing = null;
+        sk_entry.at = null;
     }
 }
 
@@ -629,12 +609,8 @@ pub fn skTyped() *[4]?f64 {
 /// element's own value.
 pub fn skTypingText(txt: []const u8) bool {
     skTypingSync();
-    if (sk_typing == null or txt.len == 0 or txt[0] < ' ') return false;
-    if (sk_typing_len + txt.len <= sk_typing_buf.len) {
-        @memcpy(sk_typing_buf[sk_typing_len..][0..txt.len], txt);
-        sk_typing_len += txt.len;
-        skReadTyping();
-    }
+    if (!sk_entry.write(txt)) return false;
+    skReadTyping();
     return true;
 }
 
@@ -642,83 +618,35 @@ pub fn skTypingText(txt: []const u8) bool {
 /// mm and degrees; while it does not read (emptied, a unit half typed) the
 /// current value stands again.
 fn skReadTyping() void {
-    const f = sk_typing orelse return;
+    const f = sk_entry.at orelse return;
     const box = skBox();
     const angle = f == 3 and !(box == .drawing and skStepBoxed());
-    const unit = if (angle) app.spaceAngle() else app.partLength();
     const now: ?f64 = if (box != .selection) null else blk: {
         const it = sketch_session.skItem() orelse break :blk null;
         const of = skValuesOf(it.sketch, skBoxPick(it.sketch) orelse break :blk null) orelse break :blk null;
         break :blk of.vals[f];
     };
-    skTyped()[f] = if (layout.units.read(sk_typing_buf[0..sk_typing_len], now, unit, true)) |t| t.v * layout.units.base(t.unit.?) else null;
+    skTyped()[f] = values_box.read(sk_entry.text(), now, angle);
 }
 
 /// A key for the values box: true when it took it.
 pub fn skTypingKey(k: dvui.Event.Key) bool {
-    if (k.action == .up) return false;
-    if (k.mod.control() or k.mod.alt() or k.mod.command()) return false;
+    const key = values_box.keyOf(k) orelse return false;
     skTypingSync();
     const box = skBox();
     if (box == .none) return false;
     var ob: [4]u2 = undefined;
-    const order = skTypingOrder(&ob);
-    const f = sk_typing orelse {
-        // The box chosen, not a value: only Tab, Enter and Escape are its;
-        // every other key is the sketch's.
-        switch (k.code) {
-            .tab => {
-                // (Where an area is taken, Tab steps through those there.)
-                if (sketch_ink.skAreaTool()) return false;
-                if (!sk_box_active) {
-                    sk_box_active = true;
-                } else if (order.len > 0) {
-                    sk_typing = if (k.mod.shift()) order[order.len - 1] else order[0];
-                    sk_typing_len = 0;
-                }
-                return true;
-            },
-            .escape => if (sk_box_active) {
-                sk_box_active = false;
-                return true;
-            } else return false,
-            .enter, .kp_enter => if (sk_box_active) {
-                skBoxApply(box);
-                return true;
-            } else return false,
-            else => return false,
-        }
-    };
-    switch (k.code) {
-        .backspace => {
-            // A whole character.
-            while (sk_typing_len > 0) {
-                sk_typing_len -= 1;
-                if (sk_typing_buf[sk_typing_len] & 0xc0 != 0x80) break;
-            }
-            skReadTyping();
+    const at = sk_entry.at;
+    // (Where an area is taken, Tab steps through those there.)
+    switch (sk_entry.key(key, skTypingOrder(&ob), !sketch_ink.skAreaTool())) {
+        .nothing => return false,
+        .taken => {},
+        .changed => skReadTyping(),
+        .given => skBoxApply(box),
+        // (A step's value typed stays, to be placed with.)
+        .left => if (box == .selection) {
+            sk_sel_typed[at.?] = null;
         },
-        .tab => {
-            const at = std.mem.indexOfScalar(u2, order, f) orelse 0;
-            const next = if (k.mod.shift()) (at + order.len - 1) % order.len else (at + 1) % order.len;
-            sk_typing = order[next];
-            sk_typing_len = 0;
-            return true;
-        },
-        .enter, .kp_enter => {
-            sk_typing = null;
-            skBoxApply(box);
-            return true;
-        },
-        .escape => {
-            // (A step's value typed stays, to be placed with.)
-            if (box == .selection) sk_sel_typed[f] = null;
-            sk_typing = null;
-            return true;
-        },
-        // While a value is being typed, keys are its: characters come as
-        // text (`skTypingText`).
-        else => {},
     }
     return true;
 }
@@ -729,7 +657,7 @@ pub fn skBoxLeave() bool {
     skTypingSync();
     if (skBox() != .selection) return false;
     for (sk_sel_typed) |v| if (v != null) {
-        sk_typing = null;
+        sk_entry.at = null;
         skBoxApply(.selection);
         return true;
     };

@@ -5,15 +5,25 @@ const canvas = @import("root.zig");
 
 pub const tool: canvas.Tool = .{
     .name = "add_art",
-    .next = canvas.asks(&.{
-        .{ .kind = .place, .ask = "Drag out the shape, or click two opposite corners. " },
-        .{ .kind = .place, .ask = "Its opposite corner. " },
-    }),
+    .next = next,
+    .count = count,
     .make = make,
     .after = .leave,
     .drags = true,
     .example = &.{ .{ .at = .{ .x = 20, .y = 120 } }, .{ .at = .{ .x = 60, .y = 150 } } },
 };
+
+fn next(given: []const canvas.Answer, o: *const canvas.Options) ?canvas.Question {
+    return switch (given.len) {
+        0 => .{ .kind = .place, .ask = "Drag out the shape, or click two opposite corners. " },
+        1 => .{ .kind = .place, .ask = "Its opposite corner. ", .size = .box, .square = o.shape == .circle or o.shape == .polygon },
+        else => null,
+    };
+}
+
+fn count(o: *canvas.Options, by: i32) ?canvas.Counted {
+    return if (o.shape == .polygon) canvas.counts("Sides", .{.sides}, 3, 360)(o, by) else null;
+}
 
 fn make(m: *canvas.Maker, c: canvas.Answers) canvas.Maker.Error!void {
     const o = m.options;
