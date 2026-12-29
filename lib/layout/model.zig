@@ -3068,8 +3068,16 @@ pub const SketchEdit = union(enum) {
     /// 2026-12-23): given `copies` parallels `distance` mm to its left
     /// (0: none), or to both sides, going on from the run it joins
     /// (`sketch_.offset.cover`), then it and they copied as `symmetry`
-    /// says. What can't be copied is passed over.
-    as_drawn: struct { gs: []const u32, distance: f64 = 0, copies: u32 = 1, both: bool = false, symmetry: ?sketch_.symmetry.Spec = null },
+    /// says; or given to `guide` (`sketch_.guide.take`), copied into its
+    /// sections or, `whole`, symmetric about its centre as it is. What
+    /// can't be copied is passed over.
+    as_drawn: struct { gs: []const u32, distance: f64 = 0, copies: u32 = 1, both: bool = false, symmetry: ?sketch_.symmetry.Spec = null, guide: ?sketch_.GroupId = null, whole: bool = false },
+    /// A guide for symmetric drawing (`sketch_.guide.add`; Mnemopyx,
+    /// 2026-12-29): about `c`, the middle of its first section's side at
+    /// `to`. Returns its line.
+    guide: struct { c: geom.Point, to: geom.Point, spec: sketch_.guide.Spec = .{} },
+    /// A guide's copy let go from its original (`sketch_.guide.unlink`).
+    unlink: u32,
     /// A library object's parameter applied (`sketch_.library.apply`): its
     /// geometry changed to measure `value` (mm, or radians) for one solve,
     /// nothing held after.
@@ -14753,11 +14761,12 @@ pub const Model = struct {
         var cuts: std.ArrayList(SketchCut) = .empty;
         var out: u32 = 0;
         // A drag changes only where things are: made in place, so that a
-        // long session of them does not leave a sketch each behind.
+        // long session of them does not leave a sketch each behind. (A guide
+        // that turns takes its levels along: constraints change too.)
         const moves = for (edits) |e| switch (e) {
             .drag, .drag_segment, .drag_geoms, .bezier_pull => {},
             else => break false,
-        } else made == null or made.?.sketch.vars.items.len == it.sketch.vars.items.len;
+        } else if (made) |x| onlyMoved(&it.sketch, x.sketch) else !it.sketch.hasGuides();
         if (moves) {
             const was = try gpa.dupe(f64, it.sketch.vars.items);
             defer gpa.free(was);
@@ -14790,6 +14799,15 @@ pub const Model = struct {
         for (m.panels.items, 0..) |pn, pi| if (refId(pn.sketch) == it.id) m.syncSketchPanel(pi) catch {};
         m.revision += 1;
         return out;
+    }
+
+    /// Whether `now` is `was` with only its values changed, as a drag leaves it.
+    fn onlyMoved(was: *const sketch_.Sketch, now: *const sketch_.Sketch) bool {
+        if (was.vars.items.len != now.vars.items.len) return false;
+        if (!was.hasGuides()) return true;
+        if (was.constraints.items.len != now.constraints.items.len) return false;
+        for (was.constraints.items, now.constraints.items) |x, y| if (!std.meta.eql(x.kind, y.kind)) return false;
+        return true;
     }
 
     /// The strokes and fills of what was cut, and the strokes of what was
@@ -14830,7 +14848,7 @@ pub const Model = struct {
         const al = m.a();
         const gpa = m.arena.child_allocator;
         switch (edit) {
-            .object_prop => |e| {
+            .object_prop => |e| if (sketch_.guide.ofGroup(sk, e.object) == null) {
                 try sealedEdit(sk, edit);
                 // The sketch's own allocator: what it makes lives in it.
                 var remap: sketch_.composite.Remap = .{ .held = try m.heldPieces(m.a(), index) };
@@ -14876,6 +14894,20 @@ pub const Model = struct {
     /// As `applySketchEdit`, with what the edit did to curves put in `cuts`
     /// (from `al`): the drawings' strokes and fills follow it (`followCuts`).
     pub fn applySketchStep(sk: *sketch_.Sketch, al: Allocator, gpa: Allocator, edit: SketchEdit, cuts: ?*std.ArrayList(SketchCut)) Error!u32 {
+        // Guides are kept still, and those that move take their drawing.
+        var held = try sketch_.guide.Hold.begin(sk, gpa, switch (edit) {
+            .drag => |*e| @as(*const [1]u32, &e.p.geom),
+            .drag_segment => |*e| @as(*const [1]u32, &e.g),
+            .drag_geoms => |e| e.gs,
+            else => &.{},
+        });
+        defer held.drop(sk);
+        const out = try sketchStep(sk, al, gpa, edit, cuts);
+        try held.end(sk, al, gpa);
+        return out;
+    }
+
+    fn sketchStep(sk: *sketch_.Sketch, al: Allocator, gpa: Allocator, edit: SketchEdit, cuts: ?*std.ArrayList(SketchCut)) Error!u32 {
         try sealedEdit(sk, edit);
         // What its solve finds is said of this edit, not of one before.
         sk.last = .{};
@@ -14953,7 +14985,7 @@ pub const Model = struct {
             },
             // An offset's distance has nothing in the model to follow it.
             .object_prop => |e| {
-                if (sketch_.offset.ofGroup(sk, e.object) == null) return error.WrongKind;
+                if (sketch_.offset.ofGroup(sk, e.object) == null and sketch_.guide.ofGroup(sk, e.object) == null) return error.WrongKind;
                 var remap: sketch_.composite.Remap = .{};
                 sketch_.composite.setProp(sk, al, e.object, e.name, e.value, &remap) catch |err| return compositeError(err);
             },
@@ -15081,19 +15113,23 @@ pub const Model = struct {
                     sketch_.offset.cover(sk, al, e.gs, e.distance, e.copies, !e.both) catch |err| return compositeError(err);
                     if (e.both) sketch_.offset.cover(sk, al, e.gs, -e.distance, e.copies, false) catch |err| return compositeError(err);
                 }
-                if (e.symmetry) |spec| {
+                if (e.symmetry != null or e.guide != null) {
                     var all: std.ArrayList(u32) = .empty;
                     defer all.deinit(gpa);
                     try all.appendSlice(gpa, e.gs);
                     for (sk.offsets.items) |y| if (!y.removed) for (y.members.items) |m| {
                         if (std.mem.indexOfScalar(u32, e.gs, m.of) != null) try all.append(gpa, m.g);
                     };
-                    _ = sketch_.symmetry.add(sk, al, all.items, spec) catch |err| switch (err) {
+                    if (e.guide) |id| {
+                        sketch_.guide.take(sk, al, id, all.items, e.whole) catch |err| return compositeError(err);
+                    } else _ = sketch_.symmetry.add(sk, al, all.items, e.symmetry.?) catch |err| switch (err) {
                         error.NothingToCopy => {},
                         else => |x| return compositeError(x),
                     };
                 }
             },
+            .guide => |e| out = sketch_.guide.add(sk, al, e.c, e.to, e.spec) catch |err| return compositeError(err),
+            .unlink => |g| if (!(sketch_.guide.unlink(sk, al, g) catch |err| return compositeError(err))) return error.WrongKind,
             .param_apply => |e| sketch_.library.apply(sk, al, gpa, e.object, e.param, e.value) catch |err| return libraryError(err),
             .explode => |id| sketch_.library.explode(sk, al, id) catch |err| return libraryError(err),
             .object_transform => |e| sketch_.library.setTransform(sk, al, gpa, e.object, e.xf) catch |err| return libraryError(err),
@@ -15142,7 +15178,11 @@ pub const Model = struct {
                 return 0;
             },
             .drag => |e| {
-                _ = try sk.drag(al, gpa, e.p, e.to);
+                // A guide by its centre: all of it.
+                if (e.p.role == .start and sketch_.guide.ofLine(sk, e.p.geom) != null) {
+                    const from = try sk.point(e.p);
+                    _ = try sk.dragSegment(al, gpa, e.p.geom, .{ .x = e.to.x - from.x, .y = e.to.y - from.y });
+                } else _ = try sk.drag(al, gpa, e.p, e.to);
                 try syncCopies(sk, al);
                 return 0;
             },

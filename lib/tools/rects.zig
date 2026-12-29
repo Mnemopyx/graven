@@ -19,9 +19,9 @@ const two = [_]tools.Answer{ .{ .at = .{ .x = 40, .y = 10 }, .on = .{ .point = .
 const three = two ++ [_]tools.Answer{.{ .at = .{ .x = 57, .y = 22 } }};
 
 pub const corners: tools.Tool = .{ .name = "rect_corners", .next = tools.asks(&by_corners), .stand = tools.standHere, .make = square(.corners), .after = .stay, .example = &two };
-pub const centre: tools.Tool = .{ .name = "rect_centre", .next = tools.asks(&by_centre), .stand = tools.standHere, .make = square(.centre), .after = .stay, .example = &two };
+pub const centre: tools.Tool = .{ .name = "rect_centre", .next = tools.asks(&by_centre), .stand = tools.standHere, .make = square(.centre), .centred = tools.guides.square, .after = .stay, .example = &two };
 pub const round_corners: tools.Tool = .{ .name = "round_rect_corners", .next = tools.asks(&(by_corners ++ rounded)), .stand = started(.corners), .make = round(.corners), .after = .stay, .example = &three };
-pub const round_centre: tools.Tool = .{ .name = "round_rect_centre", .next = tools.asks(&(by_centre ++ rounded)), .stand = started(.centre), .make = round(.centre), .after = .stay, .example = &three };
+pub const round_centre: tools.Tool = .{ .name = "round_rect_centre", .next = tools.asks(&(by_centre ++ rounded)), .stand = started(.centre), .make = round(.centre), .centred = tools.guides.square, .after = .stay, .example = &three };
 
 fn box(m: *Maker, v: Variant, c: Answers) error{Refused}!Box {
     const b = skl.library.roundRectBox(v, c[0].at, c[1].at);
@@ -33,6 +33,7 @@ fn square(comptime v: Variant) @FieldType(tools.Tool, "make") {
         fn f(m: *Maker, c: Answers) Maker.Error!void {
             const g = try m.object(.{ .rect = .{ .variant = v, .b = try box(m, v, c), .construction = m.construction } }, "Rectangle made: drag it to resize; its width and height are in Properties. ");
             if (v == .centre) try m.join(.{ .geom = g + skl.library.Rect.centre, .role = .point }, c[0]);
+            try held(m, g + skl.library.Rect.bottom, g + skl.library.Rect.right);
         }
     }.f;
 }
@@ -43,8 +44,16 @@ fn round(comptime v: Variant) @FieldType(tools.Tool, "make") {
             const b = try box(m, v, c);
             const g = try m.object(.{ .round_rect = .{ .variant = v, .b = b, .r = radius(b, c[2].at), .construction = m.construction } }, "Round-rect made: drag it to resize; its width, height and corner radius are in Properties. ");
             if (v == .centre) try m.join(.{ .geom = g + skl.library.RoundRect.centre, .role = .point }, c[0]);
+            try held(m, g + skl.library.RoundRect.bottom, g + skl.library.RoundRect.right);
         }
     }.f;
+}
+
+/// About a guide's centre that only a square fits, its sides are kept
+/// alike.
+fn held(m: *Maker, a: skl.GeomId, b: skl.GeomId) Maker.Error!void {
+    const f = m.heldTo() orelse return;
+    if (!tools.guides.oblongs(f)) _ = try m.do(.{ .constrain = .{ .kind = .{ .equal = .{ .a = a, .b = b } } } });
 }
 
 /// Its corners not given yet: a starting radius.

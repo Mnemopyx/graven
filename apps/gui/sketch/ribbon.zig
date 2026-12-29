@@ -303,7 +303,7 @@ pub fn variantOptions(g: usize, out: *std.ArrayList(app.StripOption), a: std.mem
 }
 
 /// The Geometry keys' element ids, by tool.
-pub const sk_palette_ids = [_][]const u8{ "sketch.palette.point", "sketch.palette.line", "sketch.palette.polyline", "sketch.palette.arc", "sketch.palette.circle", "sketch.palette.polygon", "sketch.palette.array", "sketch.palette.tessellate", "sketch.palette.dial", "sketch.palette.round-rect", "sketch.palette.slot", "sketch.palette.fillet", "sketch.palette.modify", "sketch.palette.copy", "sketch.palette.as-you-draw", "sketch.palette.text" };
+pub const sk_palette_ids = [_][]const u8{ "sketch.palette.point", "sketch.palette.line", "sketch.palette.polyline", "sketch.palette.arc", "sketch.palette.circle", "sketch.palette.polygon", "sketch.palette.array", "sketch.palette.tessellate", "sketch.palette.dial", "sketch.palette.round-rect", "sketch.palette.slot", "sketch.palette.fillet", "sketch.palette.modify", "sketch.palette.copy", "sketch.palette.as-you-draw", "sketch.palette.text", "sketch.palette.guide" };
 
 /// The sketch's constraint kinds as the ribbon shows them: each its
 /// button and the action its keys are bound to.
@@ -372,7 +372,7 @@ fn skDrawingChoice() void {
 /// strip its key's ▾ opens (M still steps through them), and what a
 /// step wants shows on the canvas as it is placed.
 fn skToolOverlay(g: sketch_tools.SkGeo, key: dvui.Rect.Physical) void {
-    const has_options = (g == .array and sketch_tools.sk_tool != .polar_grid) or g == .polygon or g == .tessellate or sketch_tools.sk_tool == .radial or sketch_tools.sk_tool == .offset;
+    const has_options = (g == .array and sketch_tools.sk_tool != .polar_grid) or g == .polygon or g == .tessellate or g == .guide or sketch_tools.sk_tool == .radial or sketch_tools.sk_tool == .offset;
     if (!has_options) return;
     const saved_group = app.pushGroup("sketch.tool");
     defer app.popGroup(saved_group);
@@ -385,6 +385,7 @@ fn skToolOverlay(g: sketch_tools.SkGeo, key: dvui.Rect.Physical) void {
     switch (g) {
         .array => skArrayCounts(),
         .polygon => skPolygonSides(),
+        .guide => skGuideOptions(),
         .tessellate => skTessOptions(),
         .copy => if (sketch_tools.sk_tool == .offset) skOffsetOptions() else skRadialOptions(),
         else => {},
@@ -459,6 +460,21 @@ fn skRadialOptions() void {
         if (accepted.numberField(@src(), f64, @floatFromInt(sketch_tools.options.around), 2, 360, .{ .expand = .horizontal })) |v| sketch_tools.options.around = @intFromFloat(@round(v));
     }
     if (app.tcheckbox(@src(), &sketch_tools.options.reflected, "Reflected within each", .{})) sketch_run.chose(sketch_tools.sk_tool);
+}
+
+/// A new guide's sections, and what is done with what is drawn in them.
+fn skGuideOptions() void {
+    const saved = app.pushGroup("new-guide");
+    defer app.popGroup(saved);
+    const o = &sketch_tools.options.guide;
+    {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
+        defer row.deinit();
+        app.propName("Sections");
+        if (accepted.numberField(@src(), f64, @floatFromInt(o.sections), 1, skl.guide.max_sections, .{ .expand = .horizontal })) |v| o.sections = @intFromFloat(@round(v));
+    }
+    _ = app.tcheckbox(@src(), &o.rotary, "Rotary symmetry", .{});
+    _ = app.tcheckbox(@src(), &o.mirrored, "Mirror symmetry", .{});
 }
 
 /// The polygon tool's sides: the common ones by name, or any number.

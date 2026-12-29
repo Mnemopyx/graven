@@ -33,6 +33,7 @@ Events are named, never keys or buttons. Answers are synchronous: each is of the
 | `Session` | the machine: events in, previews and results out |
 | `Maker` | what `make` is given: `do` a sub-action, `draw` what the tool is for, `join` a point to what an answer landed on, `refuse` |
 | `copies.zig` | "As you draw": sub-actions added after any tool's own |
+| `guides.zig` | drawing inside a symmetry guide: which guide takes a run, and whether the shape is about its centre |
 | `job.zig` | `make` run on a lane (`lib/jobs`) in a copy of the sketch |
 | `Model.editSketchRun` | the document takes the whole run as one action, and does not solve it again |
 | `canvas/job.zig` | `make` run on a lane in a copy of the document; `History.adopt` takes its actions in as one step |
@@ -49,6 +50,7 @@ What a tool can ask of the kit, beyond a list of questions:
 | `holds` | whether what an answer is on can hold what is offered there (a dragged point: not its own line) |
 | `early` | something to show before the first answer (offset lights what it takes) |
 | `Question.offers` | constraints suggested by an answer, made only when accepted (below) |
+| `Tool.centred` | a shape about its first answer: that answer and the rest as a symmetry guide's centre has them (a rectangle made square), or why it can't be. Without it, the shape is always copied |
 | `Question.fine`, `Tool.fine` | its answer is given closer up than the sketch is seen: where, and how wide if known. Magnify (`/`, a button in the tool's options) is then offered, never done unasked (`apps/gui/canvas/magnify.zig`) |
 | `Question.turns`, `Maker.way` | which way a distance lies counts too: its angle is shown and typed with it, and Alt leaves it unsnapped (`Answer.free`) |
 | `Maker.guide` | a dashed line the preview shows, for a distance being pulled |
@@ -70,6 +72,10 @@ A constraint an answer suggests is shown by the pointer and made only when it is
 | `like` | `m.like` | equal (E): a line's length, a circle's radius |
 
 `make` calls these whether or not anything was accepted: they do nothing unless the answer says so (`Answer.kept`). Accepting a point or a crossing leaves nothing of the place open, so it is the answer at once, with no click after (`tools.settles`, `sketch_run.accept`; Mnemopyx, 2026-12-25: a circle's centre accepted and moved away from was lost); accepted on a curve, the place keeps to the curve wherever the pointer goes, and a click says where along it. Something dragged is still let go by hand. The kit keeps what is accepted of the answer being placed (`Session.taken`): with what it is on, until it is on something else; a way to lie and a size, wherever the pointer goes, until the place is given. How a line nearly lies is worked out in `relate.zig` (`hints`), of the curves where it starts and the one the pointer touched last, and `relate.place` puts the answer where the relation accepted has it. What a question asks for by its kind (a curve's end) is not offered but held. The GUI draws the marks (`sigils.drawOffers`) and gives the constraint keys and ribbon buttons to the offer first (`skConstrain`); its settings (`sketch_place.SkAuto`: off, offered, applied) decide what is offered at all. A test over every tool checks that what a question offers is what accepting makes.
+
+## Inside a symmetry guide
+
+A tool knows nothing of guides but `Tool.centred` (Mnemopyx, 2026-12-29; `guides.zig`, `skl.guide`). The first answer decides: inside a guide that is on, or on something drawn in one, the run is that guide's. What it draws is given to the guide after `make`, by the same step that "As you draw" uses (`copies.after`, `SketchEdit.as_drawn`): copied into the other sections, a copy that would land on something there left out. Begun on the guide's centre by a tool with `centred`, it is held to the symmetry instead, and refused in words when it can't repeat. A test runs every tool both ways.
 
 ## Rules every tool keeps
 

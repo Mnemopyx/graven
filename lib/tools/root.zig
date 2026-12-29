@@ -56,6 +56,8 @@ pub const Made = @import("job.zig").Made;
 pub const Conditions = @import("job.zig").Conditions;
 pub const Options = @import("job.zig").Options;
 pub const copies = @import("copies.zig");
+/// Drawing in a guide for symmetry.
+pub const guides = @import("guides.zig");
 
 /// Every tool made with the kit.
 pub const all = [_]*const Tool{
@@ -91,6 +93,7 @@ pub const all = [_]*const Tool{
     &@import("symmetry.zig").mirror,
     &@import("symmetry.zig").radial,
     &@import("offset.zig").tool,
+    &@import("guide.zig").tool,
     &@import("grids.zig").polar,
     &@import("grids.zig").rect,
     &@import("grids.zig").dial,
@@ -343,6 +346,8 @@ const World = struct {
     pub const Job = job.Job;
     pub const Made = job.Made;
     pub const Lane = job.Lane;
+    /// What a centred shape is held to.
+    pub const About = skl.guide.Frame;
 
     pub const Key = struct { construction: bool, copies: copies.Copies, options: job.Options };
 

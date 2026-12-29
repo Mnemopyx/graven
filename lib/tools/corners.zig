@@ -80,7 +80,14 @@ fn make(m: *Maker, c: tools.Answers, kind: Kind) Maker.Error!void {
     const size = k.sizeThrough(kind, c[if (by_edges) 2 else 1].at);
     if (!(size > 0)) return m.refuse("Move away from the corner to give it a size. ");
     m.joining = true;
-    const g = try m.draw(.{ .fillet = .{ .kind = kind, .a = k.a.g, .keep_a = far(k.k, k.a), .b = k.b.g, .keep_b = far(k.k, k.b), .size = size, .construction = m.construction } });
+    const here: Edges = .{ .a = k.a.g, .keep_a = far(k.k, k.a), .b = k.b.g, .keep_b = far(k.k, k.b) };
+    const others = try alike(m, here);
+    const g = try m.draw(here.edit(kind, size, m.construction));
+    // (Kept of one size with it.)
+    for (others) |o| {
+        const h = try m.draw(o.edit(kind, size, m.construction));
+        _ = try m.do(.{ .constrain = .{ .kind = .{ .equal = .{ .a = g, .b = h } } } });
+    }
     m.choose = g;
     m.note = if (m.final and try conflicts(m)) switch (kind) {
         .fillet => "Fillet made, but it conflicts with constraints at the corner: marked in the list; Ctrl+Z takes it back. ",
@@ -89,6 +96,40 @@ fn make(m: *Maker, c: tools.Answers, kind: Kind) Maker.Error!void {
         .fillet => "Fillet made, the corner kept as a construction point with its constraints; its radius is in Properties. ",
         .chamfer => "Chamfer made, the corner kept as a construction point with its constraints; its distance is in Properties. ",
     };
+}
+
+/// A corner's two edges, and the side of it each keeps.
+const Edges = struct {
+    a: skl.GeomId,
+    keep_a: Point,
+    b: skl.GeomId,
+    keep_b: Point,
+
+    fn edit(e: Edges, kind: Kind, size: f64, construction: bool) tools.SketchEdit {
+        return .{ .fillet = .{ .kind = kind, .a = e.a, .keep_a = e.keep_a, .b = e.b, .keep_b = e.keep_b, .size = size, .construction = construction } };
+    }
+};
+
+/// The corners that corner `e` is in the other sections of a guide, both of
+/// its edges being of a shape about the guide's centre: that shape stays
+/// symmetric.
+fn alike(m: *Maker, e: Edges) Maker.Error![]const Edges {
+    const s = m.sketch;
+    var out: std.ArrayList(Edges) = .empty;
+    const y = skl.guide.ofDrawing(s, e.a) orelse return &.{};
+    const f = skl.guide.frame(s, y) orelse return &.{};
+    for (0..f.turns()) |t| for ([_]bool{ false, true }) |flip| {
+        if ((t == 0 and !flip) or (flip and !f.mirrored)) continue;
+        const turn: u32 = @intCast(t);
+        const a = skl.guide.twin(s, y, e.a, turn, flip) orelse continue;
+        const b = skl.guide.twin(s, y, e.b, turn, flip) orelse continue;
+        const mat = skl.symmetry.matrix(s, y.*, turn, flip);
+        for (out.items) |o| {
+            if ((o.a == a and o.b == b) or (o.a == b and o.b == a)) break;
+        } else if (!((a == e.a and b == e.b) or (a == e.b and b == e.a)))
+            try out.append(m.a, .{ .a = a, .keep_a = mat.apply(e.keep_a), .b = b, .keep_b = mat.apply(e.keep_b) });
+    };
+    return out.items;
 }
 
 fn far(k: Point, s: skl.fillet.Corner.Side) Point {

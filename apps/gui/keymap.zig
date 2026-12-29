@@ -1090,6 +1090,7 @@ const geometry_sequences = [_]B{
     .{ .mode = "sketch", .chord = "g d", .action = "sketch.tool.*", .arg = @backingInt(SkTool.dial) },
     .{ .mode = "sketch", .chord = "g k", .action = "sketch.tool.*", .arg = @backingInt(SkTool.polar_grid) },
     .{ .mode = "sketch", .chord = "g j", .action = "sketch.tool.*", .arg = @backingInt(SkTool.mirror) },
+    .{ .mode = "sketch", .chord = "g g", .action = "sketch.tool.*", .arg = @backingInt(SkTool.guide) },
     .{ .mode = "sketch", .chord = "g u", .action = "sketch.tool.*", .arg = @backingInt(SkTool.text) },
     // Copies made as you draw, switched on or off ("while").
     .{ .mode = "sketch", .chord = "g w m", .action = "sketch.tool.*", .arg = @backingInt(SkTool.draw_mirror) },

@@ -44,6 +44,7 @@ const sketch_annotate = @import("annotate.zig");
 const sketch_sigils = @import("sigils.zig");
 const sketch_select = @import("select.zig");
 const sketch_run = @import("run.zig");
+const sketch_guides = @import("guides.zig");
 const sketch_ink = @import("ink.zig");
 const sketch_paths = @import("paths.zig");
 const sketch_events = @import("events.zig");
@@ -442,6 +443,9 @@ fn drawGeometryLayer(area: dvui.Rect.Physical, it: sketch_session.SkPlace, an: ?
     const copying_as = &sketch_tools.as_drawn;
     if (copying_as.mirror) skDrawGeometry(area, it, s.geometry.items[copying_as.axis(s)], colours.now.copy_source.opacity(0.6), 3 * px, true);
     if (copying_as.radial) if (s.point(copying_as.about(s)) catch null) |c| skDot(sketch_session.skPx(area, it, .{ .x = c.x, .y = c.y }), 5 * px, colours.now.copy_source);
+    if (it.shows(.construction)) sketch_guides.draw(area, it, 0, px);
+    const faded = sketch_guides.faded(s, s.geometry.items.len);
+    const misfits = sketch_guides.misfits(s);
     // Parallels their originals turn too tightly for: in red.
     skDrawTight(area, it, px);
     const tight = skl.offset.tight(s, dvui.currentWindow().arena()) catch &.{};
@@ -460,7 +464,8 @@ fn drawGeometryLayer(area: dvui.Rect.Physical, it: sketch_session.SkPlace, an: ?
         // when held fully), its pattern; a conflict or the selection
         // still shows over it.
         if (g.guides()) colour = if (isFree(an, id)) colours.now.construction else colours.now.construction_held;
-        if (conflicted(an, s, id) or (gi < tight.len and tight[gi])) colour = colours.now.problem;
+        if (gi < faded.len and faded[gi]) colour = colour.opacity(sketch_guides.fade);
+        if (conflicted(an, s, id) or (gi < tight.len and tight[gi]) or (gi < misfits.len and misfits[gi])) colour = colours.now.problem;
         // What a set's mark pointed at or chosen holds alike.
         if (std.mem.indexOfScalar(skl.GeomId, alike, id) != null) skDrawGeometry(area, it, g, colours.now.related.opacity(0.16), 8 * px, false);
         // The selection: its colour, and a halo (free curves are blue too).
@@ -623,7 +628,7 @@ fn drawPlacing(area: dvui.Rect.Physical, it: sketch_session.SkPlace, px: f32) vo
         if (m.gone.len > 0) {
             for (m.gone) |f| skDrawFound(area, it, f, colours.now.removed, 3.5 * px);
         } else if (m.gained.len > 0) {
-            for (m.gained) |sg| skPreview(area, it, &.{sg});
+            for (m.gained) |sg| skPreview(area, it, &.{sg}, 1);
         } else skDrawMade(area, it, m.sketch, m.first_new, px);
         for (m.marks) |p| {
             const c = sketch_session.skPx(area, it, p);
@@ -653,6 +658,8 @@ pub fn skDrawMade(area: dvui.Rect.Physical, it: sketch_session.SkPlace, sb: *skl
     const tight = skl.offset.tight(sb, ar) catch &.{};
     var in_sb = it;
     in_sb.sketch = sb;
+    sketch_guides.draw(area, in_sb, n0, px);
+    const faded = sketch_guides.faded(sb, n0);
     // What it changes of what was there (a fillet's trimmed edges), as
     // what it makes.
     for (sb.geometry.items[0..@min(n0, sb.geometry.items.len)], 0..) |g, gi| {
@@ -668,7 +675,7 @@ pub fn skDrawMade(area: dvui.Rect.Physical, it: sketch_session.SkPlace, sb: *skl
             continue;
         }
         sb.appendSegments(ar, sb.geometry.items[gi], &segs) catch continue;
-        for (segs.items) |sg| skPreview(area, it, &.{sg});
+        for (segs.items) |sg| skPreview(area, it, &.{sg}, if (gi < faded.len and faded[gi]) sketch_guides.fade else 1);
     }
     // What it makes as construction (a polygon's circle, construction
     // mode's lines) in the construction style; the rest as the selection.
@@ -684,16 +691,16 @@ pub fn skDrawMade(area: dvui.Rect.Physical, it: sketch_session.SkPlace, sb: *skl
         }
         if (g.construction) {
             // Drawn from the copy (its unknowns are the copy's).
-            skDrawGeometry(area, in_sb, g, colours.now.construction, px, true);
+            skDrawGeometry(area, in_sb, g, colours.now.construction.opacity(if (gi < faded.len and faded[gi]) sketch_guides.fade else 1), px, true);
             continue;
         }
         if (g.kind == .bezier) skBezierHandles(area, it, sb, g.kind.bezier, px);
         var segs: std.ArrayList(geom.Segment) = .empty;
         switch (g.kind) {
-            .point => |q| skDot(sketch_session.skPx(area, it, .{ .x = sb.vars.items[q.x], .y = sb.vars.items[q.y] }), 2.5 * px, colours.now.preview),
+            .point => |q| skDot(sketch_session.skPx(area, it, .{ .x = sb.vars.items[q.x], .y = sb.vars.items[q.y] }), 2.5 * px, colours.now.preview.opacity(if (gi < faded.len and faded[gi]) sketch_guides.fade else 1)),
             else => sb.appendSegments(ar, g, &segs) catch {},
         }
-        for (segs.items) |sg| skPreview(area, it, &.{sg});
+        for (segs.items) |sg| skPreview(area, it, &.{sg}, if (gi < faded.len and faded[gi]) sketch_guides.fade else 1);
     }
     skDrawTight(area, in_sb, px);
 }
@@ -707,14 +714,14 @@ pub fn skBezierHandles(area: dvui.Rect.Physical, it: sketch_session.SkPlace, s: 
 }
 
 /// Geometry being drawn or dragged, in the selection's colour.
-fn skPreview(area: dvui.Rect.Physical, it: sketch_session.SkPlace, segs: []const geom.Segment) void {
+fn skPreview(area: dvui.Rect.Physical, it: sketch_session.SkPlace, segs: []const geom.Segment, strength: f32) void {
     const a = dvui.currentWindow().arena();
     var pts: std.ArrayList(geom.Point) = .empty;
     pts.append(a, segs[0].start()) catch return;
     for (segs) |seg| app.flatten(a, &pts, seg, 0.5 / doc.state.view.ppm) catch return;
     const phys = a.alloc(dvui.Point.Physical, pts.items.len) catch return;
     for (pts.items, phys) |p, *o| o.* = sketch_session.skPx(area, it, p);
-    stroke(phys, 1.5 * dvui.windowNaturalScale(), colours.now.preview);
+    stroke(phys, 1.5 * dvui.windowNaturalScale(), colours.now.preview.opacity(strength));
 }
 
 /// Beside the pointer while drawing or dragging (Mnemopyx 2026-12-21): a
@@ -754,8 +761,14 @@ fn drawReadout(area: dvui.Rect.Physical, it: sketch_session.SkPlace, to: geom.Po
     if (sketch_place.skBox() == .drawing and sketch_place.skStepBoxed()) {
         const b = sketch_run.clicks()[0];
         const m = sketch_place.skBoxedTimes() * k;
+        var w = @abs(to.x - b.x) * m;
+        var h = @abs(to.y - b.y) * m;
+        if (sketch_run.squared()) {
+            w = @max(w, h);
+            h = w;
+        }
         const c = sketch_session.skPx(area, it, to);
-        return drawValuesBox(area, .{ .x0 = c.x, .y0 = c.y, .x1 = c.x, .y1 = c.y }, .{ at.x * k, at.y * k, @abs(to.x - b.x) * m, @abs(to.y - b.y) * m }, "w", true, px);
+        return drawValuesBox(area, .{ .x0 = c.x, .y0 = c.y, .x1 = c.x, .y1 = c.y }, .{ at.x * k, at.y * k, w, h }, "w", true, px);
     }
     // One value a line, stacked (Mnemopyx 2026-12-21): x, y, then d and,
     // from the click before, the angle a.

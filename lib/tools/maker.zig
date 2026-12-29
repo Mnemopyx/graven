@@ -33,6 +33,8 @@ pub const Maker = struct {
     drawn: std.ArrayList(skl.GeomId) = .empty,
     /// Copies only of what is drawn that joins something with copies.
     joining: bool = false,
+    /// The guide it is drawn in, if any (`guides.zig`).
+    about: ?tools.guides.Use = null,
     /// For the preview: pieces of the sketch as it was that go; what a
     /// curve gains; and geometry worked on, lit.
     gone: std.ArrayList(skl.pieces.Found) = .empty,
@@ -88,6 +90,11 @@ pub const Maker = struct {
         const g = try m.do(e);
         try m.drawn.append(m.a, g);
         return g;
+    }
+
+    /// The guide the shape is about, and held to.
+    pub fn heldTo(m: *const Maker) ?*const skl.guide.Frame {
+        return if (m.about) |*u| (if (u.centred) &u.frame else null) else null;
     }
 
     /// `draw`, for an object: it is chosen after, and `note` said.

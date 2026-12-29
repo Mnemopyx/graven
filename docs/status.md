@@ -2040,3 +2040,17 @@ Mnemopyx: "the manufacturing stage should be able to indicate these things witho
 - **Mended:** an ironed print sliced by Bambu Studio could not be read back (`M1031`, round what it irons).
 - **Not yet:** faces and areas of pieces laid out on a bed (`Operation.bed`); on a generated object, a face made smooth makes the holes fuzzy with the rest.
 - Example: `examples/features/print-finishes.gnf`.
+
+## A guide for symmetric drawing (2026-12-29)
+
+Mnemopyx: "A lot of designs contain symmetries, but drawing tools to assist with this aren't great", and of the guide: "something like a construction guide tool that moves with its created geometry". First use: an 80 mm fan grill (`examples/features/fan-grill.gnf`).
+
+- **The guide** (G G, a button of its own; zparades `sketch/guide.zig`, edit `SketchEdit.guide`): click its center, then how far out it reaches, the middle of its first section's side (a short radius: 4 sections at 40 mm are an 80 mm square; with 1 or 2 sections, a circle). It is one construction line, picked, dimensioned and dragged as any line is, with properties: on or off, rotary symmetry and its sections, mirror symmetry and its line's angle, short radius, direction. Rotary and mirror are chosen apart (Mnemopyx).
+- **Drawing in it**: whatever is begun inside is copied into the other sections, linked, wherever it reaches; nothing is clipped. Copies are shown while drawing. Part way through a tool, what is outside the pointer's section is faint; the stroke being drawn is not. A copy that would land on what is there is left out.
+- **About its center**, a circle, ellipse, rectangle, round-rect or polygon is held to the symmetry as it is drawn (four sections: a square) and has no copies. Coincidence elsewhere is offered as ever (C), not applied.
+- **Moved or turned**, it takes its drawing along; what was held level is held to the guide's line from then on. An edit of the drawing does not move the guide while that can be helped. Its size only says where drawing is picked up. Off: new work is drawn once and is not the guide's. Deleted: the drawing stays, ordinary.
+- **One copy unlinked** (Unlink this copy): ordinary geometry, that the guide still takes along. A copy deleted is not made again.
+- **Other sections or mirror later**: copies follow; shapes about the center that no longer repeat are red, and counted in the guide's Properties.
+- **Not repeated**: arrays, dials, tessellations and lines without end (it says so); trimming one part of a shape held about the center is not done to its other parts, so it turns red.
+- Inside a guide, "As you draw" adds only its offset. Whether its mirror and radial switches should go is for Mnemopyx to say.
+- Files saved before open as they were; one with a guide does not open in an older Graven.

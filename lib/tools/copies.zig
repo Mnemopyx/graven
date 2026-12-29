@@ -35,13 +35,60 @@ pub fn tight(s: *const skl.Sketch, a: std.mem.Allocator, gs: []const skl.GeomId)
 }
 
 /// After a tool has made what it makes: the copies of what it drew.
-pub fn after(m: *tools.Maker, c: Copies) tools.Maker.Error!void {
-    if (!c.any() or m.drawn.items.len == 0) return;
+pub fn after(m: *tools.Maker, as: Copies) tools.Maker.Error!void {
+    if (m.drawn.items.len == 0) return;
+    var c = as;
+    // In a guide, its symmetry is the one.
+    if (m.about != null) c.symmetry = null;
+    if (!c.any() and m.about == null and !m.joining) return;
+    if (m.joining) return joined(m, c);
     const gs = try drawnBy(m);
-    // A point has no parallel.
-    if (gs.len == 0 or (c.symmetry == null and m.sketch.geometry.items[gs[0]].kind == .point)) return;
-    _ = try m.do(c.of(gs));
+    if (gs.len == 0) return;
+    const point = m.sketch.geometry.items[gs[0]].kind == .point;
+    if (m.about) |u| {
+        if (u.centred and !skl.guide.fits(m.sketch, skl.guide.ofLine(m.sketch, u.line).?, gs))
+            return m.refuse("That doesn't repeat about this guide's center. Change the guide's sections or mirror, or begin it off the center to have it copied. ");
+        const copied = for (gs) |g| {
+            if (skl.symmetry.canCopy(m.sketch, g)) break true;
+        } else false;
+        if (!copied) {
+            m.note = "Made once: arrays, dials and lines without end are not repeated in a guide. ";
+            return;
+        }
+        var e = c.of(gs);
+        if (point) e.as_drawn.distance = 0;
+        e.as_drawn.guide = u.id;
+        e.as_drawn.whole = u.centred;
+        _ = try m.do(e);
+    } else {
+        // A point has no parallel.
+        if (c.symmetry == null and point) return;
+        _ = try m.do(c.of(gs));
+    }
     if (c.distance != 0 and tight(m.sketch, m.a, gs)) m.note = too_tight;
+}
+
+/// A fillet, or the like, on what has copies: it has the same.
+fn joined(m: *tools.Maker, c: Copies) tools.Maker.Error!void {
+    const gs = try drawnBy(m);
+    if (gs.len == 0) return;
+    if (c.any()) _ = try m.do(c.of(gs));
+    for (m.sketch.symmetries.items) |y| {
+        if (y.removed or y.guide == null) continue;
+        for ([_][]const skl.GeomId{ y.members.items, y.whole.items }, 0..) |list, whole| {
+            var of: std.ArrayList(skl.GeomId) = .empty;
+            for (gs) |g| {
+                const mine = ends(m.sketch, g) orelse continue;
+                for (list) |x| if (meets(m.sketch, x, mine)) {
+                    try of.append(m.a, g);
+                    break;
+                };
+            }
+            if (of.items.len == 0) continue;
+            _ = try m.do(.{ .as_drawn = .{ .gs = of.items, .guide = y.group, .whole = whole == 1 } });
+            return;
+        }
+    }
 }
 
 /// What is copied of what the tool made: a point it drew, or else every
@@ -62,7 +109,9 @@ fn drawnBy(m: *tools.Maker) error{OutOfMemory}![]const skl.GeomId {
 fn joinsCopied(s: *const skl.Sketch, g: skl.GeomId) bool {
     const mine = ends(s, g) orelse return false;
     for (s.offsets.items) |y| if (!y.removed) for (y.members.items) |m| if (meets(s, m.of, mine)) return true;
-    for (s.symmetries.items) |y| if (!y.removed) for (y.members.items) |m| if (meets(s, m, mine)) return true;
+    for (s.symmetries.items) |y| if (!y.removed) {
+        for ([_][]const skl.GeomId{ y.members.items, y.whole.items }) |list| for (list) |m| if (meets(s, m, mine)) return true;
+    };
     return false;
 }
 

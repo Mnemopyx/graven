@@ -49,6 +49,7 @@ const sketch_session = @import("session.zig");
 const colours = @import("colours.zig");
 const sketch_ribbon = @import("ribbon.zig");
 const sketch_draw = @import("draw.zig");
+const sketch_guides = @import("guides.zig");
 const sketch_place = @import("place.zig");
 const sketch_annotate = @import("annotate.zig");
 const sketch_select = @import("select.zig");
@@ -468,6 +469,7 @@ pub fn sketchModeProperties() void {
     }
     if (app.skSelectedConnection(it)) |ci| app.connectionProperties(doc.sketch_edit.?.sketch, ci);
     if (app.skSelectedObject(it)) |obj| app.objectProperties(it, obj);
+    sketch_guides.properties(it);
     skPathProperties(it);
     sketchInkProperties();
     sketchFillProperties();

@@ -98,6 +98,10 @@ pub fn Kit(comptime W: type) type {
             /// A press let go where it was: one answer of several, or the
             /// next too (`Answer.click`).
             click: enum { one, both } = .one,
+            /// Its shape is about its first answer. There on a guide's
+            /// centre, it is held to the symmetry (`guides.zig`): this brings
+            /// the other answers to what fits, or says why nothing does.
+            centred: if (@hasDecl(W, "About")) ?*const fn (f: *const W.About, c: *Answers, o: *const W.Options) ?[]const u8 else void = if (@hasDecl(W, "About")) null else {},
             /// What was chosen may not be there after.
             unchoose: bool = false,
             /// Changes only what is chosen, not what it works on: no undo

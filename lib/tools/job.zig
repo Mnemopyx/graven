@@ -18,6 +18,8 @@ pub const Options = struct {
     /// reflected too.
     around: u32 = 6,
     reflected: bool = false,
+    /// A new guide's sections, and what is done in them.
+    guide: skl.guide.Spec = .{},
     /// An offset's parallels.
     parallels: u32 = 1,
     /// An array's cells; a polar grid's.
@@ -186,7 +188,18 @@ pub fn make(j: *const Job, stop: @FieldType(skl.Sketch, "stop")) error{ OutOfMem
     out.sketch.* = try j.base.sketch.clone(a);
     out.sketch.stop = stop;
     var m: tools.Maker = .{ .sketch = out.sketch, .a = a, .n = j.n, .final = j.final, .first_new = out.first_new, .construction = j.conditions.construction, .options = j.conditions.options, .chosen = try a.dupe(skl.GeomId, j.conditions.chosen), .points = try a.dupe(skl.GeomId, j.conditions.points) };
-    const done = if (j.tool.make(&m, j.given)) copies.after(&m, j.conditions.copies) else |err| err;
+    var given = j.given;
+    m.about = if (j.n > 0 and !j.tool.held and !j.tool.only_chooses) tools.guides.of(m.sketch, j.tool, given[0]) else null;
+    const done = made: {
+        if (m.about) |u| if (u.centred) {
+            given[0].at = u.frame.c;
+            given[0].on = .{ .point = .{ .geom = u.line, .role = .start } };
+            given[0].kept.on = true;
+            if (j.tool.centred.?(&u.frame, &given, &m.options)) |why| break :made m.refuse(why);
+            if (j.n < tools.most) j.tool.stand(&given, j.n - 1);
+        };
+        break :made if (j.tool.make(&m, given)) copies.after(&m, j.conditions.copies) else |err| err;
+    };
     done catch |err| switch (err) {
         error.Refused => out.refused = m.why,
         else => |e| return e,

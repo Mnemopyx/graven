@@ -99,3 +99,7 @@
 "color names" = "colour names"
 "Gray" = "Grey"
 "Sliced by {s} in {d:.1} s, but {s} prints with fewer filaments than there are colors: {d} of them will be printed in the first. " = "Sliced by {s} in {d:.1} s, but {s} prints with fewer filaments than there are colours: {d} of them will be printed in the first. "
+"Symmetry guide: a center and sections round it; what you start inside it is repeated in every section as you draw" = "Symmetry guide: a centre and sections round it; what you start inside it is repeated in every section as you draw"
+"Symmetry guide: click its center, then how far out it reaches; what you start inside it is repeated in every section, and a shape about its center is held to the symmetry. Its sections and mirror are in Properties" = "Symmetry guide: click its centre, then how far out it reaches; what you start inside it is repeated in every section, and a shape about its centre is held to the symmetry. Its sections and mirror are in Properties"
+"Short radius: from its center to the middle of a side; only where drawing is picked up, nothing drawn changes" = "Short radius: from its centre to the middle of a side; only where drawing is picked up, nothing drawn changes"
+"No longer fit: shapes about the center that no longer repeat as the guide now asks, in red; change them or the guide" = "No longer fit: shapes about the centre that no longer repeat as the guide now asks, in red; change them or the guide"

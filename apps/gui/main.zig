@@ -118,6 +118,7 @@ const canvas_tracks = @import("canvas/tracks.zig");
 const flow_view = @import("flow/root.zig");
 const sketch_session = @import("sketch/session.zig");
 const sketch_run = @import("sketch/run.zig");
+const sketch_guides = @import("sketch/guides.zig");
 const canvas_run = @import("canvas/run.zig");
 const sketch_ribbon = @import("sketch/ribbon.zig");
 const sketch_pulldowns = @import("sketch/pulldowns.zig");
@@ -11282,6 +11283,21 @@ const handlers_sketch = [_]ButtonHandler{
             sketch_ink.sk_ink_tool = .none;
         }
     }.f),
+    handler("guide.unlink", struct {
+        fn f(_: i32) void {
+            const it = sketch_session.skItem() orelse return;
+            const g = sketch_guides.selected(it.sketch) orelse return;
+            if (sketch_session.skEdit(.{ .unlink = g }) != null) sketch_session.tellKept("Unlinked: this copy is ordinary geometry now. ");
+        }
+    }.f),
+    handler("guide.choose", struct {
+        fn f(_: i32) void {
+            const it = sketch_session.skItem() orelse return;
+            const g = sketch_guides.selected(it.sketch) orelse return;
+            const y = skl.guide.ofDrawing(it.sketch, g) orelse return;
+            sketch_guides.choose(y.guide.?);
+        }
+    }.f),
     handler("as-you-draw.use-selected", struct {
         fn f(_: i32) void {
             if (!sketch_tools.skAsDrawnTake()) sketch_session.tellKept("Select one line (for the axis) or one point (for the centre) first. ");
@@ -13278,6 +13294,7 @@ pub fn objectProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
         .library => "Library object",
         .external => "External geometry",
         .symmetry => "Symmetry: linked copies",
+        .guide => "Symmetry guide",
         .offset => "Offset: linked parallels",
     };
     propText(asElement("object.kind"), "{s}", .{kind_name}, 9700);

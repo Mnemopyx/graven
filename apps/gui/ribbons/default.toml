@@ -83,7 +83,7 @@ sketch = [
     "sketch.palette.polyline", "sketch.palette.arc", "sketch.palette.circle",
     "sketch.palette.polygon", "sketch.palette.array",
     "sketch.palette.dial", "sketch.palette.round-rect", "sketch.palette.slot",
-    "sketch.palette.fillet", "sketch.palette.modify", "sketch.palette.copy", "sketch.palette.as-you-draw",
+    "sketch.palette.fillet", "sketch.palette.modify", "sketch.palette.copy", "sketch.palette.guide", "sketch.palette.as-you-draw",
     "sketch.palette.text", "|",
     "sketch.constrain.coincident", "sketch.constrain.horizontal",
     "sketch.constrain.vertical", "sketch.constrain.on-object",
@@ -256,6 +256,10 @@ state = "sketch.geometry"
 drop = "sketch_tool"
 
 [tile."sketch.palette.copy"]
+state = "sketch.geometry"
+drop = "sketch_tool"
+
+[tile."sketch.palette.guide"]
 state = "sketch.geometry"
 drop = "sketch_tool"
 

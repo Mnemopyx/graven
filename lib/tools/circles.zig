@@ -19,6 +19,12 @@ pub const centre: tools.Tool = .{
     .stand = tools.standHere,
     .make = makeCentre,
     .after = .stay,
+    // Round about its centre, whatever the symmetry.
+    .centred = struct {
+        fn f(_: *const skl.guide.Frame, _: *Answers, _: *const tools.Options) ?[]const u8 {
+            return null;
+        }
+    }.f,
     .example = &.{ .{ .at = .{ .x = 40, .y = 10 }, .on = .{ .point = .{ .geom = 3, .role = .end } } }, .{ .at = .{ .x = 47, .y = 12 } } },
 };
 

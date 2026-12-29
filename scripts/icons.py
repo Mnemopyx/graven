@@ -398,6 +398,18 @@ def tool_radial():
     return out + hot(cx, cy)
 
 
+def tool_guide():
+    """A guide for symmetric drawing: its square and sections dashed
+    (construction), a hole drawn in one and copied into the rest; its
+    centre and its size clicked (hot)."""
+    cx, cy, r = 12, 10.5, 8.5
+    corners = [(cx - r, cy - r), (cx + r, cy - r), (cx + r, cy + r), (cx - r, cy + r)]
+    out = construction(corners + corners[:1]) + construction([corners[0], corners[2]]) + construction([corners[1], corners[3]])
+    for k in range(4):
+        out += circle(*pt(cx, cy, 7.4, k * math.pi / 2 + math.pi / 4), 1.8, "result")
+    return out + hot(cx, cy) + hot(cx + r, cy)
+
+
 def tool_offset():
     """Offset: an outline already there, and its parallel round it, by
     where it goes (clicked: hot)."""
@@ -1303,6 +1315,7 @@ ICONS = {
     "tool-mirror": tool_mirror(),
     "tool-radial": tool_radial(),
     "tool-offset": tool_offset(),
+    "tool-guide": tool_guide(),
     "draw-mirror": draw_mirror(),
     "draw-radial": draw_radial(),
     "draw-offset": draw_offset(),

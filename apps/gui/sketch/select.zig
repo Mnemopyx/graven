@@ -464,7 +464,8 @@ pub fn skDeleteSelection() void {
         switch (p) {
             .constraint => |c| cons.append(doc.state.gpa, c) catch {},
             .curve => |g| geos.append(doc.state.gpa, g) catch {},
-            .point => |r| if (r.role == .point) geos.append(doc.state.gpa, r.geom) catch {},
+            // (A guide by either end of its line.)
+            .point => |r| if (r.role == .point or skl.guide.ofLine(it.sketch, r.geom) != null) geos.append(doc.state.gpa, r.geom) catch {},
             .piece => {},
             .crossing => {},
             .wire => |w| _ = sketch_session.skEdit(.{ .unwire = w }),

@@ -75,6 +75,7 @@ One small document for each thing Graven does, to look at and to test with (`GRA
 | `fillets.gnf` | Corners filleted with the constraints on them kept. |
 | `trim.gnf` | Lines, arcs and a circle that cross, to try Trim and Extend on. |
 | `symmetry.gnf` | A half outline beside an axis, and shapes to try Mirror, Radial and Offset on. |
+| `fan-grill.gnf` | An 80 mm fan grill drawn in a symmetry guide of four sections: one screw hole and one spoke repeated in each. |
 | `sketch-transforms.gnf` | A circle skewed and squashed with a line held tangent to it, and a turned rectangle. |
 | `sigils.gnf` | Each kind of constraint that has a mark, some sharing a point. |
 | `wires.gnf` | A curve, a circle and a path of lines and an arc, each divided evenly by marks. |

@@ -16,6 +16,13 @@ pub const centre: tools.Tool = .{
     .stand = standCentre,
     .make = makeCentre,
     .after = .stay,
+    .centred = struct {
+        fn f(g: *const skl.guide.Frame, c: *Answers, _: *const tools.Options) ?[]const u8 {
+            if (g.turns() > 2) return "An ellipse about this guide's center needs 1 or 2 sections. Begin it off the center to have it copied. ";
+            c[1].at = tools.guides.toMirror(g, c[1].at, 4);
+            return null;
+        }
+    }.f,
     .example = &.{ .{ .at = .{ .x = 40, .y = 10 }, .on = .{ .point = .{ .geom = 3, .role = .end } } }, .{ .at = .{ .x = 60, .y = 14 } }, .{ .at = .{ .x = 42, .y = 20 } } },
 };
 

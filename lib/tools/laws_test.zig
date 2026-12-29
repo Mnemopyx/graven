@@ -168,6 +168,47 @@ test "every tool: what was shown last is what is made, in one step, the same und
     };
 }
 
+// Begun inside, off the centre: made as ever, and what guides can copy is
+// in the other sections. About the centre: held to it, or refused in words.
+test "every tool, in a symmetry guide: one step, copied or held, undone whole" {
+    for (tools.all) |t| if (!t.held and !t.only_chooses) for ([_]bool{ false, true }) |centred| for ([_]tools.skl.guide.Spec{ .{ .sections = 4 }, .{ .sections = 6, .mirrored = true }, .{ .rotary = false, .mirrored = true } }) |spec| {
+        if (centred and t.centred == null) continue;
+        errdefer std.debug.print("tool: {s}, centred {}, {any}\n", .{ t.name, centred, spec });
+        var b: Bench = undefined;
+        try b.init();
+        defer b.deinit();
+        const first = t.example[0].at;
+        const c: tools.Point = if (centred) first else .{ .x = first.x - 37, .y = first.y - 23 };
+        _ = try b.h.do(&b.m, .editSketch, .{ 0, .{ .guide = .{ .c = c, .to = .{ .x = c.x + 300, .y = c.y }, .spec = spec } } });
+        const before = try b.saved();
+        defer testing.allocator.free(before);
+        const steps = b.h.stepCount();
+        try b.play(t, t.example.len);
+        switch ((try b.settle()).?) {
+            .refused => |why| {
+                try testing.expect(centred and why.len > 0);
+                continue;
+            },
+            .made => {},
+        }
+        try testing.expectEqual(steps + 1, b.h.stepCount());
+        const s = &b.m.sketches.items[0].sketch;
+        const y = for (s.symmetries.items) |*y| {
+            if (y.guide != null and !y.removed) break y;
+        } else return error.TestUnexpectedResult;
+        const f = tools.skl.guide.frame(s, y).?;
+        try testing.expectApproxEqAbs(c.x, f.c.x, 1e-9);
+        try testing.expectApproxEqAbs(300, f.r, 1e-9);
+        for (y.whole.items) |g| try testing.expect(!tools.skl.guide.misfit(s, y, g));
+        if (centred) try testing.expect(y.whole.items.len > 0);
+        try testing.expect(y.members.items.len == 0 or y.images.items.len > 0);
+        try testing.expect(try b.h.undo(&b.m));
+        const undone = try b.saved();
+        defer testing.allocator.free(undone);
+        try testing.expectEqualSlices(u8, before, undone);
+    };
+}
+
 test "every tool: an answer that will not do changes nothing, says why, and is asked again" {
     for (tools.all) |t| {
         const q = t.next(&.{}, &.{}).?;

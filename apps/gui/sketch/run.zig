@@ -448,6 +448,16 @@ pub fn asked() ?tools.Kind {
     return (s.question() orelse return null).kind;
 }
 
+/// Whether the box being drawn is held square, about a guide's centre.
+pub fn squared() bool {
+    const s = if (made) |*x| x else return false;
+    const t = s.run.tool orelse return false;
+    if (s.making or s.run.n == 0) return false;
+    const it = sketch_session.skItem() orelse return false;
+    const u = tools.guides.of(it.sketch, t, s.run.given[0]) orelse return false;
+    return u.centred and !tools.guides.oblongs(&u.frame);
+}
+
 /// The question the next click answers: of the run after, when one is being
 /// made, its first.
 pub fn asking() ?tools.Question {
@@ -646,7 +656,10 @@ fn give(x: *const tools.Made) void {
     if (x.tool.unchoose) doc.sk_sel.clearRetainingCapacity();
     sketch_session.skSayWhatGave();
     if (x.choose) |g| if (sketch_session.skItem()) |it| if (g < it.sketch.geometry.items.len) {
-        if (skl.composite.objectOf(it.sketch, g)) |o| sketch_select.skSelectObject(it.sketch, o, false, null);
+        if (skl.composite.objectOf(it.sketch, g)) |o| sketch_select.skSelectObject(it.sketch, o, false, null) else if (skl.guide.ofLine(it.sketch, g) != null) {
+            doc.sk_sel.clearRetainingCapacity();
+            doc.sk_sel.append(doc.state.gpa, .{ .curve = g }) catch {};
+        }
         // The next area clicked with Ctrl joins it.
         if (it.sketch.geometry.items[g].kind == .tessellation) sketch_ink.sk_area_tess = g;
     };

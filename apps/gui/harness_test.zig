@@ -2813,6 +2813,147 @@ test "sketch tools of the kit: accepting what is offered places it, and every to
     };
 }
 
+test "a guide for symmetric drawing: an 80 mm fan grill drawn in it, turned, unlinked, given other sections, deleted" {
+    var r = try Run.start(@src());
+    defer r.stop();
+    try r.key(.m, .none);
+    try r.key(.c, .none);
+    try r.frames(2);
+    try r.run("file.new-drawing");
+    try r.frames(4);
+    const S = struct {
+        fn at(x: f64, y: f64) dvui.Point.Physical {
+            return api.toScreen(.{ .x = x, .y = y }).?;
+        }
+        const Sk = @TypeOf(api.model().sketches.items[0].sketch);
+        fn sk() *const Sk {
+            return &api.model().sketches.items[0].sketch;
+        }
+        /// Circles whose radius is near `rad`.
+        fn circles(rad: f64) usize {
+            var n: usize = 0;
+            for (sk().geometry.items) |g| if (!g.removed and g.kind == .circle and @abs(sk().vars.items[g.kind.circle.r] - rad) < 0.6) {
+                n += 1;
+            };
+            return n;
+        }
+    };
+    // Its center on the origin, its size typed after.
+    try r.key(.g, .none);
+    try r.key(.g, .none);
+    try std.testing.expectEqualStrings("guide", api.sketchToolName());
+    _ = try dvui.currentWindow().addEventMouseMotion(.{ .pt = S.at(0, 0) });
+    try r.frames(3);
+    try r.key(.c, .none);
+    try std.testing.expectEqual(1, api.toolClicks());
+    try r.clickAt(S.at(38, 0.4));
+    try r.frames(3);
+    try std.testing.expectEqual(1, S.sk().symmetries.items.len);
+    try r.field("guide.radius", "40");
+    try r.frames(2);
+    // The round-rect about it is square, whatever the pointer does.
+    api.chooseTool("round_rect_centre");
+    try r.clickAt(S.at(0, 0));
+    try r.clickAt(S.at(40, 33));
+    try r.clickAt(S.at(35.5, 35.5));
+    try r.frames(3);
+    try r.field("object.parameter.r", "4.25");
+    try r.frames(2);
+    const y = &S.sk().symmetries.items[0];
+    try std.testing.expectEqual(8, y.whole.items.len);
+    try std.testing.expectEqual(0, y.images.items.len);
+    // A hole on a corner's center: four.
+    api.chooseTool("circle");
+    _ = try dvui.currentWindow().addEventMouseMotion(.{ .pt = S.at(35.75, 35.75) });
+    try r.frames(3);
+    try r.key(.c, .none);
+    try std.testing.expectEqual(1, api.toolClicks());
+    try r.clickAt(S.at(35.75, 30));
+    try r.frames(3);
+    while (api.toolOn()) try r.key(.escape, .none);
+    const hole: u32 = for (S.sk().geometry.items, 0..) |g, i| {
+        if (g.kind == .circle) break @intCast(i);
+    } else return error.TestUnexpectedResult;
+    _ = try api.act(.editSketch, .{ 0, .{ .constrain = .{ .kind = .{ .radius = .{ .g = hole, .value = 2.15 } } } } });
+    try r.frames(3);
+    try std.testing.expectEqual(4, S.circles(2.15));
+    api.chooseTool("circle");
+    // Rings about its center are not copied; a spoke is.
+    for ([_]f64{ 10, 19, 28, 37 }) |ring| {
+        try r.clickAt(S.at(0, 0));
+        try r.clickAt(S.at(-ring, 0));
+        try r.frames(3);
+        // (Where it was clicked snaps.)
+        const g: u32 = @intCast(for (0..S.sk().geometry.items.len) |k| {
+            const i = S.sk().geometry.items.len - 1 - k;
+            if (S.sk().geometry.items[i].kind == .circle) break i;
+        } else return error.TestUnexpectedResult);
+        _ = try api.act(.editSketch, .{ 0, .{ .constrain = .{ .kind = .{ .radius = .{ .g = g, .value = ring } } } } });
+        _ = try api.act(.editSketch, .{ 0, .{ .unconstrain = @intCast(S.sk().constraints.items.len - 1) } });
+        try std.testing.expectEqual(1, S.circles(ring));
+    }
+    api.chooseTool("segment");
+    for ([_]f64{ 10, 37 }, 0..) |to, n| {
+        _ = try dvui.currentWindow().addEventMouseMotion(.{ .pt = S.at(0, to) });
+        try r.frames(3);
+        try r.key(.o, .none);
+        if (api.toolClicks() == n) try r.clickAt(S.at(0, to));
+    }
+    try r.frames(3);
+    try std.testing.expectEqual(6, S.sk().symmetries.items[0].images.items.len);
+    while (api.toolOn()) try r.key(.escape, .none);
+    try std.testing.expect(api.saveNow("/tmp/graven-gui-test/fan-grill.gnf"));
+    try r.frames(6);
+    // Turned by its end, all of it goes, with nothing in conflict.
+    const line = S.sk().symmetries.items[0].guide.?;
+    try r.clickAt(S.at(-60, -50));
+    try r.drag(S.at(40, 0), S.at(35, 18));
+    try r.frames(4);
+    const f = layout.model.sketch_.guide.frame(S.sk(), &S.sk().symmetries.items[0]).?;
+    try std.testing.expect(f.dir > 0.3 and f.dir < 0.7);
+    {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        const an = try @constCast(S.sk()).analyse(std.testing.allocator, arena.allocator());
+        try std.testing.expectEqual(0, an.conflicting.len);
+    }
+    try r.run("edit.undo");
+    // One copy let go; the rest stay.
+    try r.clickAt(S.at(-35.75, 33.6));
+    try r.press("guide.unlink");
+    try r.frames(2);
+    try std.testing.expectEqual(5, S.sk().symmetries.items[0].images.items.len);
+    try std.testing.expectEqual(4, S.circles(2.15));
+    try r.press("guide.choose");
+    try r.frames(2);
+    // Six sections: the square doesn't fit.
+    try r.field("guide.sections", "6");
+    try r.frames(2);
+    try std.testing.expect(layout.model.sketch_.guide.misfit(S.sk(), &S.sk().symmetries.items[0], S.sk().symmetries.items[0].whole.items[0]));
+    try r.run("edit.undo");
+    // Off, what is drawn is drawn once.
+    try r.clickAt(S.at(-35.75, -33.6));
+    try r.press("guide.choose");
+    try r.frames(2);
+    try r.press("guide.on");
+    try r.frames(2);
+    const copies = S.sk().symmetries.items[0].images.items.len;
+    const drawn = S.sk().geometry.items.len;
+    api.chooseTool("circle");
+    try r.clickAt(S.at(20, 10));
+    try r.clickAt(S.at(30, 10));
+    try r.frames(6);
+    while (api.toolOn()) try r.key(.escape, .none);
+    try std.testing.expect(S.sk().geometry.items.len > drawn);
+    try std.testing.expectEqual(copies, S.sk().symmetries.items[0].images.items.len);
+    // Deleted, its drawing stays.
+    try r.clickAt(S.at(40, 0));
+    try r.key(.delete, .none);
+    try r.frames(3);
+    try std.testing.expect(S.sk().geometry.items[line].removed);
+    try std.testing.expectEqual(4, S.circles(2.15));
+}
+
 test "geometry tools under G: the keys choose, a digit the variant, the next key is the tool's; Escape leaves" {
     var r = try Run.start(@src());
     defer r.stop();

@@ -176,6 +176,7 @@ pub const GIcon = enum {
     tool_extend,
     tool_mirror,
     tool_radial,
+    tool_guide,
     tool_offset,
     draw_mirror,
     draw_radial,
