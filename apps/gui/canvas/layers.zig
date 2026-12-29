@@ -128,39 +128,6 @@ const canvas_view = @import("view.zig");
 // layers' objects cannot be picked. New panels and images go on the active
 // layer: the last one chosen in the space, else its base layer.
 
-/// A space's layers, top first, for its properties: each one shown or
-/// hidden, locked or not, and opened by its name; then Add layer.
-pub fn layersList(space: usize) void {
-    const saved_group = app.pushGroup("layers");
-    defer app.popGroup(saved_group);
-    app.checkLayersList(space);
-    app.heading("{s}", .{"Layers"}, 700);
-    const sp = doc.state.model.spaces.items[space].*;
-    const n = sp.layers.items.len;
-    for (0..n) |k| {
-        const li = n - 1 - k;
-        const l = sp.layers.items[li];
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = li });
-        defer row.deinit();
-        const look = doc.state.model.layerLook(space, li);
-        var vis = look.visible;
-        if (app.tcheckbox(@src(), &vis, null, .{ .id_extra = li })) {
-            var nl = look;
-            nl.visible = vis;
-            app.act(.setLayer, .{ space, li, doc.state.model.nameOf(l), nl }) catch {};
-        }
-        var flagged = false;
-        for (doc.state.layer_issues) |iss| {
-            if (iss.space == space and iss.layer == li) flagged = true;
-        }
-        var buf: [96]u8 = undefined;
-        const active = l.id == newObjectLayer();
-        const text = std.fmt.bufPrint(&buf, "{s}{s}{s}{s}", .{ doc.state.model.nameOf(l), if (look.locked) ui_labels.get("layers.locked-mark") else "", if (active) ui_labels.get("layers.new-objects-mark") else "", if (flagged) ui_labels.get("layers.flagged-mark") else "" }) catch doc.state.model.nameOf(l);
-        app.keyButtonText(@src(), text, @intCast(li), .{ .id_extra = li, .expand = .horizontal, .color_text = if (flagged) .{ .color = canvas_colours.now.problem } else null });
-    }
-    app.keyButton(@src(), "add-layer", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
-}
-
 /// A layer's properties: shown, locked, opacity, blend, output, its place
 /// in the stack, and its flags.
 pub fn layerProperties(space: usize, li: usize) !void {
@@ -367,6 +334,7 @@ pub fn layersPalette() void {
     }
     if (removed) |r| if (before) |b| moveInStack(space, entries, r, b);
     app.keyButton(@src(), "add-layer", 0, .{ .expand = .horizontal, .margin = .{ .y = 6 }, .tag = app.uniqueTag("layers-palette.add-layer") });
+    app.checkLayersList(space);
 }
 
 /// The entry shown at row `r` (top first) of `entries`, dropped before row
@@ -457,25 +425,6 @@ pub const handlers = [_]app.ButtonHandler{
                 return;
             };
             doc.state.context = .{ .space = l.space };
-        }
-    }.f),
-    // A space's layers.
-    app.handler("layers.*", struct {
-        fn f(arg: i32) void {
-            const space = app.contextSpace();
-            const li: usize = @intCast(arg);
-            if (li >= doc.state.model.spaces.items[space].layers.items.len) return;
-            doc.state.context = .{ .layer = .{ .space = space, .index = li } };
-            doc.active_layer = doc.state.model.spaces.items[space].layers.items[li].id;
-        }
-    }.f),
-    app.handler("layers.add-layer", struct {
-        fn f(_: i32) void {
-            const space = app.contextSpace();
-            var buf: [32]u8 = undefined;
-            const li = app.act(.addLayer, .{ space, doc.state.model.nextLayerName(space, &buf) }) catch return;
-            doc.state.context = .{ .layer = .{ .space = space, .index = li } };
-            doc.active_layer = doc.state.model.spaces.items[space].layers.items[li].id;
         }
     }.f),
 };

@@ -725,6 +725,8 @@ fn tracksMenu() void {
     var items: [track_names.len]sketch_ribbon.StripItem = undefined;
     for (track_names, 0..) |n, i| items[i] = .{ .tag = app.listTag("ribbon.tracks", n), .icon = trackIcon(i), .tip = n, .arg = @intCast(i), .on = doc.state.tool == .add_tracks and trackVariant() == i };
     sketch_ribbon.variantStrip(&items);
+    // One that closes on itself goes round the panel chosen.
+    if (doc.state.context == .panel) app.actionButton(@src(), "panel.add-closed-track", null, 0, .{ .expand = .horizontal, .margin = .all(4) });
 }
 
 /// The content layout tool's variant now (its kind and direction), in

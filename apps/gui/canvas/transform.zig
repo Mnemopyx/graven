@@ -188,6 +188,18 @@ pub fn xfTarget() ?kit.Held {
     return .{ .xf = g.xf, .pivot = .{ .x = p.x + it.at.x, .y = p.y + it.at.y }, .axes = kit.axesOf(g.xf.rotate) };
 }
 
+/// What the transform's values were opened for: the context, and the
+/// sketch's object in it.
+var opened: struct { context: ?app.Context = null, which: i32 = 0 } = .{};
+
+fn shownFor(which: i32) bool {
+    return opened.which == which and std.meta.eql(opened.context, @as(?app.Context, doc.state.context));
+}
+
+pub fn openValues(which: i32) void {
+    opened = .{ .context = doc.state.context, .which = which };
+}
+
 /// An object's transform (the owner, 2026-11-29): rotate, skew and scale
 /// about its object origin, the same fields for every kind of object. Its
 /// geometry is kept as made; these numbers are all that change. Returns
@@ -197,6 +209,12 @@ pub fn transformProps(xf: geom.Transform, n: usize, which: i32, pivot_chosen: bo
     defer app.popGroup(saved_group);
     var out = xf;
     var changed = false;
+    // Neither turned, leaned nor scaled: one line, opened by a press, until
+    // something else is chosen (Mnemopyx, 2026-12-29: on trial).
+    if (xf.isIdentity() and !pivot_chosen and !shownFor(which)) {
+        app.keyButton(@src(), "show", which, .{ .expand = .horizontal, .margin = .{ .y = 4 }, .id_extra = n + 8 });
+        return null;
+    }
     const deg = 180.0 / std.math.pi;
     const angles = [_]struct { label: []const u8, v: *f64, lim: f64 }{
         .{ .label = "Rotate, °", .v = &out.rotate, .lim = 360 },

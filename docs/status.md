@@ -2092,3 +2092,19 @@ Mnemopyx: "Values and hotkeys displayed near the pointer are those things that a
 - The list of a key choice's next keys (K …) stands in the same corner, in its place.
 - After 1.0: it can be moved (Mnemopyx: "This becomes moveable at some point. Not for 1.0.").
 - Not on it yet: the ink tools (strokes, fills), the canvas's own choices (an array's columns and rows, a layout's), which are still in the ribbon's drops.
+
+## What Properties holds: a trial on the canvas and panels (2026-12-29)
+
+Mnemopyx: "I'm still struggling with the properties pane being a dumping ground for values that don't fit elsewhere." The rule on trial ("Not sure, but it's better than what we have now"): **a value is in Properties only if it is saved as part of the thing selected, so that a copy of it would carry it.** The rest goes where it belongs:
+
+| What | Where |
+|---|---|
+| counts of what a thing holds (tracks, panels, groups, cutouts) | the Browser, which lists them |
+| the canvas's and a frame's layers, and the checks' results | the ribbon's Layers panel |
+| the interface's language | Settings, General |
+| Add closed track | the ribbon's Tracks drop, and a panel's pop-up menu in the Browser |
+| Place an inset in ... | a canvas's, frame's or sketch's pop-up menu in the Browser |
+| Back to a shape, Make a panel | "Made as", a choice, as it is a saved value |
+| a transform that is none | one line, "Transform: none", which opens its values |
+
+The transform line is for every kind of object; the rest of Properties (tracks, tiles, sketches, plans) waits for Mnemopyx's word on this much.

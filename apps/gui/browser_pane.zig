@@ -11,6 +11,7 @@ const keymap = @import("keymap.zig");
 const kact = keymap.act;
 const kmode = keymap.mode;
 const ui_labels = @import("labels.zig");
+const canvas_insets = @import("canvas/insets.zig");
 const sheet_view = @import("sheet/root.zig");
 const Parent = layout.model.Parent;
 const constrain = layout.constrain;
@@ -722,7 +723,7 @@ fn treeNodeSalted(ctx: app.Context, text: []const u8, depth: usize, has_children
     // A right click (or a touch held) on a row with a pop-up: the row
     // chosen and its verbs offered (Mnemopyx, 15 Dec: the object-oriented
     // way to act on the selection, never the only way).
-    if (menuItems(ctx).len > 0) {
+    if (menuItems(ctx).len > 0 or hasHosts(ctx)) {
         const rr = row.data().borderRectScale().r;
         for (dvui.events()) |*e| {
             if (e.evt != .mouse or e.handled) continue;
@@ -781,16 +782,22 @@ fn treeNodeSalted(ctx: app.Context, text: []const u8, depth: usize, has_children
 /// (which closes a pop-up it lands outside of).
 var menu_at: ?struct { ctx: app.Context, p: dvui.Point.Natural, fresh: bool = true } = null;
 
-const MenuItem = struct { id: []const u8, action: keymap.ActionId, sep: bool = false };
+/// `button`: the registry button it presses, where it is no action of a key.
+const MenuItem = struct { id: []const u8, action: ?keymap.ActionId = null, button: []const u8 = "", sep: bool = false };
 
 /// The pop-up's items for a row: each an action the ribbon (or a key)
 /// reaches too.
 fn menuItems(ctx: app.Context) []const MenuItem {
     return switch (ctx) {
         .flow => &flow_menu,
+        .panel => &panel_menu,
         else => &.{},
     };
 }
+
+const panel_menu = [_]MenuItem{
+    .{ .id = "browser.menu.add-closed-track", .button = "panel.add-closed-track" },
+};
 
 const flow_menu = [_]MenuItem{
     .{ .id = "browser.menu.open-flow-workspace", .action = kact("flow.open") },
@@ -798,6 +805,31 @@ const flow_menu = [_]MenuItem{
     .{ .id = "browser.menu.make-independent", .action = kact("flow.make-independent") },
     .{ .id = "browser.menu.remove-flow", .action = kact("flow.remove"), .sep = true },
 };
+
+/// Whether an inset of space `ctx` can stand somewhere.
+fn hasHosts(ctx: app.Context) bool {
+    const of = switch (ctx) {
+        .space => |si| si,
+        else => return false,
+    };
+    for (0..doc.state.model.spaces.items.len) |host| if (canvas_insets.canStandIn(of, host)) return true;
+    return false;
+}
+
+/// A space's own items: an inset of it placed in each other that can hold it.
+fn insetItems(space: usize, fm: anytype) void {
+    for (0..doc.state.model.spaces.items.len) |host| {
+        if (!canvas_insets.canStandIn(space, host)) continue;
+        const tag = app.uniqueTag(if (host == 0) "inset.place-in.canvas" else "inset.place-in.frame");
+        var mi = dvui.menuItem(@src(), .{}, .{ .expand = .horizontal, .id_extra = host, .tag = tag });
+        defer mi.deinit();
+        dvui.labelNoFmt(@src(), canvas_insets.placeInLabel(host), .{}, mi.style().strip().override(.{ .label = .{ .for_id = mi.data().id }, .expand = .horizontal }));
+        if (mi.activeRect() == null and !app.pressedByScript(tag)) continue;
+        doc.state.context = .{ .space = space };
+        app.pushButtonEvent("inset.place-in.*", @intCast(host));
+        fm.close();
+    }
+}
 
 /// Whether item `it` applies to the row's object now (an item that
 /// cannot is left out, as its ribbon tile is faint).
@@ -835,6 +867,7 @@ fn rowMenu() void {
     const saved = app.pushGroup("browser.menu");
     defer app.popGroup(saved);
     const ink = dvui.themeGet().color(.window, .text);
+    if (at.ctx == .space) insetItems(at.ctx.space, fm);
     for (menuItems(at.ctx), 0..) |it, i| {
         if (!menuApplies(at.ctx, it)) continue;
         if (it.sep and i > 0) _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = i });
@@ -846,14 +879,15 @@ fn rowMenu() void {
         defer row.deinit();
         const base = mi.style().strip().override(.{ .label = .{ .for_id = mi.data().id } });
         dvui.labelNoFmt(@src(), ui_labels.of(it.id) orelse it.id, .{}, base.override(.{ .expand = .horizontal }));
-        const a = it.action;
         var kb: [48]u8 = undefined;
-        if (keymap.shortcut(&kb, kmode("global"), a, 0)) |sc| {
+        if (if (it.action) |a| keymap.shortcut(&kb, kmode("global"), a, 0) else null) |sc| {
             dvui.labelNoFmt(@src(), sc, .{}, mi.style().strip().override(.{ .padding = .{ .x = 28, .y = 0, .w = 0, .h = 0 }, .color_text = .{ .color = ink.opacity(0.55) } }));
         }
         if (chosen) {
             doc.state.context = at.ctx;
-            _ = app.runButtonAction(.{ .action = a, .arg = 0 });
+            if (it.action) |a| {
+                _ = app.runButtonAction(.{ .action = a, .arg = 0 });
+            } else app.pushButtonEvent(it.button, 0);
             fm.close();
         }
     }

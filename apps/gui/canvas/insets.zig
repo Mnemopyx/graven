@@ -294,22 +294,16 @@ pub fn insetProperties(host: usize, index: usize) !void {
     app.keyButton(@src(), "remove-inset", 0, .{ .expand = .horizontal });
 }
 
-/// Buttons placing a view of space `space` in each other space it may
-/// show in (one that would show itself is left out).
-pub fn placeInsetButtons(space: usize) void {
-    const saved_group = app.pushGroup("inset.place-in");
-    defer app.popGroup(saved_group);
-    var any = false;
-    for (doc.state.model.spaces.items, 0..) |sp, host| {
-        if (doc.state.model.viewWouldCycle(host, space)) continue;
-        if (!any) {
-            words.text(@src(), "Insets of it", .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .y = 8 } });
-            any = true;
-        }
-        var buf: [96]u8 = undefined;
-        const text = if (host == 0) ui_labels.get("inset.place-in.canvas") else ui_labels.fill(&buf, ui_labels.get("inset.place-in.frame"), .{doc.state.model.nameOf(sp)});
-        app.keyButtonText(@src(), text, @intCast(host), .{ .expand = .horizontal, .id_extra = host, .tag = app.uniqueTag(if (host == 0) "inset.place-in.canvas" else "inset.place-in.frame") });
-    }
+/// Whether an inset of `space` can stand in `host`: "Place an inset in …",
+/// in the pop-up menu of its Browser row.
+pub fn canStandIn(space: usize, host: usize) bool {
+    return space < doc.state.model.spaces.items.len and !doc.state.model.viewWouldCycle(host, space);
+}
+
+/// That menu item's words.
+pub fn placeInLabel(host: usize) []const u8 {
+    if (host == 0) return ui_labels.get("inset.place-in.canvas");
+    return std.fmt.allocPrint(dvui.currentWindow().arena(), "{s}", .{ui_labels.fill(dvui.currentWindow().arena().alloc(u8, 128) catch return "", ui_labels.get("inset.place-in.frame"), .{doc.state.model.nameOf(doc.state.model.spaces.items[host])})}) catch "";
 }
 
 /// Places a view of `source` in `host` at 1:1, just right of what the host

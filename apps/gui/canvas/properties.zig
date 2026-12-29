@@ -114,31 +114,24 @@ const canvas_insets = @import("insets.zig");
 const app = @import("../main.zig");
 const canvas_figures = @import("figures.zig");
 
-/// A frame's properties: its name, its boundary (fitted to what it holds),
-/// and what it holds.
+/// A frame's properties: its name and its boundary (fitted to what it
+/// holds). Here as everywhere in Properties, only what is saved as part of
+/// the thing itself (docs/status.md, "What Properties holds").
 pub fn frameProperties(space: usize) !void {
     const saved_group = app.pushGroup("frame");
     defer app.popGroup(saved_group);
     const sp = doc.state.model.spaces.items[space].*;
     app.propText("Name", "{s}", .{doc.state.model.nameOf(sp)}, 1);
     if (sp.bound) |b| app.propText("Boundary", "{d:.1} × {d:.1} mm", .{ b.width(), b.height() }, 2) else app.propText("Boundary", "{s}", .{"none yet"}, 2);
-    app.propText("Groups", "{d}", .{sp.groups.items.len}, 3);
-    var panels: usize = 0;
-    for (doc.state.model.panels.items) |p| {
-        if (layout.model.refId(p.space) == app.spaceId(space)) panels += 1;
-    }
-    app.propText("Panels", "{d}", .{panels}, 4);
     app.keyButton(@src(), "fit-frame-to-its-contents", 0, .{ .margin = .{ .y = 8 } });
-    canvas_layers.layersList(space);
-    canvas_insets.placeInsetButtons(space);
 }
 
 /// The canvas's properties: its units (a conversion: nothing moves), and
-/// what it holds.
+/// its legends' font.
 pub fn canvasProperties() !void {
     const saved_group = app.pushGroup("canvas");
     defer app.popGroup(saved_group);
-    const sp = doc.state.model.spaces.items[doc.state.model.canvasIndex() orelse return].*;
+    if (doc.state.model.canvasIndex() == null) return;
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 1 });
         defer row.deinit();
@@ -147,47 +140,7 @@ pub fn canvasProperties() !void {
         var choice: usize = @backingInt(doc.state.model.units);
         if (app.tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 1 })) app.actV(.setCanvasUnits, .{@fromBackingInt(@intCast(choice))});
     }
-    app.propText("Tracks", "{d}", .{sp.regions.items.len}, 3);
-    var on_canvas: usize = 0;
-    for (doc.state.model.panels.items) |p| {
-        if (layout.model.refId(p.space) == app.spaceId(0)) on_canvas += 1;
-    }
-    app.propText("Panels", "{d}", .{on_canvas}, 5);
-    {
-        var buf: [96]u8 = undefined;
-        var tb: [16]u8 = undefined;
-        const lang = if (app.languages.len > 0) app.languages[0].tag(&tb) else "not given";
-        {
-            // The interface's language (i18n.zig): the system's, or one
-            // chosen; switched at once.
-            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8 });
-            defer row.deinit();
-            app.propName("Language");
-            var names: [i18n.offered.len][]const u8 = undefined;
-            var choice: usize = 0;
-            const chosen = app.ui_lang_choice[0..app.ui_lang_choice_len];
-            for (i18n.offered, 0..) |o, i| {
-                names[i] = o.name;
-                if (std.ascii.eqlIgnoreCase(o.tag, chosen)) choice = i;
-            }
-            if (app.tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 8 })) app.chooseLanguage(i18n.offered[choice].tag);
-        }
-        if (app.ui_lang_choice_len == 0)
-            app.propText("In use", "{s}, the system's", .{app.ui_lang.tag}, 10)
-        else
-            app.propText("In use", "{s} (system: {s})", .{ app.ui_lang.tag, lang }, 10);
-        _ = &buf;
-        const from = switch (app.measurement_source) {
-            .config => "your settings",
-            .system => "the system",
-            .country => "your language's country",
-            .default => "no locale given",
-        };
-        app.propText("Measures", "{s}, from {s}", .{ @tagName(app.measurement), from }, 9);
-    }
     try app.propFont("Legend font", 7);
-    canvas_layers.layersList(0);
-    canvas_insets.placeInsetButtons(0);
 }
 
 /// Line art's properties: where it is, and how tracks under it flow.

@@ -2,6 +2,7 @@ const std = @import("std");
 const ribbon_pane = @import("../ribbon_pane.zig");
 const dvui = @import("dvui");
 const i18n = @import("../i18n.zig");
+const words = @import("../words.zig");
 const app = @import("../main.zig");
 const maturity = @import("../maturity.zig");
 const canvas_theme = @import("../canvas/theme.zig");
@@ -54,6 +55,22 @@ pub fn general() void {
         }
         controls.note("A new canvas, frame or sketch takes these units: its unit pop-ups start in them and what is made in it is measured in them (a pop-up then changes that space's own). A value keeps the unit it was typed in.", 3);
     }
+    // The interface's language: the system's, or one chosen; switched at
+    // once (in a canvas's Properties until 2026-12-29).
+    {
+        controls.heading("Language", 25);
+        var names: [i18n.offered.len][]const u8 = undefined;
+        var k: usize = 0;
+        for (i18n.offered, 0..) |o, j| {
+            names[j] = o.name;
+            if (std.ascii.eqlIgnoreCase(o.tag, app.ui_lang_choice[0..app.ui_lang_choice_len])) k = j;
+        }
+        var row = dvui.box(@src(), .{ .dir = controls.rowDir() }, .{ .expand = .horizontal, .id_extra = 26, .margin = .{ .y = 3 } });
+        defer row.deinit();
+        controls.rowName(app.asElement("settings.language"));
+        if (app.tdropdown(@src(), &names, .{ .choice = &k }, .{}, .{ .min_size_content = .{ .w = 220 }, .id_extra = 26 })) app.chooseLanguage(i18n.offered[k].tag);
+    }
+    controls.note(words.fmt("In use: {s}, with {s} measures.", .{ app.ui_lang.tag, @tagName(app.measurement) }), 27);
     // The length units the unit pop-ups offer (Mnemopyx, 2026-12-20). A
     // unit typed in a field is kept whether or not it is listed.
     {

@@ -104,7 +104,7 @@ fn hitTest(win: ?*dvui.backend.c.SDL_Window, area: [*c]const dvui.backend.c.SDL_
 }
 
 /// Marks a control on the title bar, so pressing it is not a window drag.
-fn frameHole(r: dvui.Rect.Physical) void {
+pub fn frameHole(r: dvui.Rect.Physical) void {
     if (frame_hole_count < frame_holes.len) {
         frame_holes[frame_hole_count] = r;
         frame_hole_count += 1;
@@ -464,7 +464,7 @@ fn menu() ?dvui.App.Result {
     if (app.tmenuE(@src(), "menu.tools", null, .{ .submenu = true }, .{})) |r| {
         var fw = menus.floatingMenu(@src(), .{ .from = r }, .{});
         defer fw.deinit();
-        if (menuAction("menu.tools.settings", false, "global", kact("settings.open"), 0, false)) m.close();
+        if (menuAction("menu.settings.open", false, "global", kact("settings.open"), 0, false)) m.close();
         if (menuAction("menu.tools.command-search", null, "global", kact("tools.command-search"), 0, false)) m.close();
         _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 6 });
         if (menuAction("menu.tools.developer-mode", maturity.on, "global", kact("tools.developer-mode"), 0, false)) m.close();

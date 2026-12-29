@@ -737,8 +737,10 @@ test "the checks run when asked (C), as result layers; a panel checked alone; cl
     try std.testing.expect(rep.count(.stroke, .fail) > 0);
     try std.testing.expect(rep.paths.len > 0);
     try std.testing.expectEqual(layout.check.Verdict.pass, rep.worst.get(.size));
-    // The result layers, in the canvas's Layers.
+    // The result layers, in the ribbon's Layers panel.
     try r.select("Canvas");
+    try r.press("ribbon.layers");
+    try r.frames(3);
     _ = try r.rectOf("checks.results.check-again");
     // Out of date once the document changes.
     try std.testing.expect(!api.checksOutOfDate());
@@ -751,6 +753,8 @@ test "the checks run when asked (C), as result layers; a panel checked alone; cl
     try std.testing.expectEqual(@as(usize, 1), api.checkedPanels().len);
     try std.testing.expect(!api.checksOutOfDate());
     try r.select("Canvas");
+    if (!std.mem.eql(u8, api.dropOpen(), "layers")) try r.press("ribbon.layers");
+    try r.frames(3);
     try r.press("checks.results.clear-results");
     try std.testing.expectEqual(@as(usize, 0), api.checkedPanels().len);
 }
@@ -4230,6 +4234,8 @@ test "turned: a panel and a group by Properties and by the Transform tool, picke
     const id = m.panels.items[pi].id;
     try r.frames(3);
     try r.select(m.nameOf(m.panels.items[pi]));
+    try r.press("transform.show");
+    try r.frames(2);
     try r.field("transform.rotate", "90");
     try r.frames(3);
     var b = m.shownBox(id).?;
@@ -4254,6 +4260,8 @@ test "turned: a panel and a group by Properties and by the Transform tool, picke
     try r.frames(3);
     try r.clickAt(at(30, 25));
     try std.testing.expectEqual(g, api.context().group);
+    try r.press("transform.show");
+    try r.frames(2);
     try r.field("transform.rotate", "90");
     try r.frames(3);
     b = m.shownBox(id).?;

@@ -100,7 +100,7 @@ const eq_edit = @import("eq_edit.zig");
 const style_props = @import("style_props.zig");
 const browser_pane = @import("browser_pane.zig");
 const ribbon_pane = @import("ribbon_pane.zig");
-const title_bar = @import("title_bar.zig");
+pub const title_bar = @import("title_bar.zig");
 const doc = @import("doc.zig");
 const writing = @import("writing.zig");
 const settings_work_folder = @import("settings/work_folder.zig");
@@ -8888,7 +8888,7 @@ fn checkCounts(space: usize, layer: CheckLayer) struct { n: usize, fails: usize 
     return .{ .n = n, .fails = fails };
 }
 
-/// The result layers in a space's Layers: each shown or hidden, with what
+/// The result layers in the Layers panel, below the stack: each shown or hidden, with what
 /// it holds; Check again, Clear.
 pub fn checkLayersList(space: usize) void {
     const saved_group = pushGroup("checks");
@@ -11722,6 +11722,11 @@ const handlers_sketch = [_]ButtonHandler{
             }
         }
     }.f),
+    handler("transform.show", struct {
+        fn f(arg: i32) void {
+            canvas_transform.openValues(arg);
+        }
+    }.f),
     handler("transform.reset", struct {
         fn f(arg: i32) void {
             if (sketch_session.skItem()) |it| {
@@ -12392,6 +12397,9 @@ const wrap_names = [_][]const u8{ "Not at all", "Round its bounds", "Round its o
 /// parameters (each change one step, its outline following), whether a
 /// process makes it (Promote to panel), and how the text and tiles round
 /// it flow round it.
+/// What a shape is made as: what it holds only, or a part its process makes.
+const made_as_names = [_][]const u8{ "Only a container", "A panel" };
+
 fn shapedContainerProperties(pi: usize) void {
     const saved_group = pushGroup("panel.shape");
     defer popGroup(saved_group);
@@ -12417,11 +12425,9 @@ fn shapedContainerProperties(pi: usize) void {
             if (@round(nv) != n) act(.setShapeParam, .{ pi, "sides", @round(nv) }) catch tell("A polygon has 3 to 64 sides. ");
         }
     }
-    propText(asElement("panel.shape.made-as"), "{s}", .{if (panel.part.on) "a panel: a part its process makes" else "a container only (not made)"}, 50);
-    if (panel.part.on)
-        actionButton(@src(), "panel.demote", null, 0, .{ .expand = .horizontal, .id_extra = 51 })
-    else
-        actionButton(@src(), "tool.promote-to-panel", null, 0, .{ .expand = .horizontal, .id_extra = 51 });
+    next_element = "panel.shape.made-as";
+    if (choiceRow(comptime elements.get("panel.shape.made-as").label, &made_as_names, @intFromBool(panel.part.on), 50)) |k|
+        pushButtonEvent(if (k == 1) "tool.promote-to-panel" else "panel.demote", 0);
     next_element = "panel.shape.wrap";
     if (choiceRow(comptime elements.get("panel.shape.wrap").label, &wrap_names, @backingInt(panel.wrap), 52)) |w| act(.setPanelWrap, .{ pi, @as(layout.model.Wrap, @fromBackingInt(@intCast(w))), panel.clearance }) catch {};
     if (panel.wrap != .none) if (canvas_grids.measureProp(asElement("panel.shape.clearance"), panel.clearance, 0, 1000, 53)) |v| {
@@ -12534,7 +12540,6 @@ fn properties() !void {
                 if (canvas_grids.measureProp(asElement("panel.width"), panel.w, 0.01, 100000, 3)) |v| actM(mergeKey(.{ "panel size", pi }), .setPanelSize, .{ pi, v, panel.h }) catch {};
                 if (canvas_grids.measureProp(asElement("panel.height"), panel.h, 0.01, 100000, 12)) |v| actM(mergeKey(.{ "panel size", pi }), .setPanelSize, .{ pi, panel.w, v }) catch {};
             } else if (panel.construction == null) propText("Size", "{d:.2} × {d:.2} mm", .{ panel.wMm(), panel.hMm() }, 3);
-            propText("Content layouts", "{d}", .{panel.content.regions.items.len}, 4);
             if (panel.content.regions.items.len > 0) {
                 // Its keys named in order: its tracks in turn, each flow's
                 // keys (one flow a row named as one).
@@ -12546,7 +12551,6 @@ fn properties() !void {
                 var lb: [64]u8 = undefined;
                 actionButton(@src(), "panel.name-tiles", std.fmt.bufPrint(&lb, "Name tiles in order: {s}1, {s}2 …", .{ prefix, prefix }) catch "Name tiles in order", 0, .{ .expand = .horizontal, .id_extra = 31 });
             }
-            actionButton(@src(), "panel.add-closed-track", null, 0, .{ .expand = .horizontal, .id_extra = 32 });
             canvas_transform.objectProps(panel.id, 9800);
             canvas_panels.panelFoldProps(pi);
             if (panel.sketch.obj() != null) sketch_properties.sketchPanelProperties(pi) else if (panel.construction != null) shapedContainerProperties(pi) else propText("Outline", "{s}", .{if (panel.edge) |e| e.prim.label() else "Rectangle"}, 8);
@@ -12555,11 +12559,6 @@ fn properties() !void {
             var holds = panel.content.holds;
             if (tcheckbox(@src(), &holds, comptime elements.get("panel.holds").label, .{ .tag = "panel.holds" }))
                 act(.setFaceHolds, .{ pi, holds }) catch tell("It holds line art, tiles or grids, which only a face can. ");
-            var cutouts: usize = 0;
-            for (panel.content.art.items) |pa| {
-                if (pa.cutout) cutouts += 1;
-            }
-            propText("Cutouts", "{d}", .{cutouts}, 9);
             try panelMargins(pi);
             if (canvas_panels.panelIssue(pi)) |i| {
                 if (i.off_sheet > 0) propText("Issue", "{d:.2} mm off the sheet", .{i.off_sheet}, 20);

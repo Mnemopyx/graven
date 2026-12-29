@@ -64,9 +64,10 @@ var query_len: usize = 0;
 const most = 12;
 
 /// How well `label` (or the action's name) matches `q`: 0 not at all;
-/// higher is better (the name starts with it, a word does, it is inside).
+/// higher is better (it is the name, the name starts with it, a word does, it is inside).
 fn score(c: Command, q: []const u8) u32 {
     const label = i18n.text(c.label);
+    if (std.ascii.eqlIgnoreCase(label, q)) return 5;
     if (std.ascii.startsWithIgnoreCase(label, q)) return 4;
     var it = std.mem.tokenizeAny(u8, label, " ,:·/()-");
     while (it.next()) |w| if (std.ascii.startsWithIgnoreCase(w, q)) return 3;
@@ -79,7 +80,7 @@ fn score(c: Command, q: []const u8) u32 {
 /// actions are declared among equals).
 fn matches(out: *[most]Command, q: []const u8) []const Command {
     var n: usize = 0;
-    var want: u32 = 4;
+    var want: u32 = 5;
     const on_screen = onScreen();
     while (want > 0) : (want -= 1) {
         for ([_][]const Command{ on_screen, list() }) |from| for (from) |c| {
@@ -134,6 +135,8 @@ pub fn field() void {
         .corners = .all(4),
     });
     defer te.deinit();
+    // A press on it is its own, not a drag of the window.
+    app.title_bar.frameHole(te.data().borderRectScale().r);
     if (focus_wanted) {
         focus_wanted = false;
         // (A prompt just put away had the keys: the main window takes them.)
