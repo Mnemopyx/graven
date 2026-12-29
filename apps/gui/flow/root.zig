@@ -30,7 +30,6 @@ pub const flowStyleProperties = styles.flowStyleProperties;
 pub const flowStyleSaveTemplate = styles.flowStyleSaveTemplate;
 pub const flowStyleUpdateAll = styles.flowStyleUpdateAll;
 pub const flowStyled = styles.flowStyled;
-pub const flowsProperties = props.flowsProperties;
 pub const galleyLineKey = view.galleyLineKey;
 pub const galleyProperties = props.galleyProperties;
 pub const galleyShown = view.galleyShown;

@@ -94,7 +94,6 @@
 "Export the 3D view as glTF (.glb, .gltf) or OBJ, in its colors" = "Export the 3D view as glTF (.glb, .gltf) or OBJ, in its colours"
 "That is not a color: #rrggbb. " = "That is not a colour: #rrggbb. "
 "That is not a color: a name, or #rrggbb. " = "That is not a colour: a name, or #rrggbb. "
-"color names" = "colour names"
 "Gray" = "Grey"
 "Sliced by {s} in {d:.1} s, but {s} prints with fewer filaments than there are colors: {d} of them will be printed in the first. " = "Sliced by {s} in {d:.1} s, but {s} prints with fewer filaments than there are colours: {d} of them will be printed in the first. "
 "Symmetry guide: a center and sections round it; what you start inside it is repeated in every section as you draw" = "Symmetry guide: a centre and sections round it; what you start inside it is repeated in every section as you draw"

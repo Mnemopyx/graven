@@ -35,6 +35,10 @@ pub fn ribbonContext() @TypeOf(doc.state.context) {
     };
 }
 
+/// The thing selected, while the ribbon is drawn with the view's own
+/// context in its place.
+pub var selected: @TypeOf(doc.state.context) = .file;
+
 /// The live ribbon made the active view's configuration, when the view
 /// changed (nothing when it did not). Whether the view has a ribbon.
 pub fn syncRibbon() bool {

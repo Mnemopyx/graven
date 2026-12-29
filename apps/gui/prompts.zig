@@ -168,7 +168,14 @@ pub fn line(src: std.builtin.SourceLocation, l: Line) union(Dialog.Answer) { ope
         app.propName(l.label);
         var te = dvui.textEntry(@src(), .{ .text_initial = l.initial }, .{ .expand = .horizontal, .id_extra = l.id_extra });
         defer te.deinit();
-        if (l.new.*) d.focus(te.data().id);
+        if (l.new.*) {
+            d.focus(te.data().id);
+            // What it starts with is chosen: typing takes its place.
+            const sel = te.textLayout.selection;
+            sel.start = 0;
+            sel.end = te.textGet().len;
+            sel.cursor = sel.end;
+        }
         l.new.* = false;
         if (te.enter_pressed) d.go = true;
         text = dvui.currentWindow().arena().dupe(u8, std.mem.trim(u8, te.textGet(), " ")) catch "";

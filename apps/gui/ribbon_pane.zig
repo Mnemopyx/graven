@@ -1,4 +1,5 @@
 const std = @import("std");
+const verbs = @import("verbs.zig");
 const title_bar = @import("title_bar.zig");
 const dvui = @import("dvui");
 const redraw = @import("redraw.zig");
@@ -17,6 +18,7 @@ const kact = keymap.act;
 const kmode = keymap.mode;
 const accepted = @import("fields.zig");
 const elements = @import("elements.zig");
+const ui_labels = @import("labels.zig");
 const i18n = @import("i18n.zig");
 const gen_objects = @import("gen_objects.zig");
 const sheet_view = @import("sheet/root.zig");
@@ -231,6 +233,8 @@ pub const Drop = enum {
     /// The extensions, by name (the owner, 2026-12-07: chosen from the
     /// ribbon key's pull-down).
     extensions,
+    /// What can be done with the thing selected (verbs.zig).
+    actions,
 
     fn panel(d: Drop) bool {
         return d == .layers or d == .styles;
@@ -245,6 +249,7 @@ pub const Drop = enum {
             .array => "ribbon.drop.array",
             .sketch_tool => "ribbon.drop.sketch-tool",
             .extensions => "ribbon.drop.extensions",
+            .actions => "ribbon.actions",
         };
     }
 
@@ -254,6 +259,7 @@ pub const Drop = enum {
         if (a == kact("tool.layout-column-of-rows") or a == kact("tool.layout-row-of-columns") or a == kact("tool.layout-single-track") or a == kact("tool.layout-single-column")) return .tracks;
         if (a == kact("ribbon.layers")) return .layers;
         if (a == kact("ribbon.styles")) return .styles;
+        if (a == kact("ribbon.actions")) return .actions;
         if (a == kact("tool.add-array")) return .array;
         return null;
     }
@@ -434,7 +440,7 @@ pub fn ribbonDrops() void {
             if (Drop.heldBy(h.inv.action)) |d| if (drop_open != d) openDrop(d);
         } else dvui.timer(dvui.currentWindow().data().id, @intCast((dwell_ms - (now - h.t0)) * 1000));
     };
-    if (drop_open != null and app.activeKind() != .canvas) drop_open = null;
+    if (drop_open != null and drop_open != .actions and app.activeKind() != .canvas) drop_open = null;
     const d = drop_open orelse {
         dropGiveBack();
         return;
@@ -470,6 +476,7 @@ pub fn ribbonDrops() void {
         .array => arrayMenu(),
         .sketch_tool => sketch_ribbon.skVariantStrip(),
         .extensions => extensionsMenu(),
+        .actions => actionsMenu(),
     }
 }
 
@@ -616,6 +623,40 @@ fn dropItem(comptime list: []const u8, name: []const u8, arg: i32, on: bool, id_
     if (bw.clicked()) app.pushButtonEvent(tag, arg);
     bw.drawFocus();
     bw.deinit();
+}
+
+/// What can be done with the thing selected (verbs.zig), its keys beside
+/// them: the same list as a right-click on it in the Browser.
+fn actionsMenu() void {
+    const o = verbs.offer(dvui.currentWindow().arena(), doc.state.context);
+    var box = dvui.box(@src(), .{ .dir = .vertical }, .{ .min_size_content = .{ .w = 220 }, .padding = .all(6) });
+    defer box.deinit();
+    words.text(@src(), o.ctx.kindName(), .{}, .{ .font = words.font(.small), .color_text = .{ .color = words.ink(.quiet) }, .padding = .{ .x = 10, .y = 2, .h = 4 } });
+    if (o.verbs.len == 0) words.text(@src(), "It has no actions of its own.", .{}, .{ .padding = .{ .x = 10, .y = 2, .h = 6 } });
+    for (o.verbs, 0..) |v, i| {
+        if (v.apart) _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = i, .margin = .{ .y = 4, .h = 4 } });
+        const tag = app.uniqueTag(v.id);
+        app.recordDrawn(tag, v.arg);
+        var bw: dvui.ButtonWidget = undefined;
+        bw.init(@src(), .{}, .{ .expand = .horizontal, .id_extra = title_bar.nameId(v.id, v.arg), .tag = tag, .margin = .all(1), .padding = .{ .x = 10, .w = 10, .y = 4, .h = 5 }, .background = false });
+        bw.processEvents();
+        bw.drawBackground();
+        {
+            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
+            defer row.deinit();
+            dvui.labelNoFmt(@src(), v.name(), .{}, .{ .expand = .horizontal, .padding = .all(0), .margin = .all(0) });
+            var kb: [48]u8 = undefined;
+            if (verbs.shortcut(&kb, v)) |sc| dvui.labelNoFmt(@src(), sc, .{}, .{ .padding = .{ .x = 28 }, .margin = .all(0), .color_text = .{ .color = words.ink(.quiet) } });
+        }
+        if (bw.clicked()) {
+            verbs.do(o.ctx, v);
+            drop_open = null;
+        }
+        bw.drawFocus();
+        const tip = if (elements.find(v.id)) |e| ui_labels.tipOf(e, false) else "";
+        if (tip.len > 0) app.showTip(@src(), bw.data().borderRectScale().r, tip, null, tipExtra(9000 + i));
+        bw.deinit();
+    }
 }
 
 /// The options of every strip whose key was drawn last frame, open or
@@ -982,6 +1023,7 @@ pub fn ribbon() void {
     if (!active_view.syncRibbon()) return;
     const prev = doc.state.context;
     defer doc.state.context = prev;
+    active_view.selected = prev;
     doc.state.context = active_view.ribbonContext();
     ribbon_tiles.draw();
 }

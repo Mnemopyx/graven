@@ -123,7 +123,6 @@ pub fn frameProperties(space: usize) !void {
     const sp = doc.state.model.spaces.items[space].*;
     app.propText("Name", "{s}", .{doc.state.model.nameOf(sp)}, 1);
     if (sp.bound) |b| app.propText("Boundary", "{d:.1} × {d:.1} mm", .{ b.width(), b.height() }, 2) else app.propText("Boundary", "{s}", .{"none yet"}, 2);
-    app.keyButton(@src(), "fit-frame-to-its-contents", 0, .{ .margin = .{ .y = 8 } });
 }
 
 /// The canvas's properties: its units (a conversion: nothing moves), and
@@ -159,12 +158,8 @@ pub fn artProperties(pi: usize, index: usize) !void {
                 app.tell("A width must be more than 0. ");
             };
         };
-        app.keyButton(@src(), "show-figure", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
         canvas_figures.borderProps(pa.id, pa.border, 22);
     }
-    const b = pa.box();
-    app.propText("Box", "({d:.1}, {d:.1}) to ({d:.1}, {d:.1}) mm", .{ b.x0, b.y0, b.x1, b.y1 }, 2);
-    app.propText("Moves", "{s}", .{"arrow keys, 1 mm"}, 3);
     canvas_transform.objectProps(pa.id, 30);
     var wrap = pa.wrap;
     var clearance = pa.clearance;

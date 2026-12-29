@@ -280,7 +280,6 @@ pub fn insetProperties(host: usize, index: usize) !void {
     app.propText("Shows", "{s}", .{if (src_i == 0) "the canvas" else doc.state.model.nameOf(src)}, 2);
     const hb = insetBox(sv);
     app.propText("Place", "({d:.1}, {d:.1}) mm", .{ hb.x0, hb.y0 }, 3);
-    app.propText("Size", "{d:.1} × {d:.1} mm", .{ hb.width(), hb.height() }, 4);
     var buf: [32]u8 = undefined;
     if (app.sizesProp("Scale", std.fmt.bufPrint(&buf, "{d}", .{sv.scale}) catch "", 5)) |list| if (list.len == 1) {
         app.act(.setViewScale, .{ host, index, list[0] }) catch {
@@ -288,10 +287,6 @@ pub fn insetProperties(host: usize, index: usize) !void {
         };
     };
     app.propText("Reads as", "{s}", .{scaleText(sv.scale)}, 6);
-    app.propText("Moves", "{s}", .{"arrow keys, 1 mm"}, 7);
-    app.propText("Edits", "{s}", .{"in its source: it shows them at once"}, 8);
-    app.keyButton(@src(), "show-its-source", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-    app.keyButton(@src(), "remove-inset", 0, .{ .expand = .horizontal });
 }
 
 /// Whether an inset of `space` can stand in `host`: "Place an inset in …",

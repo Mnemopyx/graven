@@ -1376,6 +1376,32 @@ test "a button is a virtual key: its action runs from a press, and only a shown 
     try std.testing.expectEqualStrings("panel", api.contextName());
 }
 
+test "what can be done with a thing: its Actions, none of it in Properties; Name tiles asks for its prefix" {
+    var r = try Run.start(@src());
+    defer r.stop();
+    try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
+    try openExample(&r, "PC keyboard");
+    try r.select("\"PC keyboard (ANSI 104)\".Row1");
+    try r.frames(2);
+    // The keyboard opens the list, for the track.
+    try std.testing.expectEqualStrings("", api.dropOpen());
+    try r.key(.f10, .lshift);
+    try r.frames(2);
+    try std.testing.expectEqualStrings("actions", api.dropOpen());
+    try std.testing.expect(dvui.tagGet("track.name-tiles") != null);
+    try std.testing.expect(dvui.tagGet("panel.release") == null);
+    try r.press("track.name-tiles");
+    try r.frames(3);
+    try dvui.testing.writeText("Q");
+    try r.frames(2);
+    try r.key(.enter, .none);
+    try r.frames(3);
+    try std.testing.expect(api.model().resolve("\"PC keyboard (ANSI 104)\".Row1.Q1") != null);
+}
+
 test "the discovery path: a track's groups and elements, and which are shown now" {
     var r = try Run.start(@src());
     defer r.stop();
@@ -1385,6 +1411,8 @@ test "the discovery path: a track's groups and elements, and which are shown now
     try r.frames(2);
     try openExample(&r, "PC keyboard");
     try r.select("\"PC keyboard (ANSI 104)\".Row1");
+    // Its actions are the ribbon's Actions key's.
+    try r.press("ribbon.actions");
     try r.frames(2);
     var buf: [64]api.Discovered = undefined;
     // The track's group holds its origin's group and its fields, buttons

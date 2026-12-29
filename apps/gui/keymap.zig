@@ -27,7 +27,7 @@ const A = actions.ActionDef;
 const B = actions.BindDef;
 
 pub const modes = [_]M{
-    .{ .name = "global", .kind = .root, .allows = &.{ "file", "edit", "panes", "views", "tools", "help" } },
+    .{ .name = "global", .kind = .root, .allows = &.{ "file", "edit", "panes", "views", "tools", "help", "ribbon.actions" } },
     // Prompts and small windows over the rest: Enter and Esc. One with a
     // text field takes typed text.
     .{ .name = "dialog", .kind = .dialog, .lifetime = .until_left, .parent = "global", .takes_text = true, .allows = &.{"dialog"} },
@@ -660,6 +660,9 @@ pub const binds = [_]B{
     .{ .mode = "global", .chord = "f12", .action = "tools.inspector" },
     .{ .mode = "global", .chord = "f1", .action = "help.guide" },
     .{ .mode = "global", .chord = "f3", .action = "tools.command-search" },
+    // The keys that open a pop-up of what can be done, on every desktop.
+    .{ .mode = "global", .chord = "shift+f10", .action = "ribbon.actions" },
+    .{ .mode = "global", .chord = "menu", .action = "ribbon.actions" },
     .{ .mode = "global", .chord = "primary+shift+s", .action = "file.save-as" },
     .{ .mode = "global", .chord = "primary+z", .action = "edit.undo" },
     .{ .mode = "global", .chord = "primary+shift+z", .action = "edit.redo" },
@@ -1883,6 +1886,19 @@ pub fn chordText(buf: []u8, c: R.KeyChord) ?[]const u8 {
 pub fn keyName(k: dvui.enums.Key) []const u8 {
     return switch (k) {
         inline .a, .b, .c, .d, .e, .f, .g, .h, .i, .j, .k, .l, .m, .n, .o, .p, .q, .r, .s, .t, .u, .v, .w, .x, .y, .z => |c| comptime upper(@tagName(c)),
+        .f1 => "F1",
+        .f2 => "F2",
+        .f3 => "F3",
+        .f4 => "F4",
+        .f5 => "F5",
+        .f6 => "F6",
+        .f7 => "F7",
+        .f8 => "F8",
+        .f9 => "F9",
+        .f10 => "F10",
+        .f11 => "F11",
+        .f12 => "F12",
+        .menu => "Menu",
         .zero => "0",
         .one => "1",
         .two => "2",

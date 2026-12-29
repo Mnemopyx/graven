@@ -21,7 +21,9 @@ const canvas_select = @import("canvas/select.zig");
 const canvas_grids = @import("canvas/grids.zig");
 const canvas_dims = @import("canvas/dims.zig");
 const flow_view = @import("flow/root.zig");
+const facts = @import("facts.zig");
 const menus = @import("menus.zig");
+const verbs = @import("verbs.zig");
 const sketch_session = @import("sketch/session.zig");
 const canvas_panels = @import("canvas/panels.zig");
 const canvas_arrays = @import("canvas/arrays.zig");
@@ -509,7 +511,6 @@ pub fn canvasTableProperties(parent: Parent, id: layout.model.ObjectId) void {
     };
     if (tableLayoutProps(&next.table, 11)) changed = true;
     if (changed) app.actM(app.mergeKey(.{ "canvas table", id }), .setCanvasTable, .{ parent, id, next, origin, new_name }) catch app.tell("That table cannot be set so. ");
-    app.keyButton(@src(), "remove-table", 0, .{ .id_extra = 30, .expand = .horizontal, .margin = .{ .y = 8 } });
 }
 
 /// A track's name with where it is: its panel's name, unless it lies on
@@ -723,12 +724,13 @@ fn treeNodeSalted(ctx: app.Context, text: []const u8, depth: usize, has_children
     // A right click (or a touch held) on a row with a pop-up: the row
     // chosen and its verbs offered (Mnemopyx, 15 Dec: the object-oriented
     // way to act on the selection, never the only way).
-    if (menuItems(ctx).len > 0 or hasHosts(ctx)) {
+    {
         const rr = row.data().borderRectScale().r;
         for (dvui.events()) |*e| {
             if (e.evt != .mouse or e.handled) continue;
             const me = e.evt.mouse;
             if (me.action != .press or me.button != .right or !rr.contains(me.p)) continue;
+            if (verbs.of(dvui.currentWindow().arena(), ctx).len == 0) continue;
             e.handle(@src(), row.data());
             // The pop-up stays open while the pane it opens from has
             // the focus.
@@ -737,6 +739,10 @@ fn treeNodeSalted(ctx: app.Context, text: []const u8, depth: usize, has_children
             menu_at = .{ .ctx = ctx, .p = me.p.toNatural() };
         }
     }
+    // What Graven knows of it, not saved with it (facts.zig): worked out
+    // only with the pointer on the row.
+    const row_r = row.data().borderRectScale().r;
+    if (menu_at == null and row_r.contains(dvui.currentWindow().mouse_pt)) if (facts.of(dvui.currentWindow().arena(), ctx)) |f| app.richTip(@src(), row_r, text, null, f, null, 0);
     if (dvui.labelClick(@src(), "{s}", .{text}, .{}, .{
         .data_out = &label_wd,
         .tag = node_tag,
@@ -782,73 +788,8 @@ fn treeNodeSalted(ctx: app.Context, text: []const u8, depth: usize, has_children
 /// (which closes a pop-up it lands outside of).
 var menu_at: ?struct { ctx: app.Context, p: dvui.Point.Natural, fresh: bool = true } = null;
 
-/// `button`: the registry button it presses, where it is no action of a key.
-const MenuItem = struct { id: []const u8, action: ?keymap.ActionId = null, button: []const u8 = "", sep: bool = false };
-
-/// The pop-up's items for a row: each an action the ribbon (or a key)
-/// reaches too.
-fn menuItems(ctx: app.Context) []const MenuItem {
-    return switch (ctx) {
-        .flow => &flow_menu,
-        .panel => &panel_menu,
-        else => &.{},
-    };
-}
-
-const panel_menu = [_]MenuItem{
-    .{ .id = "browser.menu.add-closed-track", .button = "panel.add-closed-track" },
-};
-
-const flow_menu = [_]MenuItem{
-    .{ .id = "browser.menu.open-flow-workspace", .action = kact("flow.open") },
-    .{ .id = "browser.menu.export-as-rtf", .action = kact("flow.export-rtf") },
-    .{ .id = "browser.menu.make-independent", .action = kact("flow.make-independent") },
-    .{ .id = "browser.menu.remove-flow", .action = kact("flow.remove"), .sep = true },
-};
-
-/// Whether an inset of space `ctx` can stand somewhere.
-fn hasHosts(ctx: app.Context) bool {
-    const of = switch (ctx) {
-        .space => |si| si,
-        else => return false,
-    };
-    for (0..doc.state.model.spaces.items.len) |host| if (canvas_insets.canStandIn(of, host)) return true;
-    return false;
-}
-
-/// A space's own items: an inset of it placed in each other that can hold it.
-fn insetItems(space: usize, fm: anytype) void {
-    for (0..doc.state.model.spaces.items.len) |host| {
-        if (!canvas_insets.canStandIn(space, host)) continue;
-        const tag = app.uniqueTag(if (host == 0) "inset.place-in.canvas" else "inset.place-in.frame");
-        var mi = dvui.menuItem(@src(), .{}, .{ .expand = .horizontal, .id_extra = host, .tag = tag });
-        defer mi.deinit();
-        dvui.labelNoFmt(@src(), canvas_insets.placeInLabel(host), .{}, mi.style().strip().override(.{ .label = .{ .for_id = mi.data().id }, .expand = .horizontal }));
-        if (mi.activeRect() == null and !app.pressedByScript(tag)) continue;
-        doc.state.context = .{ .space = space };
-        app.pushButtonEvent("inset.place-in.*", @intCast(host));
-        fm.close();
-    }
-}
-
-/// Whether item `it` applies to the row's object now (an item that
-/// cannot is left out, as its ribbon tile is faint).
-fn menuApplies(ctx: app.Context, it: MenuItem) bool {
-    const m = &doc.state.model;
-    return switch (ctx) {
-        .flow => |id| blk: {
-            const fi = m.flowIndex(id) orelse break :blk false;
-            const f = m.flows.items[fi];
-            if (it.action == kact("flow.export-rtf")) break :blk f.markup.isPlain();
-            if (it.action == kact("flow.make-independent")) break :blk !f.first_order;
-            break :blk true;
-        },
-        else => true,
-    };
-}
-
-/// The pop-up, while open: each item runs its action on the row's
-/// object, its key shown beside it.
+/// The pop-up, while open: the row's thing's verbs (verbs.zig), as the
+/// ribbon's Actions key lists them.
 fn rowMenu() void {
     const at = menu_at orelse return;
     if (at.fresh) {
@@ -864,30 +805,22 @@ fn rowMenu() void {
     defer _ = dvui.MenuWidget.Root.set(prev_root);
     var fm = menus.floatingMenu(@src(), .{ .from = .{ .x = at.p.x, .y = at.p.y, .w = 0, .h = 0 } }, .{});
     defer fm.deinit();
-    const saved = app.pushGroup("browser.menu");
-    defer app.popGroup(saved);
     const ink = dvui.themeGet().color(.window, .text);
-    if (at.ctx == .space) insetItems(at.ctx.space, fm);
-    for (menuItems(at.ctx), 0..) |it, i| {
-        if (!menuApplies(at.ctx, it)) continue;
-        if (it.sep and i > 0) _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = i });
-        const tag = app.uniqueTag(it.id);
-        var mi = dvui.menuItem(@src(), .{}, .{ .expand = .horizontal, .id_extra = i, .tag = tag });
+    for (verbs.of(dvui.currentWindow().arena(), at.ctx), 0..) |v, i| {
+        if (v.apart) _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = i });
+        var mi = dvui.menuItem(@src(), .{}, .{ .expand = .horizontal, .id_extra = i, .tag = app.uniqueTag(v.id) });
         defer mi.deinit();
-        const chosen = mi.activeRect() != null or app.pressedByScript(tag);
+        const chosen = mi.activeRect() != null;
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
         defer row.deinit();
         const base = mi.style().strip().override(.{ .label = .{ .for_id = mi.data().id } });
-        dvui.labelNoFmt(@src(), ui_labels.of(it.id) orelse it.id, .{}, base.override(.{ .expand = .horizontal }));
+        dvui.labelNoFmt(@src(), v.name(), .{}, base.override(.{ .expand = .horizontal }));
         var kb: [48]u8 = undefined;
-        if (if (it.action) |a| keymap.shortcut(&kb, kmode("global"), a, 0) else null) |sc| {
+        if (verbs.shortcut(&kb, v)) |sc| {
             dvui.labelNoFmt(@src(), sc, .{}, mi.style().strip().override(.{ .padding = .{ .x = 28, .y = 0, .w = 0, .h = 0 }, .color_text = .{ .color = ink.opacity(0.55) } }));
         }
         if (chosen) {
-            doc.state.context = at.ctx;
-            if (it.action) |a| {
-                _ = app.runButtonAction(.{ .action = a, .arg = 0 });
-            } else app.pushButtonEvent(it.button, 0);
+            verbs.do(at.ctx, v);
             fm.close();
         }
     }

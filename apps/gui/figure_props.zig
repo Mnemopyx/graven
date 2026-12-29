@@ -31,14 +31,6 @@ const canvas_grids = @import("canvas/grids.zig");
 const canvas_paint = @import("canvas/paint.zig");
 const figure_tol = layout.model.figure_tolerance;
 
-/// The document's image files: how many, and Import image.
-pub fn imageFilesProperties() void {
-    const saved_group = app.pushGroup("images");
-    defer app.popGroup(saved_group);
-    app.propText("Images", "{d}", .{doc.state.model.image_files.items.len}, 1);
-    app.keyButton(@src(), "import-image", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-}
-
 /// An image file's properties: its name, file, pixels, and the fill
 /// styles painting with it.
 pub fn imageFileProperties(index: usize) void {
@@ -47,21 +39,8 @@ pub fn imageFileProperties(index: usize) void {
     if (index >= doc.state.model.image_files.items.len) return;
     const f = doc.state.model.image_files.items[index].*;
     app.propText("Name", "{s}", .{f.name}, 1);
-    if (f.source.len > 0) app.propText("From", "{s}", .{f.source}, 2);
     app.propText("Pixels", "{d} × {d}", .{ f.px_w, f.px_h }, 3);
-    var uses: usize = 0;
-    for (doc.state.model.fill_styles.items) |st| if (st.pattern == .image and layout.model.refId(st.pattern.image.image) == f.id) {
-        uses += 1;
-    };
-    app.propText("Fill styles", "{d}", .{uses}, 4);
     canvas_images.fileProperties(f.data, f.format, 100);
-}
-
-pub fn figuresProperties() void {
-    const saved_group = app.pushGroup("figures");
-    defer app.popGroup(saved_group);
-    app.propText("Figures", "{d}", .{doc.state.model.figures.items.len}, 1);
-    app.keyButton(@src(), "import-svg", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
 }
 
 /// A figure's properties: its name, where it came from, its size and
@@ -72,28 +51,17 @@ pub fn figureProperties(index: usize) void {
     if (index >= doc.state.model.figures.items.len) return;
     const f = doc.state.model.figures.items[index].*;
     if (app.textProp("Name", doc.state.model.nameOf(f), 1)) |v| app.act(.renameFigure, .{ index, v }) catch {};
-    if (f.source.len > 0) app.propText("From", "{s}", .{f.source}, 2);
     // A drawing over a sketch: its ink follows the sketch, never a file.
     const over = doc.state.model.sketchIndex(layout.model.refId(f.sketch));
     if (over) |ski| app.propText("Drawing over", "{s}", .{doc.state.model.nameOf(doc.state.model.sketches.items[ski])}, 7);
     const ink = figureInk(index) orelse return;
     const b = layout.figure.inkBounds(ink);
-    if (b.isEmpty()) app.propText("Size", "{s}", .{"no ink"}, 3) else app.propText("Size", "{d:.2} × {d:.2} mm", .{ b.width(), b.height() }, 3);
-    var strokes: usize = 0;
-    for (f.paths) |p| {
-        if (p.stroke != null) strokes += 1;
-    }
-    app.propText("Paths", "{d} ({d} stroked)", .{ f.paths.len, strokes }, 4);
-    const uses = doc.state.model.figureUses(index);
-    app.propText("Placed", "{d} {s}", .{ uses, if (uses == 1) "time" else "times" }, 6);
     // The ink, fitted into a box the pane's width.
     {
         var box = dvui.box(@src(), .{}, .{ .expand = .horizontal, .min_size_content = .{ .w = 120, .h = 220 }, .margin = .{ .y = 8 }, .background = true, .color_fill = .{ .color = canvas_colours.now.page }, .border = .all(1), .id_extra = 5 });
         defer box.deinit();
         drawInk(box.data().contentRectScale().r, index, ink, b);
     }
-    if (over == null) app.keyButton(@src(), "replace-from-svg", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-    app.keyButton(@src(), "remove-figure", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
 }
 
 /// An SVG drawing read, for a new figure or one there is.
@@ -159,7 +127,7 @@ var figure_ink: struct {
     regions: []const geom.fill.Region = &.{},
 } = .{};
 
-fn figureInk(index: usize) ?[]const layout.art.Shape {
+pub fn figureInk(index: usize) ?[]const layout.art.Shape {
     if (index >= doc.state.model.figures.items.len) return null;
     const fi = &figure_ink;
     const id = doc.state.model.figures.items[index].id;

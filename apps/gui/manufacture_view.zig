@@ -75,21 +75,10 @@ pub fn planShows(v: u8, ctx: app.Context) ?geom.Box {
     return null;
 }
 
-/// The plans: how many, the active one, a new one.
-pub fn plansProperties() void {
-    const saved_group = app.pushGroup("plans");
-    defer app.popGroup(saved_group);
-    const m = &doc.state.model;
-    app.propText("Plans", "{d}", .{m.plans.items.len}, 1);
-    if (m.activePlan()) |p| app.propText("Active", "{s}", .{p.name}, 2);
-    app.keyButton(@src(), "add-a-plan", 0, .{ .expand = .horizontal, .id_extra = 3, .margin = .{ .y = 6 } });
-}
-
 /// A plan in the Browser: opened in a manufacturing view, and edited.
 pub fn planProperties(id: ObjectId) void {
     const saved_group = app.pushGroup("plan");
     defer app.popGroup(saved_group);
-    app.keyButton(@src(), "open-in-a-manufacturing-view", 0, .{ .expand = .horizontal, .id_extra = 90 });
     planEditor(id);
 }
 
@@ -211,17 +200,6 @@ pub fn planEditor(id: ObjectId) void {
         n.name = v;
         app.actM(app.mergeKey(.{ "plan name", id }), .setPlan, .{ id, n }) catch {};
     }
-    // Its own output: its parts' prints and its cutting and engraving
-    // drawings, into its folder.
-    app.keyButton(@src(), "write-files-for-this-plan", 0, .{ .expand = .horizontal, .id_extra = 105 });
-    if (writingFiles(id)) app.keyButton(@src(), "stop-writing-files", 0, .{ .expand = .horizontal, .id_extra = 107 });
-    app.propText("Folder", "{s}", .{layout.produce.folder(ar, doc.file_path, p) catch ""}, 106);
-    // The active plan: the one the canvas's colours and a plain 3MF
-    // export follow.
-    if (layout.model.refId(m.active_plan) == id) {
-        app.propText("Active", "{s}", .{"this plan"}, 102);
-    } else app.keyButton(@src(), "make-this-plan-active", 0, .{ .expand = .horizontal, .id_extra = 102 });
-
     if (canvas_grids.measureProp("Max error, mm", p.tolerance, 0.001, 1, 104)) |v| {
         var n = planCopy(p);
         n.tolerance = v;
@@ -306,7 +284,6 @@ pub fn planEditor(id: ObjectId) void {
         tl.deinit();
     }
     app.endSection();
-    app.keyButton(@src(), "remove-this-plan", 0, .{ .expand = .horizontal, .id_extra = 98, .margin = .{ .y = 10 } });
 }
 
 /// How large the sheets of plan `id`'s materials are, those it prints on,
@@ -691,7 +668,7 @@ pub fn materialsProperties() void {
 }
 
 /// A material: its name; what it is, how it comes, its surface and
-/// colours; the plans' parts made of it; its removal while unused.
+/// colours.
 pub fn materialProperties(id: ObjectId) void {
     const saved_group = app.pushGroup("material");
     defer app.popGroup(saved_group);
@@ -716,18 +693,6 @@ pub fn materialProperties(id: ObjectId) void {
         var tw: std.Io.Writer = .fixed(&tb);
         for (x.thicknesses, 0..) |t, k| tw.print("{s}{d}", .{ if (k > 0) ", " else "", t }) catch break;
         app.propText("Thicknesses, mm", "{s}", .{tw.buffered()}, 7);
-    }
-    app.heading("Used by", .{}, 20);
-    var used: usize = 0;
-    for (m.plans.items, 0..) |pl, k| for (pl.parts) |pt| if (layout.model.refId(pt.material) == id) {
-        var lb: [160]u8 = undefined;
-        const text = std.fmt.bufPrint(&lb, "{s}: {s}", .{ pl.name, app.panelNameOf(layout.model.refId(pt.panel)) }) catch pl.name;
-        app.keyButtonText(@src(), text, app.idArg(pl.id), .{ .expand = .horizontal, .id_extra = 21 + 50 * k + used, .tag = app.listTag("material.plan", text) });
-        used += 1;
-    };
-    if (used == 0) {
-        app.propText("Parts", "none", .{}, 19);
-        app.keyButton(@src(), "remove-this-material", 0, .{ .expand = .horizontal, .id_extra = 18, .margin = .{ .y = 8 } });
     }
 }
 
@@ -1252,15 +1217,16 @@ fn planChecksSection(id: ObjectId) void {
     defer app.popGroup(saved_group);
     const stale = planChecksFor(id) and signals.changed(id, doc.plan_checks_rev);
     app.headingAs("plan.checks", "{s}", .{if (stale) "Checks (out of date)" else "Checks"}, 140);
-    app.keyButton(@src(), "check-this-plan", 0, .{ .expand = .horizontal, .id_extra = 141 });
-    if (!planChecksFor(id)) return;
+    if (!planChecksFor(id)) {
+        words.text(@src(), i18n.text("Not checked yet (C in its view)."), .{}, .{ .font = words.font(.small), .color_text = .{ .color = words.ink(.quiet) } });
+        return;
+    }
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 142 });
         defer row.deinit();
         _ = app.tcheckbox(@src(), &plan_findings_shown, "Findings", .{ .id_extra = 143 });
         _ = app.tcheckbox(@src(), &plan_simulation_shown, "Simulation", .{ .id_extra = 144 });
     }
-    app.keyButton(@src(), "clear-results", 0, .{ .expand = .horizontal, .id_extra = 145 });
 }
 
 /// A plan's check results over its view: per operation shown, its
@@ -2278,16 +2244,6 @@ pub fn processProperties(id: layout.model.ObjectId) void {
         done catch {
             app.tell("Those settings cannot be made with (a size not above 0, or a limit failing above where it passes). ");
         };
-    }
-    app.heading("Used by", .{}, 50);
-    var used: usize = 0;
-    for (doc.state.model.panels.items, 0..) |pn, pi| if (layout.model.refId(pn.part.fab.process) == id) {
-        app.keyButtonText(@src(), doc.state.model.nameOf(pn), @intCast(pi), .{ .expand = .horizontal, .id_extra = 51 + pi, .tag = app.listTag("process.panel", doc.state.model.nameOf(pn)) });
-        used += 1;
-    };
-    if (used == 0) {
-        app.propText("Panels", "none", .{}, 49);
-        app.keyButton(@src(), "remove-this-profile", 0, .{ .expand = .horizontal, .id_extra = 48, .margin = .{ .y = 8 } });
     }
 }
 

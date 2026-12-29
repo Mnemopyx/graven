@@ -805,24 +805,6 @@ pub fn properties(i: usize) void {
             changed = true;
         }
     }
-    if (derived(i)) |r| {
-        if (r.program) |p| {
-            var counts: [5]usize = @splat(0);
-            for (p.kind) |k| counts[@backingInt(k)] += 1;
-            app.propText("Read as", "{s}{s}{s}", .{ p.dialect.label(), if (p.producer.len > 0) ", from " else "", p.producer[0..@min(p.producer.len, 40)] }, 4);
-            if (p.dialect.additive())
-                app.propText("Moves", "{d}: {d} extruding, {d} travels, {d} retracts", .{ p.count(), counts[@backingInt(gcode.Kind.extrude)], counts[@backingInt(gcode.Kind.travel)], counts[@backingInt(gcode.Kind.retract)] }, 5)
-            else
-                app.propText("Moves", "{d}: {d} burning, {d} travels", .{ p.count(), counts[@backingInt(gcode.Kind.burn)], counts[@backingInt(gcode.Kind.travel)] }, 5);
-            if (p.layers.len > 0) app.propText("Layers", "{d}, up to {d:.2} mm", .{ p.layers.len, p.layers[p.layers.len - 1] }, 6);
-            var cb: [16]u8 = undefined;
-            app.propText("Time, Graven's plan", "{s}", .{clock(&cb, r.total())}, 7);
-            if (p.slicer_seconds) |s| {
-                var cb2: [16]u8 = undefined;
-                app.propText("Time, the slicer's", "{s} ({d:.1} % apart)", .{ clock(&cb2, s), 100 * (r.total() - s) / s }, 8);
-            }
-        } else app.propText("Read as", "not read: {s}", .{r.message}, 4);
-    } else app.propText("Read as", "reading…", .{}, 4);
     app.heading("Where it sits", .{}, 9);
     const labels = [_][]const u8{ "Origin x, mm", "Origin y, mm", "Origin z, mm" };
     var at = mp.at.in(layout.units.mm);
@@ -833,9 +815,29 @@ pub fn properties(i: usize) void {
     };
     app.endSection();
     if (changed) app.actM(app.mergeKey(.{ "machine program", mp.id }), .setMachineProgram, .{ mp.id, next }) catch app.tell("That name is taken or cannot be used. ");
-    app.keyButton(@src(), "centre-on-the-parts", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-    app.keyButton(@src(), "show-in-3d", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
-    app.keyButton(@src(), "remove", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
+}
+
+/// What a program was read as, and what it comes to: its tooltip in the
+/// Browser (facts.zig).
+pub fn facts(i: usize, f: *@import("facts.zig").Facts) void {
+    if (derived(i)) |r| {
+        if (r.program) |p| {
+            var counts: [5]usize = @splat(0);
+            for (p.kind) |k| counts[@backingInt(k)] += 1;
+            f.put("program.read-as", "{s}{s}{s}", .{ p.dialect.label(), if (p.producer.len > 0) ", from " else "", p.producer[0..@min(p.producer.len, 40)] });
+            if (p.dialect.additive())
+                f.put("program.moves", "{d}: {d} extruding, {d} travels, {d} retracts", .{ p.count(), counts[@backingInt(gcode.Kind.extrude)], counts[@backingInt(gcode.Kind.travel)], counts[@backingInt(gcode.Kind.retract)] })
+            else
+                f.put("program.moves", "{d}: {d} burning, {d} travels", .{ p.count(), counts[@backingInt(gcode.Kind.burn)], counts[@backingInt(gcode.Kind.travel)] });
+            if (p.layers.len > 0) f.put("program.layers", "{d}, up to {d:.2} mm", .{ p.layers.len, p.layers[p.layers.len - 1] });
+            var cb: [16]u8 = undefined;
+            f.put("program.time", "{s}", .{clock(&cb, r.total())});
+            if (p.slicer_seconds) |s| {
+                var cb2: [16]u8 = undefined;
+                f.put("program.slicers-time", "{s} ({d:.1} % apart)", .{ clock(&cb2, s), 100 * (r.total() - s) / s });
+            }
+        } else f.put("program.read-as", "not read: {s}", .{r.message});
+    } else f.put("program.read-as", "reading…", .{});
 }
 
 fn contextProgram() ?usize {

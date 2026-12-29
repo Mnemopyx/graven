@@ -32,10 +32,8 @@ const figure_tol = layout.model.figure_tolerance;
 pub fn references3dProperties() void {
     const saved_group = app.pushGroup("references3d");
     defer app.popGroup(saved_group);
-    app.propText("3D models", "{d}", .{doc.state.model.references3d.items.len}, 1);
     // A path typed (relative to the document's folder) adds it.
     if (app.textProp("Add from file", "", 3)) |path| addReference3d(path);
-    app.keyButton(@src(), "add-a-3d-reference", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
 }
 
 /// Adds STEP file `path` as a 3D reference, named for the file, kept
@@ -106,16 +104,6 @@ pub fn reference3dProperties(index: usize) void {
         }
     }
     if (changed) app.actM(app.mergeKey(.{ "reference3d", r.id }), .setReference3d, .{ r.id, next.own() }) catch app.tell("That name or file cannot be used. ");
-    var uses: usize = 0;
-    for (m.tiles.items) |t| {
-        if (t.removed) continue;
-        const pk = m.protoIndex(t.protoId()) orelse continue;
-        const so = m.prototypes.items[pk].solidFor(t.w, t.h) orelse continue;
-        if (layout.model.refId(so.reference) == r.id) uses += 1;
-    }
-    app.propText("Tiles carrying it", "{d}", .{uses}, 5);
-    app.propText("Placed", "{d}", .{placed_models.placements(r.id)}, 7);
-    app.keyButton(@src(), "place-on-canvas", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
     // Reference planes on its faces (the owner, 2026-12-09: tracks of the
     // tiles carrying it set on them, projected onto it).
     app.heading("Reference planes", .{}, 6);
@@ -129,7 +117,6 @@ pub fn reference3dProperties(index: usize) void {
         inline for (.{ "plane-top", "plane-front", "plane-back", "plane-left", "plane-right", "plane-bottom" }, 0..) |name, k| app.keyButton(@src(), name, 0, .{ .id_extra = k, .margin = .{ .w = 4 } });
     }
     app.endSection();
-    app.keyButton(@src(), "remove", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
 }
 
 /// A prototype's 3D references by tile size: a row for each size its tiles

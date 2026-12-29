@@ -415,7 +415,6 @@ pub fn guideProperties(space: usize, index: usize) void {
             app.actM(app.mergeKey(.{ "guide lock", g.id }), .setGuide, .{ space, index, g_at, layout.model.measure.degOf(g.angle), @as(layout.model.GuideLock, @fromBackingInt(@intCast(c))) }) catch {};
         }
     }
-    app.keyButton(@src(), "remove", 0, .{ .expand = .horizontal, .id_extra = 6, .margin = .{ .y = 6 }, .tag = "guide.remove" });
 }
 
 /// Select boundaries: what the pointer would pick, its whole boundary (an

@@ -195,7 +195,7 @@ pub fn moveKey(code: dvui.enums.Key) bool {
 }
 
 /// A placed model's properties: its name, its model, its layer, where it
-/// stands and its turn, its size; Show its 3D model, Remove.
+/// stands and its turn.
 pub fn properties(id: ObjectId) void {
     const saved_group = app.pushGroup("placed-model");
     defer app.popGroup(saved_group);
@@ -230,13 +230,12 @@ pub fn properties(id: ObjectId) void {
         changed = true;
     }
     if (changed) app.actM(key, .setPlacedModel, .{ id, next, at, new_name }) catch app.tell("That name is taken or that value cannot be used. ");
-    if (ref) |r| if (topOf(r)) |t| {
-        app.propText("Footprint", "{d:.2} × {d:.2} mm", .{ t.size[0], t.size[1] }, 7);
-        app.propText("Height", "{d:.2} mm", .{t.size[2]}, 8);
-    };
-    app.propText("Moves", "{s}", .{"drag, or arrow keys by the nudge step"}, 9);
-    app.keyButton(@src(), "show-model", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-    app.keyButton(@src(), "remove", 0, .{ .expand = .horizontal });
+}
+
+/// How big placed model `id` is as it stands, mm.
+pub fn sizeOf(id: ObjectId) ?[3]f64 {
+    const pm = doc.state.model.placedModelPtr(id) orelse return null;
+    return (topOf(refOf(pm.*) orelse return null) orelse return null).size;
 }
 
 /// How many times 3D reference `id` is placed, in every space.

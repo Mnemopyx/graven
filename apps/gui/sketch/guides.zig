@@ -157,8 +157,6 @@ pub fn properties(it: sketch_session.SkPlace) void {
         } else false;
         const what = if (copy) "a linked copy" else if (std.mem.indexOfScalar(skl.GeomId, y.whole.items, g) != null) (if (skl.guide.misfit(s, y, g)) "no longer fits the guide" else "held to the symmetry") else if (std.mem.indexOfScalar(skl.GeomId, y.members.items, g) != null) "repeated in each section" else "an unlinked copy";
         app.propText("Selected", "{s}", .{what}, 8351);
-        if (copy) app.keyButton(@src(), "unlink", 0, .{ .expand = .horizontal, .margin = .{ .y = 6 } });
-        app.keyButton(@src(), "choose", 0, .{ .expand = .horizontal, .margin = .{ .y = 6 } });
         return;
     };
     const f = skl.guide.frame(s, y) orelse return;

@@ -341,29 +341,14 @@ pub fn gridProperties(pi: Parent, gi: usize) !void {
     const g = doc.state.model.gridsIn(pi)[gi];
     var sh = doc.state.model.gridShape(pi, gi);
     app.propValue("Name", g.default_name, "{s}", .{doc.state.model.nameOf(g)}, 1);
-    app.propText("On", "{s}", .{doc.state.model.parentName(pi)}, 2);
-    // An array: its sketch, where its borders and captions are edited.
-    if (g.sketch.obj() != null) app.keyButton(@src(), "edit-its-sketch", 0, .{ .expand = .horizontal, .id_extra = 7 });
-    // Its keys' legends as a sheet (theirs and those beside them).
-    if (g.instances.items.len > 0) app.keyButton(@src(), "make-a-legend-sheet", 0, .{ .expand = .horizontal, .id_extra = 6 });
     if (doc.state.model.findGrid(layout.model.refId(g.link))) |src| {
         const sg = doc.state.model.gridsIn(src.parent)[src.index];
         app.propText("Follows", "{s} on {s}", .{ doc.state.model.nameOf(sg), doc.state.model.parentName(src.parent) }, 3);
-        app.keyButton(@src(), "show-the-grid-it-follows", 0, .{ .expand = .horizontal, .id_extra = 4 });
         app.propText("", "Changing its shape here stops it following.", .{}, 5);
-    } else {
-        var followers: usize = 0;
-        for (0..doc.state.model.parentCount()) |k| for (doc.state.model.gridsIn(doc.state.model.parentAt(k))) |o| {
-            if (layout.model.refId(o.link) == g.id) followers += 1;
-        };
-        if (followers > 0) app.propText("Followed by", "{d} grids", .{followers}, 3);
     }
     app.heading("Points", .{}, 10);
     if (sh.fill) {
         // A grid fill's points are its tessellation's corners: set there.
-        const ns = doc.state.model.gridNodes(dvui.currentWindow().arena(), pi, gi) catch &.{};
-        app.propText("Points", "{d}: its tiles' corners inside the fill", .{ns.len}, 11);
-        app.propText("Apart", "{d:.3} mm", .{sh.stepX()}, 12);
         app.propText("", "Its spacing, turn, offset and margin are the tessellation's, in the sketch.", .{}, 13);
     } else {
         var changed = false;
@@ -546,7 +531,6 @@ pub fn gridProperties(pi: Parent, gi: usize) !void {
     }
     // The grid's own, after its stamps.
     app.setGroup("{s}", .{app.base_group});
-    app.keyButton(@src(), "remove-grid", 0, .{ .expand = .horizontal, .id_extra = 98, .margin = .{ .y = 8 } });
 }
 
 /// A tile bound to a grid: its point, how many points it spans, and
@@ -558,12 +542,9 @@ pub fn instanceProperties(pi: Parent, gi: usize, ii: usize) !void {
     const inst = g.instances.items[ii];
     const sh = doc.state.model.gridShape(pi, gi);
     _ = sh;
-    app.next_element = "instance.grid";
-    app.keyButtonText(@src(), doc.state.model.nameOf(g), 0, .{ .expand = .horizontal, .id_extra = 40 });
     if (doc.state.model.stampIndex(pi, gi, layout.model.refId(inst.stamp))) |si| app.propText("Stamp", "{s}", .{g.stamps.items[si].name}, 41);
     if (inst.loose) |c| {
         app.propText("Point", "none: left at ({d:.2}, {d:.2}) mm", .{ c.x, c.y }, 42);
-        app.keyButton(@src(), "bind-to-the-nearest-point", 0, .{ .expand = .horizontal, .id_extra = 43 });
     } else {
         app.propText("Point", "column {d}, row {d}", .{ inst.col + 1, inst.row + 1 }, 42);
         if (numberProp("Spans columns", @floatFromInt(inst.cols), 1, 200, 44)) |v| app.act(.setInstanceSpan, .{ pi, gi, ii, @as(u32, @intFromFloat(@round(v))), inst.rows }) catch {
@@ -573,8 +554,6 @@ pub fn instanceProperties(pi: Parent, gi: usize, ii: usize) !void {
             app.tell("It would reach past the grid. ");
         };
     }
-    if (doc.state.model.instanceBox(pi, gi, ii)) |b| app.propText("Box", "{d:.2} × {d:.2} mm", .{ b.width(), b.height() }, 46);
-    app.keyButton(@src(), "remove-from-the-grid", 0, .{ .expand = .horizontal, .id_extra = 47 });
 }
 
 /// The canvas's axes through its origin, faint, with a mark at the origin.

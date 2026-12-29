@@ -23,6 +23,7 @@ const skl = layout.model.sketch_;
 const glyphic = @import("graven_glyphic");
 const desktop = @import("desktop.zig");
 const ghost_pane = @import("ghost.zig");
+const verbs = @import("verbs.zig");
 const tips = @import("tips.zig");
 const settings_file = @import("settings.zig");
 const history = layout.history;
@@ -6061,6 +6062,7 @@ fn overlays() !void {
     }
     if (layout_prompt) layoutPrompt();
     if (new_flow_prompt) newFlowPrompt();
+    if (name_tiles != null) nameTilesPrompt();
     if (ext_open_pending and doc.part_open and !doc.state.model.isEmptyPart()) {
         ext_open_pending = false;
         redraw.acted();
@@ -8481,13 +8483,7 @@ fn closedTrackProperties(parent: Parent, ri: usize, region: layout.model.TileReg
         changed = true;
     }
     if (changed) actM(key, .setRing, .{ parent, ri, next }) catch tell("That ring cannot be used. ");
-    propText(asElement("track.items"), "{d}", .{doc.state.model.flowItems(parent, ri).len}, 8);
     if (region.prototype.obj() != null) propText(asElement("track.prototype"), "{s}", .{doc.state.model.nameOf(doc.state.model.proto(layout.model.refId(region.prototype)))}, 6);
-    if (placedOf(parent)) |pl| for (pl.issues) |i| {
-        if (i.region != ri) continue;
-        if (i.kind == .ring_uneven) propText(asElement("track.ring.issue"), "{d:.0} left over after sharing the sides evenly", .{i.amount}, 147);
-        if (i.kind == .ring_short) propText(asElement("track.ring.issue"), "{s}", .{"fewer pieces than corners, or a side too short"}, 148);
-    };
 }
 
 pub fn choiceRow(label: []const u8, names: []const []const u8, current: usize, n: usize) ?usize {
@@ -9016,7 +9012,7 @@ fn updateModeStack() void {
             if (comp.items.len > 0) push(&st, &n, kmode("expression-line.completion"));
         }
     }
-    if (filePromptOpen() or layout_prompt or new_flow_prompt or doc.constrain_prompt != null or display_window) {
+    if (filePromptOpen() or layout_prompt or name_tiles != null or new_flow_prompt or doc.constrain_prompt != null or display_window) {
         push(&st, &n, kmode("dialog"));
     } else if (size_window) push(&st, &n, kmode("dialog.calibrate-size"));
     if (browser_pane.browserFocused()) push(&st, &n, kmode("browser"));
@@ -9612,6 +9608,13 @@ fn dispatchButtons() void {
             redraw.acted();
             break :found;
         };
+        // Not drawn: one of the selected thing's actions, behind the
+        // ribbon's Actions key.
+        if (verbs.find(dvui.currentWindow().arena(), want)) |v| {
+            verbs.do(v.ctx, v.verb);
+            scripted_press = null;
+            redraw.acted();
+        }
     }
     const n = button_events_n;
     button_events_n = 0;
@@ -9645,8 +9648,7 @@ pub fn runButtonAction(inv: keymap.Invocation) bool {
             .region => |r| canvas_arrays.removeRegionOf(r.parent, r.region),
             else => return false,
         },
-        kact("track.name-tiles") => regionNameKeys(),
-        kact("panel.name-tiles") => panelNameKeys(),
+        kact("track.name-tiles"), kact("panel.name-tiles") => askTilePrefix(),
         kact("track.flow.show") => switch (doc.state.context) {
             .region => |r| if (doc.state.model.trackFlow(r.parent, r.region)) |f| {
                 doc.state.context = .{ .flow = f.id };
@@ -9721,33 +9723,53 @@ fn regionMakeTracks() void {
     } else |_| tell("The tracks were not made. ");
 }
 
-/// The prefix keys are named with, in flow order (K1, K2 …).
-var key_name_prefix: [16]u8 = .{'K'} ++ @as([15]u8, @splat(0));
-var key_name_prefix_len: usize = 1;
+/// Name tiles in order: what is being named, asked for its prefix.
+var name_tiles: ?Context = null;
+var name_tiles_new = false;
 
-/// The context track's flow's keys named in order.
-fn regionNameKeys() void {
-    const r = switch (doc.state.context) {
-        .region => |r| r,
-        else => return,
-    };
-    const prefix = key_name_prefix[0..key_name_prefix_len];
-    if (act(.nameKeysInOrder, .{ r.parent, r.region, prefix })) |n| {
-        tellFmt("{d} keys named. ", .{n});
-    } else |err| tell(if (err == error.DuplicateDesignator) "A name is another key's elsewhere: none renamed. " else "The keys were not named. ");
+/// The prefix tiles were last named with (K1, K2 …).
+var tile_prefix: [16]u8 = .{'K'} ++ @as([15]u8, @splat(0));
+var tile_prefix_len: usize = 1;
+
+fn askTilePrefix() void {
+    switch (doc.state.context) {
+        .region, .panel => {},
+        else => return tell("Choose a track or a panel first: its tiles are named. "),
+    }
+    name_tiles = doc.state.context;
+    name_tiles_new = true;
 }
 
-/// The context panel's keys named in order (its tracks in turn, each
-/// flow's keys): a keyboard of one flow a row named K1 … through all rows.
-fn panelNameKeys() void {
-    const pi = switch (doc.state.context) {
-        .panel => |pi| pi,
-        else => return,
-    };
-    const prefix = key_name_prefix[0..key_name_prefix_len];
-    if (act(.nameKeysInPanel, .{ Parent{ .panel = pi }, prefix })) |n| {
-        tellFmt("{d} keys named. ", .{n});
-    } else |err| tell(if (err == error.DuplicateDesignator) "A name is another key's elsewhere: none renamed. " else "The keys were not named. ");
+/// Asks for the prefix, then names the track's flow's tiles in order, or
+/// the panel's (its tracks in turn, each flow's tiles: a keyboard of one
+/// flow a row named K1 … through all rows).
+fn nameTilesPrompt() void {
+    const what = name_tiles orelse return;
+    switch (prompts.line(@src(), .{
+        .group = "dialog.name-tiles",
+        .title = "Name tiles in order",
+        .label = "Prefix",
+        .initial = tile_prefix[0..tile_prefix_len],
+        .note = "K names them K1, K2 and so on, in the order they flow.",
+        .confirm = "name",
+        .new = &name_tiles_new,
+        .window = .{ .w = 420, .h = 200, .overlay = 24 },
+    })) {
+        .open => {},
+        .cancelled => name_tiles = null,
+        .given => |text| {
+            name_tiles = null;
+            tile_prefix_len = @min(text.len, tile_prefix.len);
+            @memcpy(tile_prefix[0..tile_prefix_len], text[0..tile_prefix_len]);
+            const prefix = tile_prefix[0..tile_prefix_len];
+            const named = switch (what) {
+                .region => |r| act(.nameKeysInOrder, .{ r.parent, r.region, prefix }),
+                .panel => |pi| act(.nameKeysInPanel, .{ Parent{ .panel = pi }, prefix }),
+                else => return,
+            };
+            if (named) |n| tellFmt("{d} tiles named. ", .{n}) else |err| tell(if (err == error.DuplicateDesignator) "A name is another tile's elsewhere: none renamed. " else "The tiles were not named. ");
+        },
+    }
 }
 
 /// The context track taken out of its flow.
@@ -10107,7 +10129,7 @@ pub fn keyButtonText(src: std.builtin.SourceLocation, text: []const u8, arg: i32
 
 /// Whether button `tag` is kept out of sight: it, or the action it
 /// stands for, unfinished outside developer mode (maturity.zig).
-fn hiddenButton(tag: []const u8) bool {
+pub fn hiddenButton(tag: []const u8) bool {
     if (maturity.hidden(tag)) return true;
     if (elements.actionName(tag)) |a| return maturity.hidden(a);
     return false;
@@ -10755,6 +10777,11 @@ const handlers_shell = [_]ButtonHandler{
     handler("ribbon.styles", struct {
         fn f(_: i32) void {
             ribbon_pane.openDrop(.styles);
+        }
+    }.f),
+    handler("ribbon.actions", struct {
+        fn f(_: i32) void {
+            ribbon_pane.openDrop(.actions);
         }
     }.f),
     handler("ribbon.drop.shape", struct {
@@ -12545,17 +12572,6 @@ fn properties() !void {
                 if (canvas_grids.measureProp(asElement("panel.width"), panel.w, 0.01, 100000, 3)) |v| actM(mergeKey(.{ "panel size", pi }), .setPanelSize, .{ pi, v, panel.h }) catch {};
                 if (canvas_grids.measureProp(asElement("panel.height"), panel.h, 0.01, 100000, 12)) |v| actM(mergeKey(.{ "panel size", pi }), .setPanelSize, .{ pi, panel.w, v }) catch {};
             } else if (panel.construction == null) propText("Size", "{d:.2} × {d:.2} mm", .{ panel.wMm(), panel.hMm() }, 3);
-            if (panel.content.regions.items.len > 0) {
-                // Its keys named in order: its tracks in turn, each flow's
-                // keys (one flow a row named as one).
-                const prefix = key_name_prefix[0..key_name_prefix_len];
-                if (textProp(asElement("panel.key-prefix"), prefix, 30)) |v| {
-                    key_name_prefix_len = @min(v.len, key_name_prefix.len);
-                    @memcpy(key_name_prefix[0..key_name_prefix_len], v[0..key_name_prefix_len]);
-                }
-                var lb: [64]u8 = undefined;
-                actionButton(@src(), "panel.name-tiles", std.fmt.bufPrint(&lb, "Name tiles in order: {s}1, {s}2 …", .{ prefix, prefix }) catch "Name tiles in order", 0, .{ .expand = .horizontal, .id_extra = 31 });
-            }
             canvas_transform.objectProps(panel.id, 9800);
             canvas_panels.panelFoldProps(pi);
             if (panel.sketch.obj() != null) sketch_properties.sketchPanelProperties(pi) else if (panel.construction != null) shapedContainerProperties(pi) else propText("Outline", "{s}", .{if (panel.edge) |e| e.prim.label() else "Rectangle"}, 8);
@@ -12570,11 +12586,8 @@ fn properties() !void {
                 if (i.ink_outside > 0) propText("Issue", "ink area {d:.2} mm in margin", .{i.ink_outside}, 21);
             }
             try propFont("Legend font", 5);
-            if (doc.panel_edit == null) actionButton(@src(), "panel.edit", null, 0, .{ .expand = .horizontal, .margin = .{ .y = 6 } });
             try canvas_grids.panelGrids(pi);
             try canvas_panels.panelFab(pi);
-            if (doc.state.model.has_sheet) return;
-            actionButton(@src(), "panel.release", null, 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
         },
         .region => |r| {
             if (doc.state.model.isReading(r.parent, r.region)) {
@@ -12597,7 +12610,6 @@ fn properties() !void {
             // rows and columns are two settings of these.
             if (canvas_grids.numberProp(asElement("track.direction"), region.direction, -360, 360, 131)) |v| canvas_arrays.setOrientationOf(r.parent, r.region, v, region.rotation);
             if (canvas_grids.numberProp(asElement("track.rotation"), region.rotation, -360, 360, 132)) |v| canvas_arrays.setOrientationOf(r.parent, r.region, region.direction, v);
-            if (!region.supported()) propText(asElement("track.orientation-issue"), "{s}", .{"set as the nearest of rows or columns for now"}, 133);
             // Its transform (the owner, 2026-11-29: track rotation): set as
             // unturned, then turned, skewed or scaled whole.
             canvas_transform.objectProps(region.id, 9800);
@@ -12608,40 +12620,13 @@ fn properties() !void {
                 const rows = region.major() == .row;
                 trackSizeProp(asElement("track.length"), r.parent, r.region, if (rows) "length" else "depth", 3);
                 if (!is_track) trackSizeProp(asElement("track.depth"), r.parent, r.region, if (rows) "depth" else "length", 22);
-                if (region.style.obj() != null) propText(asElement("track.size"), "{d:.1} × {d:.1} mm", .{ layout.model.measure.mmOf(region.length), layout.model.measure.mmOf(region.depth) }, 23);
             }
             if (region.style.obj() != null) {
                 if (flow_view.flowStyled(r.parent, r.region) == null) flow_view.leadingProps(r.parent, r.region);
-            } else propText(asElement("track.pitch"), "{d:.2} mm", .{region.pitchMm()}, 4);
-            if (!is_track) propText(elementLabel("track.rows", if (region.major() == .row) null else "Columns"), "{d}", .{flow_view.tracksIn(r.parent, r.region).len}, 5);
-            const head = doc.state.model.threadHead(r.parent, r.region);
-            const is_head = head.parent.eql(r.parent) and head.region == r.region;
-            propText(asElement("track.items"), "{d}{s}", .{ doc.state.model.flowItems(head.parent, head.region).len, if (!is_head) " in its flow" else "" }, 8);
-            if (region.style.obj() == null) {
-                // Its keys named in flow order: the prefix, then 1, 2 …
-                const prefix = key_name_prefix[0..key_name_prefix_len];
-                if (textProp(asElement("track.key-prefix"), prefix, 24)) |v| {
-                    key_name_prefix_len = @min(v.len, key_name_prefix.len);
-                    @memcpy(key_name_prefix[0..key_name_prefix_len], v[0..key_name_prefix_len]);
-                }
-                var lb: [64]u8 = undefined;
-                actionButton(@src(), "track.name-tiles", std.fmt.bufPrint(&lb, "Name tiles in order: {s}1, {s}2 …", .{ prefix, prefix }) catch "Name tiles in order", 0, .{ .expand = .horizontal, .id_extra = 25 });
             }
-            if (placedOf(r.parent)) |pl| for (pl.issues) |i| {
-                if (i.kind == .region_outside and i.region == r.region) propText(asElement("track.outside-issue"), "{d:.2} mm past the panel", .{i.amount}, 7);
-            };
+            const head = doc.state.model.threadHead(r.parent, r.region);
             if (region.prototype.obj() != null) propText(asElement("track.prototype"), "{s}", .{doc.state.model.nameOf(doc.state.model.proto(layout.model.refId(region.prototype)))}, 6);
             if (layout.model.optId(region.style)) |sid| if (doc.state.model.styleIndex(sid) != null) propText(asElement("track.style"), "{s}, one line ({d:.2} mm)", .{ doc.state.model.nameOf(doc.state.model.textStyle(sid)), region.pitchMm() }, 9);
-            // A region's rows (or columns) as tracks of their own, where
-            // they are now, its flow running on through them.
-            if (!is_track) {
-                const placed_rows = flow_view.tracksIn(r.parent, r.region);
-                var lb: [48]u8 = undefined;
-                const label = std.fmt.bufPrint(&lb, "Make tracks of its {d} {s}", .{ placed_rows.len, if (region.major() == .row) "rows" else "columns" }) catch "Make tracks";
-                if (placed_rows.len > 0) actionButton(@src(), "track.make-tracks", label, 0, .{ .expand = .horizontal, .id_extra = 134, .margin = .{ .y = 6 } });
-            }
-            canvas_figures.outlineButtons(region.id);
-            actionButton(@src(), "track.remove", "Remove content layout", 0, .{ .expand = .horizontal, .id_extra = 135, .margin = .{ .y = 6 } });
             try style_props.trackFlowProperties(r.parent, r.region);
             sketch_captions.textInkProperties(r.parent, r.region);
             if (region.caption.obj() != null) captionConnectorProperties(refId(region.caption));
@@ -12651,22 +12636,11 @@ fn properties() !void {
             flow_view.threadProperties(r.parent, r.region);
             if (!expr_first) try style_props.expressionProperties();
         },
-        .row => |r| {
-            const pt = flow_view.placedTrack(r.parent, r.region, r.row);
-            const member = if (pt) |x| x.member else r.region;
-            const on = if (pt) |x| x.parent else r.parent;
-            // A track that no longer exists shows nothing.
-            if (!doc.state.model.hasParent(on) or member >= doc.state.model.regionsIn(on).len) return;
-            const region = doc.state.model.regionsIn(on)[member];
-            propText(canvas_arrays.trackWord(region.major()), "{d} of {d} in {s}", .{ (if (pt) |x| x.local else r.row) + 1, flow_view.tracksIn(on, member).len, doc.state.model.nameOf(region) }, 1);
-            var where_buf: [96]u8 = undefined;
-            propText("Placed", "{s}", .{canvas_tracks.trackWhere(&where_buf, r.parent, r.region, r.row)}, 2);
-            var held: usize = 0;
-            for (flow_view.flowItems(r.parent, r.region)) |it| {
-                if (it.segment == r.row and !flow_view.isBreak(r.parent, it)) held += 1;
-            }
-            propText("Items", "{d}", .{held}, 3);
-        },
+        // Lists: the Browser counts them, and their Actions add to them.
+        .sketches, .figures, .image_files, .prototypes, .flows, .sheets, .templates, .plans, .canvases => noProperties("A list has no properties. What can be done with it: Actions in the ribbon, or a right-click on it in the Browser."),
+        // A row has nothing of its own saved: its layout's Properties have
+        // how it is set, its tooltip in the Browser where it is.
+        .row => noProperties("A row is set by its content layout."),
         .tile => |id| {
             try tileProperties(id);
             tile_sketch.tileSketchParams(id);
@@ -12682,11 +12656,8 @@ fn properties() !void {
         .figure_place => |c| canvas_figures.figurePlaceProperties(c.space, c.index),
         .guide => |g| canvas_tracks.guideProperties(g.space, g.index),
         .sketch => |sc| sketch_properties.sketchProperties(sc.space, sc.index),
-        .sketches => sketch_properties.sketchesProperties(),
         .sketch_def => |i| sketch_properties.sketchDefProperties(i),
-        .figures => figure_props.figuresProperties(),
         .figure_def => |i| figure_props.figureProperties(i),
-        .image_files => figure_props.imageFilesProperties(),
         .image_file => |i| figure_props.imageFileProperties(i),
         .references3d => refs3d.references3dProperties(),
         .reference3d => |i| refs3d.reference3dProperties(i),
@@ -12697,21 +12668,16 @@ fn properties() !void {
         .ref_plane => |id| ref_planes.properties(id),
         .plan_face => |f| finishes.faceProperties(f),
         .grid => |g| try canvas_grids.gridProperties(g.parent, g.index),
-        .prototypes => propText("Prototypes", "{d}", .{doc.state.model.prototypes.items.len}, 1),
         .prototype => |id| {
             try prototypeProperties(id);
             tile_sketch.prototypeSketch(id);
         },
-        .flows => flow_view.flowsProperties(),
         .flow => |id| flow_view.flowProperties(id),
-        .sheets => sheet_view.sheetsProperties(),
         .styles => try style_props.stylesProperties(),
         .style => |sid| try style_props.styleProperties(sid),
-        .templates => propText("Style templates", "{d}", .{doc.state.model.templates.items.len}, 1),
         .template => |id| try flow_view.templateProperties(id),
         .processes => manufacture_view.processesProperties(),
         .process => |id| manufacture_view.processProperties(id),
-        .plans => manufacture_view.plansProperties(),
         .plan => |id| manufacture_view.planProperties(id),
         .materials => manufacture_view.materialsProperties(),
         .material => |id| manufacture_view.materialProperties(id),
@@ -12720,10 +12686,16 @@ fn properties() !void {
         // Shown as the picked constraint (`pickedConstraintProperties`).
         .constraint => {},
         .extensions => extensionsProperties(),
-        .canvases => propText("Canvases", "{d}", .{doc.state.model.spaces.items.len}, 1),
         .definitions => propText("What the file's spaces share and are made from", "", .{}, 1),
         .extension => |i| extensionProperties(i),
     }
+}
+
+/// Said where the thing selected has nothing saved of its own.
+fn noProperties(why: []const u8) void {
+    var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .margin = .{ .y = 4 } });
+    defer tl.deinit();
+    tl.addText(i18n.text(why), .{ .color_text = .{ .color = words.ink(.quiet) } });
 }
 
 /// The extensions: how many, and the packages refused.
@@ -12764,18 +12736,6 @@ fn tileProperties(id: TileId) !void {
     defer popGroup(saved_group);
     const t = doc.state.model.tileConst(id);
     propText("Designator", "{s}", .{t.designator}, 1);
-    // Its sequence number: its place in its track or grid (2026-12-12).
-    if (doc.state.model.tileSequence(id)) |seq| propText("Number", "{d} in {s}", .{ seq.n, seq.name }, 3);
-    if (t.made) |md| if (doc.state.model.sheetIndex(refId(md.sheet))) |si| {
-        // A build sheet's piece: its sheet, row and copy.
-        const sh = doc.state.model.sheets.items[si];
-        for (sh.grid.items, 0..) |r, ri| if (r.id == md.row) {
-            const n = doc.state.model.buildQuantity(sh, ri);
-            propText("Made from", "{s}, row {s} (copy {d} of {d})", .{ sh.name, sh.rowName(ri), md.copy + 1, n }, 2);
-            keyButton(@src(), "show-the-row", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
-            break;
-        };
-    };
     // Its u, for its measurements in u: its prototype's, in its track.
     accepted.u_mm = blk: {
         const pidx = doc.state.model.protoIndex(t.protoId()) orelse break :blk null;
@@ -12795,19 +12755,10 @@ fn tileProperties(id: TileId) !void {
         if (canvas_grids.numberProp("X, mm", at.x, -100000, 100000, 12)) |v| actM(mergeKey(.{ "panel tile x", id }), .movePanelTile, .{ id, geom.Point{ .x = v, .y = at.y } }) catch {};
         if (canvas_grids.numberProp("Y, mm", at.y, -100000, 100000, 13)) |v| actM(mergeKey(.{ "panel tile y", id }), .movePanelTile, .{ id, geom.Point{ .x = at.x, .y = v } }) catch {};
         canvas_transform.objectProps(id, 9800);
-        keyButton(@src(), "place-another", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
-        keyButton(@src(), "explode", 0, .{ .expand = .horizontal });
     }
     if (on_grid == null and on_panel == null) {
         try sizeProperty(id, .horizontal);
         try sizeProperty(id, .vertical);
-    }
-    const found = if (on_grid == null and on_panel == null) findTile(id) else null;
-    if (found) |f| {
-        const pt = f.tile;
-        propText("Body", "{d:.2} × {d:.2} mm", .{ pt.body.width(), pt.body.height() }, 3);
-        propText("Position", "({d:.2}, {d:.2}) mm in panel", .{ pt.body.x0, pt.body.y0 }, 4);
-        propText("Row", "{d}", .{pt.row + 1}, 5);
     }
     if (on_grid == null) if (flowPosOf(id)) |at| {
         const gap = doc.state.model.flowItems(at.parent, at.region)[at.index].gap;
@@ -12844,15 +12795,6 @@ fn tileProperties(id: TileId) !void {
         te.deinit();
         if (focused) doc.expr_track = tt.id;
         if (offered) |now| try setSlotText(null, id, tt.id, now);
-        propText("Runs", "{s}, {s}", .{ if (tt.major == .row) "in rows" else "down columns, a character at a time", @tagName(tt.alignment) }, n + 1);
-        if (found) |f| {
-            if (placedOf(f.parent)) |pl| for (pl.issues, 0..) |i, q| if (i.tile == id and i.slot == k) {
-                propText("Issue", "{s}", .{@tagName(i.kind)}, n + 2 + @min(q, 5));
-            };
-            for (doc.state.intrusions) |i| if (i.tile == id and i.slot == k) {
-                propText("Issue", "ink {d:.2} mm into the sheet margin", .{i.amount}, n + 8);
-            };
-        }
     }
 }
 
@@ -12884,7 +12826,6 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
         _ = actM(mergeKey(.{ "prototype name", id }), .renameObject, .{ p.id, name }) catch {};
         return;
     }
-    propText("Used by", "{d} tiles", .{doc.state.model.prototypeUses(id)}, 2);
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 3 });
         defer row.deinit();
@@ -13166,15 +13107,12 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
     keyButton(@src(), "add-colour-slot", 0, .{ .id_extra = 796, .gravity_x = 1, .margin = .{ .y = 8 } });
     keyButton(@src(), "add-colour-area", 0, .{ .id_extra = 795, .expand = .horizontal, .margin = .{ .y = 8 } });
     keyButton(@src(), "add-picture-slot", 0, .{ .id_extra = 797, .expand = .horizontal, .margin = .{ .y = 8 } });
-    keyButton(@src(), "make-pieces-from-a-sheet", 0, .{ .id_extra = 798, .expand = .horizontal, .margin = .{ .y = 8 } });
-    if (p.back.obj() == null and p.back_of.obj() == null) keyButton(@src(), "add-a-back-face", 0, .{ .id_extra = 799, .expand = .horizontal, .margin = .{ .y = 8 } });
 
     refs3d.prototypeSolids(id, p);
 
     heading("Art", .{}, 600);
     const art = p.art orelse {
         propText("Look", "plain, from the margins", .{}, 601);
-        keyButton(@src(), "add-keycap-art", 0, .{ .id_extra = 602, .gravity_x = 1 });
         return;
     };
     for (art.layers, 0..) |layer, li| {
@@ -13183,17 +13121,11 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
         if (style_props.paintEditor(layer.paint, n + 1)) |paint| try act(.setLayerPaint, .{ id, li, paint });
     }
     endSection();
-    {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .gravity_x = 1, .id_extra = 690, .margin = .{ .y = 8 } });
-        defer row.deinit();
-        if (!isKeycap(p.art)) keyButton(@src(), "redraw-from-margins", 0, .{ .id_extra = 691 });
-        keyButton(@src(), "remove-art", 0, .{ .id_extra = 692 });
-    }
 }
 
 /// Whether `art` is a keycap's two layers, body and face, so it can be
 /// redrawn from the insets without losing anything.
-fn isKeycap(art: ?layout.art.Art) bool {
+pub fn isKeycap(art: ?layout.art.Art) bool {
     const a = art orelse return false;
     return a.layers.len == 2 and std.mem.eql(u8, a.layers[0].name, "body") and std.mem.eql(u8, a.layers[1].name, "face");
 }
@@ -13433,7 +13365,6 @@ fn libraryProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
         }
     }
     paramLinks(it, obj, g);
-    keyButton(@src(), "explode", 0, .{ .id_extra = 9790, .margin = .{ .y = 6 } });
 }
 
 /// Whether prototype `p`'s sketch has a picture named `name`.
@@ -13666,8 +13597,6 @@ fn offsetProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
         if (n != copies and sketch_session.skEdit(.{ .object_prop = .{ .object = obj, .name = "copies", .value = @floatFromInt(n) } }) != null) reshow(obj, n);
         if (n != copies) return;
     }
-    keyButton(@src(), "other-side", 0, .{ .id_extra = 9721, .margin = .{ .y = 6 } });
-    keyButton(@src(), "explode", 0, .{ .id_extra = 9790, .margin = .{ .y = 6 } });
 }
 
 /// A symmetry's properties: how many copies in a turn (about a centre),
@@ -13704,7 +13633,6 @@ fn symmetryProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
             }
         }
     }
-    keyButton(@src(), "explode", 0, .{ .id_extra = 9790, .margin = .{ .y = 6 } });
 }
 
 /// A tessellation's properties: its tile and whether only whole tiles are

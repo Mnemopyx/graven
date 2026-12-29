@@ -18,6 +18,8 @@ const maturity = @import("maturity.zig");
 const ribbon_pane = @import("ribbon_pane.zig");
 const i18n = @import("i18n.zig");
 const words = @import("words.zig");
+const verbs = @import("verbs.zig");
+const doc = @import("doc.zig");
 
 /// A command search can find: its action and the name it is known by.
 /// A button drawn on screen (a ribbon key, a tool's strip, a pane's
@@ -121,6 +123,11 @@ fn onScreen() []const Command {
         const act = keymap.R.actionByName(e.action orelse e.id) orelse continue;
         out.append(a, .{ .action = act, .label = o.label, .tag = o.tag, .arg = o.arg }) catch break;
     }
+    // What can be done with the thing selected, behind its Actions key.
+    for (verbs.offer(a, doc.state.context).verbs) |v| {
+        const act = app.buttonActionId(v.id) orelse continue;
+        out.append(a, .{ .action = act, .label = v.name(), .tag = v.id, .arg = v.arg }) catch break;
+    }
     return out.items;
 }
 
@@ -193,6 +200,7 @@ pub fn field() void {
         leave();
         // A button on screen: pressed, as a click on it is (on the context).
         if (c.tag) |t| {
+            if (verbs.find(dvui.currentWindow().arena(), t)) |v| doc.state.context = v.ctx;
             app.pushButtonEvent(t, c.arg);
         } else if (!app.runButtonAction(.{ .action = c.action, .arg = 0 })) {
             app.tellFmt("{s}: nothing for it to do here. ", .{i18n.text(c.label)});

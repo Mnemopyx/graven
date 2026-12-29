@@ -28,9 +28,10 @@
 # not data: it comes from the tile's state (canvas/ribbon.zig).
 
 [view]
-canvas = ["+canvas", "+common"]
-sketch = ["+sketch", "+common"]
+canvas = ["ribbon.actions", "|", "+canvas", "+common"]
+sketch = ["ribbon.actions", "|", "+sketch", "+common"]
 sheet = [
+    "ribbon.actions", "|",
     "sheet.cell.insert-rows", "sheet.cell.delete-rows",
     "sheet.cell.insert-columns", "sheet.cell.delete-columns", "|",
     "sheet.cell.merge-cells", "sheet.cell.merge-across",
@@ -44,7 +45,7 @@ sheet = [
 ]
 # A flow's workspace (its galley): the flow's own verbs.
 flow = [
-    "flows.new", "|",
+    "ribbon.actions", "|", "flows.new", "|",
     "text.paragraph.heading-1", "text.paragraph.heading-2",
     "text.paragraph.heading-3", "text.paragraph.body", "|",
     "text.insert-table", "text.table.add-row", "text.table.add-column",
@@ -53,7 +54,7 @@ flow = [
     "text.style.strike", "text.style.superscript", "text.style.subscript", "|",
     "flow.export-rtf", "flow.make-independent", "|", "flow.remove"]
 plan = [
-    "plan.add-an-operation", "|",
+    "ribbon.actions", "|", "plan.add-an-operation", "|",
     "plan.checks.check-this-plan", "plan.checks.clear-results", "|",
     "plan.slice", "plan.stop-slicing", "plan.write-files-for-this-plan", "|",
     "plan.step-back", "plan.step-on", "|",
@@ -154,6 +155,11 @@ icon = "transform"
 
 [tile."tool.insert-figure"]
 icon = "insert_figure"
+
+# What can be done with the thing selected (verbs.zig).
+[tile."ribbon.actions"]
+entypo = "dots_three_vertical"
+panel = "actions"
 
 [tile."ribbon.layers"]
 icon = "layers"

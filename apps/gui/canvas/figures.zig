@@ -345,18 +345,9 @@ pub fn panelUnderForFigure(at: geom.Point) ?usize {
     return best;
 }
 
-/// The buttons for the outline of `obj` (a track, a placed figure), in the
-/// current group: drawn by hand as a sketch, or made for it again.
-pub fn outlineButtons(obj: layout.model.ObjectId) void {
-    const drawn = doc.state.model.outlineSketch(obj) != null;
-    app.keyButton(@src(), if (drawn) "edit-outline" else "draw-outline", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
-    if (drawn) app.keyButton(@src(), "remake-outline", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
-}
-
 /// Border (Box or Dubins), its least radius, and Apply, for the
 /// placement `obj` bordered by `b`, in the current group.
 pub fn borderProps(obj: layout.model.ObjectId, b: layout.model.FigureBorder, n: usize) void {
-    outlineButtons(obj);
     if (b.kind == .drawn) return;
     if (doc.border_pending.obj != obj) doc.border_pending = .{ .obj = obj, .kind = b.kind, .radius = layout.model.measure.mmOf(b.radius) };
     {
@@ -391,7 +382,6 @@ pub fn figurePlaceProperties(space: usize, index: usize) void {
         };
     };
     app.propText("Height", "{d:.2} mm (keeps its proportions)", .{layout.model.measure.mmOf(fp.h)}, 5);
-    app.keyButton(@src(), "show-figure", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
     var mb: [32]u8 = undefined;
     if (app.sizesProp("Margin, mm", std.fmt.bufPrint(&mb, "{d:.2}", .{layout.model.measure.mmOf(fp.margin)}) catch "", 6)) |list| if (list.len == 1) {
         app.act(.setFigurePlace, .{ space, index, doc.state.model.posOf(fp), layout.model.measure.mmOf(fp.w), list[0], doc.state.model.layerOf(space, fp.id) }) catch {
@@ -400,5 +390,4 @@ pub fn figurePlaceProperties(space: usize, index: usize) void {
     };
     borderProps(fp.id, fp.border, 7);
     canvas_transform.objectProps(fp.id, 9800);
-    app.keyButton(@src(), "remove-figure", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
 }

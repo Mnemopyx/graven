@@ -297,7 +297,7 @@ pub fn openExtension(ext_id: []const u8) void {
 }
 
 /// An extension file a sheet came from: `ext:<id>@<version>/<path>`.
-const ExtSource = struct { id: []const u8, version: []const u8, path: []const u8 };
+pub const ExtSource = struct { id: []const u8, version: []const u8, path: []const u8 };
 
 pub fn extSource(sh: *const layout.model.LegendSheet) ?ExtSource {
     if (sh.sources.items.len == 0) return null;

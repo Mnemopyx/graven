@@ -443,16 +443,12 @@ pub fn skPathProperties(it: sketch_session.SkPlace) void {
             var tb: [96]u8 = undefined;
             app.propText("Held", "{s}", .{sketch_annotate.skConstraintText(&tb, s.constraints.items[ci])}, 8408);
         }
-        app.keyButton(@src(), "hold-length", 0, .{ .expand = .horizontal, .margin = .{ .y = 6 } });
-        if (w.count > 0) app.keyButton(@src(), "hold-part-length", 0, .{ .expand = .horizontal });
-        app.keyButton(@src(), "remove-marks", 0, .{ .expand = .horizontal, .margin = .{ .y = 6 } });
         return;
     }
     const len = sketch_paths.skSelectionLength(s) orelse return;
     const saved_group = app.pushGroup("path");
     defer app.popGroup(saved_group);
     app.propText("Path length", "{d:.3} {s}", .{ len * app.lenPerMm(), app.lenSymbol() }, 8406);
-    app.keyButton(@src(), "hold-length", 0, .{ .expand = .horizontal, .margin = .{ .y = 6 } });
 }
 
 /// The sketch being edited as it is shown, a tool's trial with it: its
@@ -462,11 +458,6 @@ pub fn sketchModeProperties() void {
     defer app.popGroup(saved_group);
     const it = sketch_session.skShown() orelse return;
     app.propText("Sketch", "{s}", .{it.name}, 1);
-    if (sketch_session.skShownAnalysis()) |x| {
-        if (x.fully_constrained) app.propText("State", "{s}", .{"fully constrained"}, 2) else app.propText("Freedom", "{d} left", .{x.dof}, 2);
-        if (x.conflicting.len > 0) app.propText("Conflicts", "{d}", .{x.conflicting.len}, 3);
-        if (x.redundant.len > 0) app.propText("Redundant", "{d}", .{x.redundant.len}, 4);
-    }
     if (app.skSelectedConnection(it)) |ci| app.connectionProperties(doc.sketch_edit.?.sketch, ci);
     if (app.skSelectedObject(it)) |obj| app.objectProperties(it, obj);
     sketch_guides.properties(it);
@@ -828,61 +819,16 @@ pub fn sketchProperties(space: usize, index: usize) void {
     const it = sketch_session.viewPlace(space, index) orelse return;
     app.propText("Sketch", "{s}", .{it.name}, 1);
     app.propText("Origin", "({d:.2}, {d:.2}) {s}", .{ it.at.x * app.lenPerMm(), it.at.y * app.lenPerMm(), app.lenSymbol() }, 2);
-    if (sketch_on_canvas.sketchExtent(it)) |b| app.propText("Extent", "{d:.2} × {d:.2} {s}", .{ b.width() * app.lenPerMm(), b.height() * app.lenPerMm(), app.lenSymbol() }, 3);
-    var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
-    defer arena.deinit();
-    if (it.sketch.analyse(doc.state.gpa, arena.allocator())) |x| {
-        app.propText("Constrained", "{s}", .{if (x.fully_constrained) "fully" else "not fully"}, 4);
-    } else |_| {}
     canvas_transform.objectProps(it.view, 9800);
-    app.keyButton(@src(), "edit-sketch", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-    // An enclosed sketch may be made a panel (or part) here.
-    app.keyButton(@src(), "make-panel", 0, .{ .expand = .horizontal });
 }
 
 /// A sketch of the document (from the tree): its views, and where to place
 /// one.
-/// The document's sketches: how many, and New sketch (in its own space).
-pub fn sketchesProperties() void {
-    const saved_group = app.pushGroup("sketches");
-    defer app.popGroup(saved_group);
-    app.propText("Sketches", "{d}", .{doc.state.model.sketches.items.len}, 1);
-    app.keyButton(@src(), "new-sketch", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-    // Their captions' texts as a sheet: a row a caption, by name; the
-    // default text, then a column a language.
-    var captions: usize = 0;
-    for (doc.state.model.sketches.items) |it| captions += it.captions.items.len;
-    if (captions > 0) app.keyButton(@src(), "make-a-text-sheet", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-}
-
 pub fn sketchDefProperties(index: usize) void {
     const saved_group = app.pushGroup("sketch");
     defer app.popGroup(saved_group);
     const sk = doc.state.model.sketchAt(index) catch return;
     app.propText("Name", "{s}", .{doc.state.model.nameOf(sk)}, 1);
-    var views: usize = 0;
-    for (doc.state.model.spaces.items) |sp| for (sp.sketch_views.items) |v| {
-        if (refId(v.sketch) == sk.id) views += 1;
-    };
-    var panels: usize = 0;
-    for (doc.state.model.panels.items) |pn| {
-        if (refId(pn.sketch) == sk.id) panels += 1;
-    }
-    app.propText("Insets", "{d}", .{views}, 2);
-    app.propText("Panels", "{d}", .{panels}, 3);
-    var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
-    defer arena.deinit();
-    if (sk.sketch.analyse(doc.state.gpa, arena.allocator())) |x| {
-        app.propText("Constrained", "{s}", .{if (x.fully_constrained) "fully" else "not fully"}, 4);
-    } else |_| {}
-    // Shown in a canvas or a frame: a view of it at the middle of what is
-    // shown, or (enclosed) a panel there, its edge the sketch's outline.
-    if (!doc.state.model.isHome(doc.shown_space)) {
-        app.keyButton(@src(), "place-an-inset-here", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-        app.keyButton(@src(), "insert-as-a-panel-here", 0, .{ .expand = .horizontal, .margin = .{ .y = 2 } });
-        app.keyButton(@src(), "edit-in-its-own-space", 0, .{ .expand = .horizontal, .margin = .{ .y = 2, .h = 8 } });
-    } else if (doc.sketch_edit != null) app.keyButton(@src(), "make-a-panel", 0, .{ .expand = .horizontal, .margin = .{ .y = 8, .h = 8 } });
-    app.keyButton(@src(), "delete-sketch", 0, .{ .expand = .horizontal });
 }
 
 /// A sketch panel's own properties: its sketch, and how it cuts.
@@ -914,7 +860,6 @@ pub fn sketchPanelProperties(pi: usize) void {
     }
     var islands = pn.islands;
     if (app.tcheckbox(@src(), &islands, "Islands: a hole's holes stay solid", .{ .id_extra = 71 })) app.actV(.setPanelIslands, .{ pi, islands });
-    app.keyButton(@src(), "edit-its-sketch", 0, .{ .expand = .horizontal, .id_extra = 72 });
 }
 
 // Tiles from sketches -------------------------------------------------------------

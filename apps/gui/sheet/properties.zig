@@ -18,24 +18,21 @@ const view = @import("view.zig");
 const title_bar = @import("../title_bar.zig");
 
 /// A sheet from an extension's file: whether it still holds what that
-/// file makes, and the way back to it (Reload from extension).
-fn sourceStatus(sh: *const layout.model.LegendSheet) void {
-    const src = files.extSource(sh) orelse return;
-    const saved_group = app.pushGroup("sheet");
-    defer app.popGroup(saved_group);
-    app.propText("From", "{s} {s}, {s}", .{ src.id, src.version, src.path }, 10);
-    const csv = wasm_widgets.extensionFile(src.id, src.path);
-    const matches = if (csv) |t| doc.state.model.sheetMatchesCsv(sh, t) else false;
+/// file makes.
+pub fn sourceWords(sh: *const layout.model.LegendSheet, src: files.ExtSource) []const u8 {
+    const csv = wasm_widgets.extensionFile(src.id, src.path) orelse return "the extension or its file is not here";
     const now = if (wasm_widgets.indexOf(src.id)) |k| wasm_widgets.exts[k].version else "";
     const newer = !std.mem.eql(u8, now, src.version);
-    if (csv == null) {
-        app.propText("Source", "the extension or its file is not here", .{}, 11);
-    } else if (matches) {
-        app.propText("Source", "matches it{s}", .{if (newer) " (the extension is now newer)" else ""}, 11);
-    } else {
-        app.propText("Source", "edited since{s}", .{if (newer) "; the extension is now newer" else ""}, 11);
-    }
-    if (csv != null and !matches) app.keyButton(@src(), "reload-from-extension", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
+    if (doc.state.model.sheetMatchesCsv(sh, csv)) return if (newer) "matches it (the extension is now newer)" else "matches it";
+    return if (newer) "edited since; the extension is now newer" else "edited since";
+}
+
+/// Whether the sheet can be made again from its extension's file, which it
+/// no longer matches (Reload from extension).
+pub fn reloads(sh: *const layout.model.LegendSheet) bool {
+    const src = files.extSource(sh) orelse return false;
+    const csv = wasm_widgets.extensionFile(src.id, src.path) orelse return false;
+    return !doc.state.model.sheetMatchesCsv(sh, csv);
 }
 
 /// The heading of sheet `id`'s properties: a sheet is a sheet (Mnemopyx,
@@ -58,34 +55,9 @@ pub fn sheetProperties(id: layout.model.ObjectId) void {
     const si = m.sheetIndex(id) orelse return;
     const sh = m.sheets.items[si].*;
     app.propText("Name", "{s}", .{sh.name}, 1);
-    var cb: [200]u8 = undefined;
-    var n: usize = 0;
-    for (0..sh.gridCols()) |k| {
-        const piece = std.fmt.bufPrint(cb[n..], "{s}{s}", .{ if (k > 0) ", " else "", sh.colName(k) }) catch break;
-        n += piece.len;
-    }
-    app.propText("Columns", "{s}", .{cb[0..n]}, 2);
-    app.propText("Rows", "{d}", .{sh.gridRows()}, 3);
-    app.keyButton(@src(), "place-as-a-table", 0, .{ .id_extra = 40, .expand = .horizontal, .margin = .{ .y = 8 } });
-    if (layout.datasheets.builtin(sh.builtin)) |b| {
-        app.propText("Standards", "{s}", .{b.standards}, 8);
-        app.propText("Read-only", "a copy of Graven's built-in sheet (version {d})", .{sh.builtin_version}, 9);
-    }
-    sourceStatus(&sh);
+    if (sh.readOnly()) app.propText("Read-only", "a copy of Graven's built-in sheet (version {d})", .{sh.builtin_version}, 9);
     const a = dvui.currentWindow().arena();
-    var rows: std.ArrayList(usize) = .empty;
-    var cols: std.ArrayList(usize) = .empty;
-    m.sheetProblems(a, id, &rows, &cols) catch {};
-    if (cols.items.len > 0) app.propText("Not values", "{d} column{s} hold cells that are not measurements", .{ cols.items.len, if (cols.items.len == 1) "" else "s" }, 5);
-    // What reads it: each its own object.
     const rd = m.readersOf(id);
-    var rb: [160]u8 = undefined;
-    var rn: usize = 0;
-    if (rd.bindings > 0) rn += (std.fmt.bufPrint(rb[rn..], "{d} binding{s}", .{ rd.bindings, if (rd.bindings == 1) "" else "s" }) catch @as([]const u8, "")).len;
-    if (rd.texts > 0) rn += (std.fmt.bufPrint(rb[rn..], "{s}{d} text{s}", .{ if (rn > 0) ", " else "", rd.texts, if (rd.texts == 1) "" else "s" }) catch @as([]const u8, "")).len;
-    if (rd.slots > 0) rn += (std.fmt.bufPrint(rb[rn..], "{s}{d} slot{s} by tile number", .{ if (rn > 0) ", " else "", rd.slots, if (rd.slots == 1) "" else "s" }) catch @as([]const u8, "")).len;
-    if (rd.builder) rn += (std.fmt.bufPrint(rb[rn..], "{s}a tile sequence builder", .{if (rn > 0) ", " else ""}) catch @as([]const u8, "")).len;
-    app.propText("Read by", "{s}", .{if (rn > 0) rb[0..rn] else "nothing yet"}, 4);
     if (rd.texts > 0) {
         // The language texts show: the document's, by column title.
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 7 });
@@ -97,9 +69,6 @@ pub fn sheetProperties(id: layout.model.ObjectId) void {
         if (app.tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 7 })) app.actV(.setSheetShown, .{ id, choice });
     }
     if (m.buildOf(id)) |b| buildSheetProperties(id, sh, b);
-    app.keyButton(@src(), "open-it-beside-the-canvas", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-    if (sh.readOnly()) app.keyButton(@src(), "make-an-editable-copy", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-    app.keyButton(@src(), "remove-sheet", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
 }
 
 /// A build sheet's properties: what it makes and where, the column its
@@ -107,12 +76,6 @@ pub fn sheetProperties(id: layout.model.ObjectId) void {
 fn buildSheetProperties(id: layout.model.ObjectId, sh: layout.model.LegendSheet, b: layout.model.SheetBuild) void {
     const m = &doc.state.model;
     const a = dvui.currentWindow().arena();
-    var made: usize = 0;
-    for (m.tiles.items) |t| if (!t.removed) if (t.made) |md| if (layout.model.refId(md.sheet) == id) {
-        made += 1;
-    };
-    const from = m.buildRows(&sh) orelse 0;
-    app.propText("Pieces", "{d} made from {d} row{s}", .{ made, from, if (from == 1) "" else "s" }, 3);
     // What it makes: a prototype (spacers left out).
     {
         var protos: std.ArrayList([]const u8) = .empty;
@@ -159,14 +122,6 @@ fn buildSheetProperties(id: layout.model.ObjectId, sh: layout.model.LegendSheet,
         app.propName("Quantity from");
         if (app.tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 12 })) if (choice != was) app.actV(.setSheetQuantity, .{ id, if (choice == 0) "" else sh.colName(choice - 1) });
     }
-    var rows: std.ArrayList(usize) = .empty;
-    var cols: std.ArrayList(usize) = .empty;
-    m.sheetProblems(a, id, &rows, &cols) catch {};
-    if (cols.items.len > 0) app.propText("Unused", "{d} column{s} match no slot", .{ cols.items.len, if (cols.items.len == 1) "" else "s" }, 5);
-    app.propText("", "Each row makes a piece of the prototype, as many as its quantity, in the flow chosen, in the sheet's order; its cells fill the pieces' slots, and typing on a piece edits its cell. Deleting a piece lowers its row's quantity.", .{}, 6);
-    app.keyButton(@src(), "open-it-beside-the-canvas", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-    app.keyButton(@src(), "stop-making-pieces", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-    app.keyButton(@src(), "remove-sheet", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
 }
 
 /// The chosen block's style: its known properties as fields, the others
@@ -361,7 +316,6 @@ pub fn sheetViewProperties() void {
     const si = m.sheetIndex(id) orelse return;
     const sh = m.sheets.items[si].*;
     app.headingAs("sheet.cell", "{s}", .{sh.name}, 9700);
-    sourceStatus(&sh);
     app.heading("Cell", .{}, 9740);
     const row = doc.sheet_sel.row;
     app.propText("Row", "{d}", .{row + 1}, 9701);
@@ -404,23 +358,6 @@ fn spanRows(sh: *const layout.model.LegendSheet) void {
         app.propName("Span down");
         if (accepted.numberField(@src(), f64, @floatFromInt(rows), 1, 100000, .{ .expand = .horizontal })) |v| edit.setSpan(cols, @intFromFloat(@round(v)));
     }
-}
-
-/// The document's sheets: how many, and making the interface sheet.
-pub fn sheetsProperties() void {
-    const saved_group = app.pushGroup("sheets");
-    defer app.popGroup(saved_group);
-    app.propText("Sheets", "{d}", .{doc.state.model.sheets.items.len}, 1);
-    app.keyButton(@src(), "new-sheet", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
-    // Graven's built-in sheet (the CSS colours: a read-only copy), then
-    // the extensions that add sheets (opened: their code imports them).
-    app.propText("Built-in", "color names", .{}, 2);
-    app.keyButton(@src(), "add-css-colours", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
-    app.propText("From extensions", "fastener sizes; 3D printing filaments", .{}, 3);
-    app.keyButton(@src(), "fastener-sheets", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
-    app.keyButton(@src(), "filaments", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
-    app.keyButton(@src(), "import-colours", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
-    if (app.labelSheetFind(undefined, doc.label_store.sheet) == null) app.keyButton(@src(), "make-interface-sheet", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
 }
 
 /// Where Properties › Format writes: the cells chosen, their rows, their

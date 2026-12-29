@@ -119,18 +119,11 @@ pub fn groupProperties(id: layout.model.ObjectId) !void {
     defer app.popGroup(saved_group);
     const g = doc.state.model.group(id) orelse return;
     app.propText("Name", "{s}", .{doc.state.model.nameOf(g)}, 1);
-    app.propText("Members", "{d}", .{g.members.items.len}, 2);
-    if (doc.state.model.parentGroup(id)) |p| if (doc.state.model.group(p)) |pg| app.propText("In group", "{s}", .{doc.state.model.nameOf(pg)}, 3);
-    app.propText("Moves", "{s}", .{"arrow keys, 1 mm, all together"}, 4);
     canvas_transform.objectProps(id, 9800);
-    app.keyButton(@src(), "ungroup", 0, .{ .margin = .{ .y = 8 } });
-    // On a panel: Make tile promotes it (its contents the prototype, its
-    // place the first tile).
-    if (groupPanel(id) != null) app.keyButton(@src(), "make-tile", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
 }
 
 /// The panel every member of group `id` is on, if they are all on one.
-fn groupPanel(id: layout.model.ObjectId) ?usize {
+pub fn groupPanel(id: layout.model.ObjectId) ?usize {
     var objs: std.ArrayList(layout.model.ObjectId) = .empty;
     doc.state.model.leaves(id, &objs) catch return null;
     var panel: ?usize = null;
@@ -147,49 +140,38 @@ fn groupPanel(id: layout.model.ObjectId) ?usize {
     return panel;
 }
 
-/// Objects picked with Select area: how many, and what can be done with
-/// them: group them in place, or move or copy them to another space.
+/// Objects picked with Select area: how many (what can be done with them
+/// is in verbs.zig).
 pub fn selectionProperties() !void {
     const saved_group = app.pushGroup("selection");
     defer app.popGroup(saved_group);
     app.propText("Objects", "{d}", .{doc.selection.items.len}, 1);
-    // An area drawn inside a panel: what is drawn there may become a tile.
-    if (selectedArea() != null) app.keyButton(@src(), "make-tile", 0, .{ .expand = .horizontal, .margin = .{ .y = 6 } });
-    if (doc.selection.items.len == 0) return;
     if (doc.selection.items.len == 1) app.propText("Object", "{s}", .{canvas_pointer.objectName(doc.selection.items[0])}, 2);
-    // Grouping and moving to a frame are for what is directly in a space.
+}
+
+/// Where the selection is: all of it directly in a space (it may be grouped,
+/// moved to a frame), tracks and art on one panel (grouped), or not
+/// together.
+pub fn selectionWhere() enum { space, panel, mixed } {
+    if (doc.selection.items.len == 0) return .mixed;
     const in_space = for (doc.selection.items) |id| {
         if (doc.state.model.group(id) != null) continue;
         const parent = constrain.parentOf(&doc.state.model, id) orelse break false;
         if (parent != .space) break false;
     } else true;
-    // Tracks and art on one panel may be grouped too.
-    const on_one_panel = !in_space and for (doc.selection.items) |id| {
-        const loc = doc.state.model.locate(id) orelse break false;
-        const pi: ?usize = switch (loc) {
-            .art => |l| l.panel,
-            .region => |l| l.parent.panelIndex(),
-            .panel => null,
-        };
-        const first = doc.state.model.locate(doc.selection.items[0]) orelse break false;
-        const p0: ?usize = switch (first) {
-            .art => |l| l.panel,
-            .region => |l| l.parent.panelIndex(),
-            .panel => null,
-        };
-        if (pi == null or p0 == null or pi.? != p0.?) break false;
-    } else true;
-    if (on_one_panel) app.keyButton(@src(), "group", 0, .{ .expand = .horizontal, .margin = .{ .y = 6 } });
-    if (!in_space) return;
-    app.keyButton(@src(), "group", 0, .{ .expand = .horizontal, .margin = .{ .y = 6 } });
-    app.keyButton(@src(), "move-to-a-new-frame", 0, .{ .expand = .horizontal });
-    app.keyButton(@src(), "copy-to-a-new-frame", 0, .{ .expand = .horizontal });
-    for (doc.state.model.spaces.items, 0..) |sp, si| {
-        if (si == doc.shown_space or sp.own()) continue;
-        var buf: [96]u8 = undefined;
-        const text = if (doc.state.model.isCanvas(si)) ui_labels.get("selection.move-to-canvas") else ui_labels.fill(&buf, ui_labels.get("selection.move-to-frame"), .{doc.state.model.nameOf(sp)});
-        app.keyButtonText(@src(), text, @intCast(si), .{ .expand = .horizontal, .id_extra = si, .tag = app.uniqueTag(if (doc.state.model.isCanvas(si)) "selection.move-to-canvas" else "selection.move-to-frame") });
-    }
+    if (in_space) return .space;
+    const first = panelOf(doc.selection.items[0]) orelse return .mixed;
+    for (doc.selection.items) |id| if (panelOf(id) != first) return .mixed;
+    return .panel;
+}
+
+/// The panel object `id` (art or a track) is on.
+fn panelOf(id: layout.model.ObjectId) ?usize {
+    return switch (doc.state.model.locate(id) orelse return null) {
+        .art => |l| l.panel,
+        .region => |l| l.parent.panelIndex(),
+        .panel => null,
+    };
 }
 
 /// Groups the selection where it is, and makes the group the context.

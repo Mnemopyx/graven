@@ -2093,21 +2093,25 @@ Mnemopyx: "Values and hotkeys displayed near the pointer are those things that a
 - After 1.0: it can be moved (Mnemopyx: "This becomes moveable at some point. Not for 1.0.").
 - Not on it yet: the ink tools (strokes, fills), the canvas's own choices (an array's columns and rows, a layout's), which are still in the ribbon's drops.
 
-## What Properties holds: a trial on the canvas and panels (2026-12-29)
+## What Properties holds (2026-12-29)
 
-Mnemopyx: "I'm still struggling with the properties pane being a dumping ground for values that don't fit elsewhere." The rule on trial ("Not sure, but it's better than what we have now"): **a value is in Properties only if it is saved as part of the thing selected, so that a copy of it would carry it.** The rest goes where it belongs:
+Mnemopyx: "I'm still struggling with the properties pane being a dumping ground for values that don't fit elsewhere." The rule, tried on the canvas and panels first, then on everything ("Carry on with the rest"): **a value is in Properties only if it is saved as part of the thing selected, so that a copy of it would carry it.** The rest goes where it belongs:
 
 | What | Where |
 |---|---|
-| counts of what a thing holds (tracks, panels, groups, cutouts) | the Browser, which lists them |
+| what can be done with a thing (remove, open, split into tracks, name tiles, place as a table ...) | its **Actions**: the ribbon's first key (three dots; Shift+F10 or the Menu key), the same list on a right-click of its Browser row, and command search |
+| counts, sizes and other readouts (pitch, items, points) | the tooltip of the thing's Browser row |
+| where something came from | that tooltip too |
 | the canvas's and a frame's layers, and the checks' results | the ribbon's Layers panel |
+| a sketch's freedom and conflicts | the status bar and the constraint list, which had them |
 | the interface's language | Settings, General |
-| Add closed track | the ribbon's Tracks drop, and a panel's pop-up menu in the Browser |
-| Place an inset in ... | a canvas's, frame's or sketch's pop-up menu in the Browser |
+| the prefix tiles are named with | asked for by "Name tiles in order…" |
 | Back to a shape, Make a panel | "Made as", a choice, as it is a saved value |
 | a transform that is none | one line, "Transform: none", which opens its values |
 
-The transform line is for every kind of object; the rest of Properties (tracks, tiles, sketches, plans) waits for Mnemopyx's word on this much.
+- `apps/gui/verbs.zig` lists what can be done with each kind of thing: a new verb is a line there, never a button in Properties or a menu of its own. `apps/gui/facts.zig` is the same for readouts. A script may press a verb of the thing selected whether or not the list is open.
+- Still in Properties, on purpose: a plan's checks and warnings (nothing else lists them yet), the lists materials and processes are added from, a sketch's constraint list, the measures of an expression's object, and the buttons that act on the value beside them (add and remove in a list, link and unlink).
+- Browser rows take a click, and show their tooltip, on the name only.
 
 ## Values typed while drawing on the canvas (2026-12-29)
 

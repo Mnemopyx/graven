@@ -65,6 +65,8 @@ const style_props = @import("../style_props.zig");
 const browser_pane = @import("../browser_pane.zig");
 const ribbon_pane = @import("../ribbon_pane.zig");
 const title_bar = @import("../title_bar.zig");
+const verbs = @import("../verbs.zig");
+const active_view = @import("../control/active_view.zig");
 const doc = @import("../doc.zig");
 const canvas_dims = @import("dims.zig");
 const canvas_grids = @import("grids.zig");
@@ -273,6 +275,12 @@ pub const states = std.StaticStringMap(ribbon_tiles.StateFn).initComptime(.{
         fn f(_: *const ui.Tile) State {
             const on = doc.state.tool == .insert_figure;
             return .{ .applies = doc.state.context == .figure_def or on, .on = on };
+        }
+    }.f },
+    // Faint when nothing can be done with the thing selected.
+    .{ "ribbon.actions", struct {
+        fn f(_: *const ui.Tile) State {
+            return .{ .applies = verbs.offer(dvui.currentWindow().arena(), active_view.selected).verbs.len > 0 };
         }
     }.f },
     .{ "ribbon.layers", struct {

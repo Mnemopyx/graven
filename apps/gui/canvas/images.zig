@@ -138,11 +138,8 @@ pub fn imageProperties(space: usize, index: usize) !void {
         };
     };
     app.propText("Height", "{d:.2} mm (keeps its proportions)", .{layout.model.measure.mmOf(im.h)}, 5);
-    app.propText("Resolution", "{d:.0} dpi at this size", .{im.dpi()}, 7);
-    app.propText("Moves", "{s}", .{"arrow keys, 1 mm"}, 8);
     if (doc.state.model.spaces.items[space].layerIndex(doc.state.model.layerOf(space, im.id))) |li| canvas_layers.layerFlags(space, li, 9);
     canvas_transform.objectProps(im.id, 9800);
-    app.keyButton(@src(), "remove-image", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
     fileProperties(im.data, im.format, 100);
 }
 
