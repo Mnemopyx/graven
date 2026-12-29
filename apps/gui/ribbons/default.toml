@@ -36,7 +36,7 @@ app = [
     "app.new", "app.open", "app.save", "|", "app.import", "app.export", "|",
     "app.undo", "app.redo", "|", "app.settings", "app.help",
 ]
-canvas = ["ribbon.actions", "|", "+canvas", "+common", "+views"]
+canvas = ["ribbon.actions", "|", "+canvas", "+text", "+common", "+views"]
 sketch = ["ribbon.actions", "|", "+sketch", "+common", "+views"]
 sheet = [
     "ribbon.actions", "|",
@@ -53,13 +53,7 @@ sheet = [
 ]
 # A flow's workspace (its galley): the flow's own verbs.
 flow = [
-    "ribbon.actions", "|", "flows.new", "|",
-    "text.paragraph.heading-1", "text.paragraph.heading-2",
-    "text.paragraph.heading-3", "text.paragraph.body", "|",
-    "text.insert-table", "text.table.add-row", "text.table.add-column",
-    "text.table.remove-row", "text.table.remove-column", "|",
-    "text.style.bold", "text.style.italic", "text.style.underline",
-    "text.style.strike", "text.style.superscript", "text.style.subscript", "|",
+    "ribbon.actions", "+text", "|",
     "flow.export-rtf", "flow.make-independent", "|", "flow.remove", "+views"]
 plan = [
     "ribbon.actions", "|", "plan.add-an-operation", "|",
@@ -81,6 +75,20 @@ playback = [
 # the View menu's verbs on keys): zoom, 2D / 3D, a view beside.
 views = [
     "|", "tool.zoom-to-context", "tool.zoom-selection", "tool.depth", "tool.split-view",
+]
+# Text (Mnemopyx, 2026-12-29: the Text menu's commands on keys): a new
+# flow and the Fonts window always; then what acts at the caret, on a
+# canvas only while text is being written (in a flow's view always):
+# the paragraph's kind, its marks, tables (rows and columns while the
+# caret is in one), letter case.
+text = [
+    "|", "flows.new", "text.fonts", "|",
+    "text.paragraph.heading-1", "|",
+    "text.style.bold", "text.style.italic", "text.style.underline",
+    "text.style.strike", "text.style.superscript", "text.style.subscript", "|",
+    "text.insert-table", "text.table.add-row", "text.table.add-column",
+    "text.table.remove-row", "text.table.remove-column", "|",
+    "text.edit.case-upper",
 ]
 # A canvas's tools.
 canvas = [
@@ -512,8 +520,13 @@ entypo = "erase"
 [tile."flows.new"]
 icon = "new_flow"
 
+# One key for the paragraph's kind, standing for the kind at the caret
+# (again: body text); its ▾ lists the kinds.
 [tile."text.paragraph.heading-1"]
 icon = "heading_1"
+variants = ["text.paragraph.heading-1", "text.paragraph.heading-2", "text.paragraph.heading-3", "text.paragraph.body"]
+drop = "list"
+state = "text.paragraph"
 
 [tile."text.paragraph.heading-2"]
 icon = "heading_2"
@@ -529,15 +542,35 @@ icon = "table_insert"
 
 [tile."text.table.add-row"]
 icon = "table_add_row"
+state = "text.table"
 
 [tile."text.table.add-column"]
 icon = "table_add_column"
+state = "text.table"
 
 [tile."text.table.remove-row"]
 icon = "table_remove_row"
+state = "text.table"
 
 [tile."text.table.remove-column"]
 icon = "table_remove_column"
+state = "text.table"
+
+# Letter case: the one chosen last; its ▾ lists the three.
+[tile."text.edit.case-upper"]
+icon = "case_upper"
+variants = ["text.edit.case-upper", "text.edit.case-lower", "text.edit.case-title"]
+drop = "list"
+state = "text.edit.case"
+
+[tile."text.edit.case-lower"]
+icon = "case_lower"
+
+[tile."text.edit.case-title"]
+icon = "case_title"
+
+[tile."text.fonts"]
+icon = "text_fonts"
 
 [tile."text.style.bold"]
 icon = "text_bold"

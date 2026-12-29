@@ -2121,3 +2121,14 @@ What a sketch's tools had, the canvas's have too, from the same code: the first 
 - + and - step the size, < and > a construction line's way, [ and ] a polygon's sides or an array's columns (cells round, when it is round), which the HUD shows as a field.
 - Shared: `lib/tools/values.zig` (what is typed and what a place comes to, no window), `apps/gui/values_box.zig` (drawn, units, keys). A canvas tool says only `Question.size` and `Tool.count`.
 - Not yet: tracks and figures, whose sizes go in steps of what they hold; an array's rows and rings in the HUD.
+
+## The menu bar's commands on keys (2026-12-29)
+
+Mnemopyx asked for the next steps toward eliminating the text pull-down menus and approved them one at a time; the menu bar stays until the last step.
+
+- **Step 1, the title bar's app keys:** New, Open, Save, Import, Export, Undo, Redo, Settings, Help beside command search: ribbon tiles of the layout's `[view] app` (`ribbon_tiles.drawApp`). Import and Export open a list of their formats.
+- **Step 2, the view keys:** every view's ribbon ends with the `views` track: zoom to fit, zoom to selection, 2D/3D, split view (faint where they do not apply).
+- **Step 3, the text track** (`[ribbon] text`, on the canvas's and a flow's ribbons): New flow and Fonts always; the paragraph's kind (one key standing for the kind at the caret, its ▾ listing them), the marks, tables (rows and columns while the caret is in one), letter case (the one chosen last, its ▾ listing the three). On a canvas the caret keys show only while text is being written.
+- **A list for any key with variants:** a tile with `drop = "list"` gets a ▾ listing its variants' actions with their keys (`ribbon_pane.openList`); each variant's icon is its own tile's.
+- Seen on the way, not fixed: in the `text` sample, Heading 1 (by key or menu) says "The heading's style was not made."
+- Not yet (each waits for Mnemopyx): Edit's verbs in right-click and touch-hold pop-ups, a check that every menu command has another way in, hiding the menu bar.

@@ -74,6 +74,7 @@ const canvas_pointer = @import("pointer.zig");
 const canvas_select = @import("select.zig");
 const canvas_tracks = @import("tracks.zig");
 const flow_view = @import("../flow/root.zig");
+const writing = @import("../writing.zig");
 const sketch_session = @import("../sketch/session.zig");
 const sketch_ribbon = @import("../sketch/ribbon.zig");
 const sketch_draw = @import("../sketch/draw.zig");
@@ -137,6 +138,12 @@ fn solidView() bool {
 
 /// A project is open (not the start screen): what Save, Export and the
 /// view keys need.
+/// The text track's caret keys: in a flow's own view always (faint with
+/// no caret), on a canvas only while text is being written there.
+fn textShown() bool {
+    return app.activeKind() != .canvas or writing.flow() != null;
+}
+
 fn projectOpen() bool {
     return !app.canvas_prompt;
 }
@@ -222,37 +229,68 @@ pub const states = std.StaticStringMap(ribbon_tiles.StateFn).initComptime(.{
     .{ "text.style.bold", struct {
         fn f(_: *const ui.Tile) State {
             const s = flow_view.edit.textMarkState(.bold);
-            return .{ .applies = s.applies, .on = s.on };
+            return .{ .shown = textShown(), .applies = s.applies, .on = s.on };
         }
     }.f },
     .{ "text.style.italic", struct {
         fn f(_: *const ui.Tile) State {
             const s = flow_view.edit.textMarkState(.italic);
-            return .{ .applies = s.applies, .on = s.on };
+            return .{ .shown = textShown(), .applies = s.applies, .on = s.on };
         }
     }.f },
     .{ "text.style.underline", struct {
         fn f(_: *const ui.Tile) State {
             const s = flow_view.edit.textMarkState(.underline);
-            return .{ .applies = s.applies, .on = s.on };
+            return .{ .shown = textShown(), .applies = s.applies, .on = s.on };
         }
     }.f },
     .{ "text.style.strike", struct {
         fn f(_: *const ui.Tile) State {
             const s = flow_view.edit.textMarkState(.strike);
-            return .{ .applies = s.applies, .on = s.on };
+            return .{ .shown = textShown(), .applies = s.applies, .on = s.on };
         }
     }.f },
     .{ "text.style.superscript", struct {
         fn f(_: *const ui.Tile) State {
             const s = flow_view.edit.textMarkState(.superscript);
-            return .{ .applies = s.applies, .on = s.on };
+            return .{ .shown = textShown(), .applies = s.applies, .on = s.on };
         }
     }.f },
     .{ "text.style.subscript", struct {
         fn f(_: *const ui.Tile) State {
             const s = flow_view.edit.textMarkState(.subscript);
-            return .{ .applies = s.applies, .on = s.on };
+            return .{ .shown = textShown(), .applies = s.applies, .on = s.on };
+        }
+    }.f },
+    // The text track's keys at the caret (Mnemopyx, 2026-12-29: the Text
+    // menu's commands on keys): the paragraph's kind, its tables, letter
+    // case.
+    .{ "text.paragraph", struct {
+        fn f(_: *const ui.Tile) State {
+            const c = writing.flow() orelse return .{ .shown = textShown(), .applies = false, .variant = 3 };
+            const k = doc.state.model.paraKindAt(c.parent, c.region, c.index);
+            const v: usize = switch (k) {
+                .heading_1 => 0,
+                .heading_2 => 1,
+                .heading_3 => 2,
+                .body => 3,
+            };
+            return .{ .shown = textShown(), .on = k != .body, .variant = v };
+        }
+    }.f },
+    .{ "text.insert-table", struct {
+        fn f(_: *const ui.Tile) State {
+            return .{ .shown = textShown() and writing.cell() == null, .applies = writing.flow() != null };
+        }
+    }.f },
+    .{ "text.table", struct {
+        fn f(_: *const ui.Tile) State {
+            return .{ .shown = textShown() and writing.cell() != null };
+        }
+    }.f },
+    .{ "text.edit.case", struct {
+        fn f(_: *const ui.Tile) State {
+            return .{ .shown = textShown(), .applies = writing.selection() != null, .variant = flow_view.edit.last_case };
         }
     }.f },
     .{ "flow.remove", struct {

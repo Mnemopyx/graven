@@ -1290,6 +1290,41 @@ def view_split():
     return rect(2, 3, 9, 15, "base", 1.0) + rect(13, 3, 9, 15, "focus", 1.0)
 
 
+# --- The text track (Mnemopyx, 2026-12-29: the Text menu's commands on
+# keys of the ribbon): letter case and the Fonts window.
+
+
+def cap_a(x, top=2.0, foot=14.0, w=7.0):
+    """A capital A, its feet at x and x + w."""
+    m = x + w / 2
+    cross = top + (foot - top) * 0.62
+    k = (cross - top) / (foot - top) * (w / 2)
+    return polyline([(x, foot), (m, top), (x + w, foot)]) + line(m - k, cross, m + k, cross)
+
+
+def small_a(x, foot=14.0):
+    """A lowercase a: its bowl and stem, x its left."""
+    r = 2.9
+    return polyline(closed(arc(x + r, foot - r, r, 0, 2 * math.pi, 20)[:-1])) + line(x + 2 * r, foot - 2 * r - 1.2, x + 2 * r, foot)
+
+
+def case_upper():
+    return cap_a(2.5) + cap_a(13.5)
+
+
+def case_lower():
+    return small_a(4) + small_a(13.5)
+
+
+def case_title():
+    return cap_a(3) + small_a(13.5)
+
+
+def text_fonts():
+    """Fonts: cards of faces, the front one's A."""
+    return rect(7, 1.5, 14, 15, "paper", 1.2) + rect(3, 4, 14, 15, "paper", 1.2) + width(cap_a(6.5, 7, 16.5, 7), 1.8)
+
+
 ICONS = {
     # Containers made on the canvas.
     # Dragged out: the panel between its two corners.
@@ -1443,6 +1478,10 @@ ICONS = {
     "flow-export": flow_export(),
     "flow-make-independent": flow_make_independent(),
     # The app's keys (title bar) and the view keys on every ribbon.
+    "case-upper": case_upper(),
+    "case-lower": case_lower(),
+    "case-title": case_title(),
+    "text-fonts": text_fonts(),
     "app-new": app_new(),
     "app-open": app_open(),
     "app-save": app_save(),

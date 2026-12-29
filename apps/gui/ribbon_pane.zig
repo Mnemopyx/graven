@@ -151,7 +151,7 @@ pub fn ribbonKey(src: std.builtin.SourceLocation, name: []const u8, tvg: []const
         r.fill(.all(3 * s), .{ .color = .{ .color = app.colors.accent_tint } });
         (dvui.Rect.Physical{ .x = r.x + 4 * s, .y = r.y + r.h - 2 * s, .w = r.w - 8 * s, .h = 2 * s }).fill(.{}, .{ .color = .{ .color = app.colors.accent } });
     }
-    if (drop != null and drop_open == drop and (drop.? != .sketch_tool or std.meta.eql(drop_anchor.get(.sketch_tool), r.toNatural()))) r.fill(.all(3 * s), .{ .color = .{ .color = openKeyTint() } });
+    if (drop != null and drop_open == drop and (!drop.?.keyed() or std.meta.eql(drop_anchor.get(drop.?), r.toNatural()))) r.fill(.all(3 * s), .{ .color = .{ .color = openKeyTint() } });
     if (bw.pressed()) {
         r.fill(.all(3 * s), .{ .color = .{ .color = app.colors.chrome_ink.opacity(0.14) } });
     } else if (bw.hovered()) r.fill(.all(3 * s), .{ .color = .{ .color = app.colors.chrome_ink.opacity(0.07) } });
@@ -243,9 +243,18 @@ pub const Drop = enum {
     /// 2026-12-29: the File menu's commands on keys of their own).
     import_files,
     export_files,
+    /// A key's own list of its choices, the actions of its variants
+    /// (`openList`): any tile with `drop = "list"`.
+    list,
 
-    fn ofTitleBar(d: Drop) bool {
-        return d == .import_files or d == .export_files;
+    /// Shown over any view (the others are a canvas's).
+    fn anyView(d: Drop) bool {
+        return d == .import_files or d == .export_files or d == .list;
+    }
+
+    /// Several keys open it, each from its own place.
+    fn keyed(d: Drop) bool {
+        return d == .sketch_tool or d == .list;
     }
 
     fn panel(d: Drop) bool {
@@ -264,6 +273,7 @@ pub const Drop = enum {
             .actions => "ribbon.actions",
             .import_files => "app.import",
             .export_files => "app.export",
+            .list => "ribbon.drop.list",
         };
     }
 
@@ -373,10 +383,41 @@ fn dwellOn(kd: *const dvui.WidgetData, d: Drop, arg: i32, hovered: bool, focused
     w.done = true;
     // Already open from this key: nothing to do.
     const r = kd.borderRectScale().r.toNatural();
-    if (drop_open == d and (d != .sketch_tool or std.meta.eql(drop_anchor.get(.sketch_tool), r))) return;
+    if (drop_open == d and (!d.keyed() or std.meta.eql(drop_anchor.get(d), r))) return;
     dwell_pending_hover = hovered;
     app.pushButtonEvent(app.uniqueTag(d.id()), arg);
     redraw.ask();
+}
+
+/// The keys with lists of their choices: each its list and where it was
+/// last drawn, by the index its ▾ passes (`listArg`).
+const ListKey = struct { names: []const []const u8 = &.{}, rect: dvui.Rect.Natural = .{} };
+var list_keys: [24]ListKey = @splat(.{});
+var list_key_count: usize = 0;
+var list_open: usize = 0;
+
+/// The index a key whose list is `names` passes to its ▾, its place
+/// `rect` kept for its list to hang from.
+pub fn listArg(names: []const []const u8, rect: ?dvui.Rect.Natural) i32 {
+    for (list_keys[0..list_key_count], 0..) |*k, i| if (k.names.ptr == names.ptr) {
+        if (rect) |r| k.rect = r;
+        return @intCast(i);
+    };
+    if (list_key_count == list_keys.len) return 0;
+    list_keys[list_key_count] = .{ .names = names, .rect = rect orelse .{} };
+    list_key_count += 1;
+    return @intCast(list_key_count - 1);
+}
+
+/// Key `arg`'s list opened (again: shut).
+pub fn openList(arg: i32) void {
+    const i: usize = @intCast(arg);
+    if (i >= list_key_count) return;
+    const same = drop_open == .list and list_open == i;
+    list_open = i;
+    drop_anchor.set(.list, list_keys[i].rect);
+    if (!same) drop_open = null;
+    openDrop(.list);
 }
 
 pub fn openDrop(d: ?Drop) void {
@@ -435,7 +476,7 @@ fn dropCorner(d: Drop, cz: dvui.Rect.Physical, key: dvui.Rect.Physical, id_extra
     dvui.renderTriangles(tb.build_unowned(), null) catch {};
     // The drop hangs from the key (a sketch tool's from the key whose ▾
     // opened it: `skKeyRects`).
-    if (d != .sketch_tool) drop_anchor.set(d, key.toNatural());
+    if (!d.keyed()) drop_anchor.set(d, key.toNatural());
 }
 
 /// A ribbon key's drop corner's side, logical.
@@ -457,7 +498,7 @@ pub fn ribbonDrops() void {
     // The title bar's lists stay over any view (and the start screen);
     // the thing selected's actions over any view; the rest are a
     // canvas's, and none of the ribbon's shows over a start screen.
-    if (drop_open) |o| if (!o.ofTitleBar() and ((app.activeKind() != .canvas and o != .actions) or app.canvas_prompt or doc.state.model.isEmptyPart())) {
+    if (drop_open) |o| if (!o.anyView() and ((app.activeKind() != .canvas and o != .actions) or app.canvas_prompt or doc.state.model.isEmptyPart())) {
         drop_open = null;
     };
     const d = drop_open orelse {
@@ -498,6 +539,7 @@ pub fn ribbonDrops() void {
         .actions => actionsMenu(),
         .import_files => actionList(&import_actions),
         .export_files => actionList(&export_actions),
+        .list => actionList(list_keys[list_open].names),
     }
 }
 

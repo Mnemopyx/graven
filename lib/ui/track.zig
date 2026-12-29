@@ -52,6 +52,8 @@ pub const Tile = struct {
     state: ?[]const u8 = null,
     /// The actions it stands for, one shown at a time; empty: its own.
     variants: []const []const u8 = &.{},
+    /// Each variant's icon by name: its own tile's (null: none).
+    variant_icons: []const ?[]const u8 = &.{},
 };
 
 pub const Track = struct {
@@ -176,6 +178,8 @@ const Reader = struct {
         if (r.get(name, "variants")) |v| if (v == .array) {
             for (v.array) |x| if (x == .string) try variants.append(r.a, try r.a.dupe(u8, x.string));
         };
+        var variant_icons: std.ArrayList(?[]const u8) = .empty;
+        for (variants.items) |vn| try variant_icons.append(r.a, try r.str(vn, "icon"));
         return .{
             .name = try r.a.dupe(u8, name),
             .icon = try r.str(name, "icon"),
@@ -189,6 +193,7 @@ const Reader = struct {
             .tip = try r.str(name, "tip"),
             .state = try r.str(name, "state"),
             .variants = try variants.toOwnedSlice(r.a),
+            .variant_icons = try variant_icons.toOwnedSlice(r.a),
         };
     }
 };

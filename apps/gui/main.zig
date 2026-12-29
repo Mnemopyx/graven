@@ -10521,6 +10521,7 @@ const handlers_shell = [_]ButtonHandler{
     keyHandler("help.guide"),
     keyHandler("view.zoom-selection"),
     keyHandler("view.depth"),
+    keyHandler("text.fonts"),
     handler("app.import", struct {
         fn f(_: i32) void {
             ribbon_pane.openDrop(.import_files);
@@ -10849,6 +10850,12 @@ const handlers_shell = [_]ButtonHandler{
     handler("ribbon.drop.array", struct {
         fn f(_: i32) void {
             ribbon_pane.openDrop(.array);
+        }
+    }.f),
+    // A key's own list of its choices (a tile with `drop = "list"`).
+    handler("ribbon.drop.list", struct {
+        fn f(arg: i32) void {
+            ribbon_pane.openList(arg);
         }
     }.f),
     handler("ribbon.drop.sketch-tool", struct {

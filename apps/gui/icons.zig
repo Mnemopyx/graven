@@ -221,6 +221,10 @@ pub const GIcon = enum {
     view_zoom_selection,
     view_depth,
     view_split,
+    case_upper,
+    case_lower,
+    case_title,
+    text_fonts,
 
     fn svg(comptime g: GIcon) []const u8 {
         const name = comptime blk: {

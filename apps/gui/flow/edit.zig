@@ -39,9 +39,18 @@ pub fn flowAction(inv: keymap.Invocation) bool {
             act(.{ .paste = .{ .text = if (markup) flow_clip.markup else text, .markup = markup } });
         },
         kact("text.edit.paste-placed") => pastePlaced(c),
-        kact("text.edit.case-upper") => act(.{ .restyle = .{ .case = .upper } }),
-        kact("text.edit.case-lower") => act(.{ .restyle = .{ .case = .lower } }),
-        kact("text.edit.case-title") => act(.{ .restyle = .{ .case = .title } }),
+        kact("text.edit.case-upper") => {
+            last_case = 0;
+            act(.{ .restyle = .{ .case = .upper } });
+        },
+        kact("text.edit.case-lower") => {
+            last_case = 1;
+            act(.{ .restyle = .{ .case = .lower } });
+        },
+        kact("text.edit.case-title") => {
+            last_case = 2;
+            act(.{ .restyle = .{ .case = .title } });
+        },
         kact("text.style.bold") => toggleEmphasis(.bold),
         kact("text.style.italic") => toggleEmphasis(.italic),
         kact("text.style.underline") => toggleMark(.underline),
@@ -307,6 +316,10 @@ pub fn textMarkState(which: TextMark) struct { applies: bool, on: bool } {
     }
 }
 
+/// The letter case chosen last (upper, lower, title): the one the case
+/// key stands for.
+pub var last_case: usize = 0;
+
 /// The text-mark keys as ribbon buttons: the same actions their keys run.
 pub const handlers = blk: {
     const names = [_][]const u8{
@@ -314,6 +327,7 @@ pub const handlers = blk: {
         "text.style.superscript",      "text.style.subscript",       "text.paragraph.heading-1",    "text.paragraph.heading-2",
         "text.paragraph.heading-3",    "text.paragraph.body",        "text.insert-table",           "text.table.add-row",
         "text.table.add-column",       "text.table.remove-row",      "text.table.remove-column",
+        "text.edit.case-upper",        "text.edit.case-lower",       "text.edit.case-title",
     };
     var out: [names.len]app.ButtonHandler = undefined;
     for (names, &out) |n, *h| h.* = app.handler(n, struct {

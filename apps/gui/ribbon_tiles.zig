@@ -85,6 +85,9 @@ const Resolved = struct {
     elements: []const elements.Element = &.{},
     actions: []const []const u8 = &.{},
     icon: ?icons.GIcon = null,
+    /// Its variants' icons (each its own tile's), shown as it stands for
+    /// each.
+    variant_icons: []const ?icons.GIcon = &.{},
     entypo: ?[]const u8 = null,
     drop: ?ribbon_pane.Drop = null,
     panel: ?ribbon_pane.Drop = null,
@@ -183,6 +186,11 @@ fn resolve(a: std.mem.Allocator, t: *const ui.Tile) !Resolved {
         std.log.err("ribbon layout: {s}: no element \"{s}\"", .{ name, s });
         break :blk null;
     };
+    if (t.variant_icons.len > 0) {
+        const vi = try a.alloc(?icons.GIcon, t.variant_icons.len);
+        for (t.variant_icons, vi) |s, *o| o.* = if (s) |n| std.meta.stringToEnum(icons.GIcon, n) else null;
+        r.variant_icons = vi;
+    }
     const acts_in = if (t.variants.len > 0) t.variants else &[_][]const u8{name};
     var els: std.ArrayList(elements.Element) = .empty;
     var acts: std.ArrayList([]const u8) = .empty;
@@ -386,7 +394,8 @@ fn drawKey(tile: *const ui.Tile, r: *const Resolved, st: State, first: ?keymap.F
     const e = r.elements[k];
     const tag = app.uniqueTag(id);
     const last = if (std.mem.lastIndexOfScalar(u8, id, '.')) |i| id[i + 1 ..] else id;
-    const tvg = st.icon orelse (if (r.icon) |g| icons.gravenAny(g) else null) orelse r.entypo orelse dvui.entypo.squared_plus;
+    const own_icon: ?icons.GIcon = if (k < r.variant_icons.len) r.variant_icons[k] orelse r.icon else r.icon;
+    const tvg = st.icon orelse (if (own_icon) |g| icons.gravenAny(g) else null) orelse r.entypo orelse dvui.entypo.squared_plus;
     const prev_a = dvui.alpha(if (st.applies) 1 else 0.4);
     defer dvui.alphaSet(prev_a);
     // A panel's key: tinted with its panel's colour while it is open.
@@ -395,6 +404,8 @@ fn drawKey(tile: *const ui.Tile, r: *const Resolved, st: State, first: ?keymap.F
     if (!st.no_drop) {
         ribbon_pane.ribbon_next_drop = r.drop;
         if (r.drop != null) ribbon_pane.ribbon_next_drop_arg = st.drop_arg orelse tile.drop_arg;
+        // A list of its choices: which key's, passed to its ▾.
+        if (r.drop == .list) ribbon_pane.ribbon_next_drop_arg = ribbon_pane.listArg(r.actions, null);
     }
     // Its key: another action's, when it shows one; Enter as ↵, to fit.
     var kb: [48]u8 = undefined;
@@ -412,6 +423,7 @@ fn drawKey(tile: *const ui.Tile, r: *const Resolved, st: State, first: ?keymap.F
     const rect = wd.borderRectScale().r;
     if (st.mixed) ribbon_pane.mixedMark(rect);
     if (r.panel) |p| ribbon_pane.drop_anchor.set(p, rect.toNatural());
+    if (r.drop == .list) _ = ribbon_pane.listArg(r.actions, rect.toNatural());
     tooltip(r, e, st, rect, ribbon_pane.tipExtra(extra), badge);
     return rect;
 }
