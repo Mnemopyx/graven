@@ -13,12 +13,13 @@ const wasm_widgets = @import("wasm_widgets.zig");
 const iconfile = @import("iconfile.zig");
 const display = @import("display.zig");
 const keymap = @import("keymap.zig");
+const maturity = @import("maturity.zig");
+const ui_labels = @import("labels.zig");
 const words = @import("words.zig");
 const kact = keymap.act;
 const kmode = keymap.mode;
 const accepted = @import("fields.zig");
 const elements = @import("elements.zig");
-const ui_labels = @import("labels.zig");
 const i18n = @import("i18n.zig");
 const gen_objects = @import("gen_objects.zig");
 const sheet_view = @import("sheet/root.zig");
@@ -77,8 +78,11 @@ fn ribbonSizeMenu() void {
 /// The ribbon keys' pitch, logical; what was drawn for 32 scales by
 /// `ribbonScale`.
 pub fn ribbonPitch() f32 {
-    return app.ribbon_size.pitch();
+    return pitch_override orelse app.ribbon_size.pitch();
 }
+
+/// Keys drawn at another pitch than the ribbon's (the title bar's track).
+pub var pitch_override: ?f32 = null;
 
 fn ribbonScale() f32 {
     return ribbonPitch() / 32;
@@ -235,6 +239,14 @@ pub const Drop = enum {
     extensions,
     /// What can be done with the thing selected (verbs.zig).
     actions,
+    /// The title bar's Import and Export keys' lists (Mnemopyx,
+    /// 2026-12-29: the File menu's commands on keys of their own).
+    import_files,
+    export_files,
+
+    fn ofTitleBar(d: Drop) bool {
+        return d == .import_files or d == .export_files;
+    }
 
     fn panel(d: Drop) bool {
         return d == .layers or d == .styles;
@@ -250,6 +262,8 @@ pub const Drop = enum {
             .sketch_tool => "ribbon.drop.sketch-tool",
             .extensions => "ribbon.drop.extensions",
             .actions => "ribbon.actions",
+            .import_files => "app.import",
+            .export_files => "app.export",
         };
     }
 
@@ -440,7 +454,12 @@ pub fn ribbonDrops() void {
             if (Drop.heldBy(h.inv.action)) |d| if (drop_open != d) openDrop(d);
         } else dvui.timer(dvui.currentWindow().data().id, @intCast((dwell_ms - (now - h.t0)) * 1000));
     };
-    if (drop_open != null and drop_open != .actions and app.activeKind() != .canvas) drop_open = null;
+    // The title bar's lists stay over any view (and the start screen);
+    // the thing selected's actions over any view; the rest are a
+    // canvas's, and none of the ribbon's shows over a start screen.
+    if (drop_open) |o| if (!o.ofTitleBar() and ((app.activeKind() != .canvas and o != .actions) or app.canvas_prompt or doc.state.model.isEmptyPart())) {
+        drop_open = null;
+    };
     const d = drop_open orelse {
         dropGiveBack();
         return;
@@ -477,6 +496,8 @@ pub fn ribbonDrops() void {
         .sketch_tool => sketch_ribbon.skVariantStrip(),
         .extensions => extensionsMenu(),
         .actions => actionsMenu(),
+        .import_files => actionList(&import_actions),
+        .export_files => actionList(&export_actions),
     }
 }
 
@@ -517,10 +538,10 @@ fn dropFocus(id: dvui.Id) void {
 // while their tool is on.
 
 /// Where each hanging panel was (its size, from its content).
-var hang_rects: [8]dvui.Rect = @splat(.{});
+var hang_rects: [12]dvui.Rect = @splat(.{});
 
 /// The sketch tools' options' slot (the drops' are their `Drop` value).
-pub const hang_sketch_tool = 7;
+pub const hang_sketch_tool = 11;
 
 const Hanging = struct {
     fw: *dvui.FloatingWindowWidget,
@@ -688,6 +709,42 @@ pub fn stripOptions(a: std.mem.Allocator) []const app.StripOption {
     };
     for (geo, 0..) |on, g| if (on) sketch_ribbon.variantOptions(g, &out, a);
     return out.items;
+}
+
+const import_actions = [_][]const u8{ "file.import-text", "file.import-figure", "file.import-model", "file.import-program", "file.import-legend-sheet", "file.place-image" };
+const export_actions = [_][]const u8{ "file.export-legend-sheet", "file.export-part", "file.export-3mf", "file.export-mesh", "file.export-drawing-svg", "file.export-drawing-svg-outlined", "file.export-svg" };
+
+/// A drop listing actions by their menu items' names, each with its key:
+/// a choice runs it and the drop goes.
+fn actionList(names: []const []const u8) void {
+    var box = dvui.box(@src(), .{ .dir = .vertical }, .{ .min_size_content = .{ .w = 260 }, .padding = .all(4) });
+    defer box.deinit();
+    const ar = dvui.currentWindow().arena();
+    for (names, 0..) |name, i| {
+        const a = keymap.R.actionByName(name) orelse continue;
+        if (maturity.hidden(name)) continue;
+        const id = std.fmt.allocPrint(ar, "menu.{s}", .{name}) catch continue;
+        const label = ui_labels.of(id) orelse name;
+        const tag = app.uniqueTag(id);
+        var bw: dvui.ButtonWidget = undefined;
+        bw.init(@src(), .{}, .{ .id_extra = i, .tag = tag, .expand = .horizontal, .margin = .all(0), .padding = .{ .x = 10, .y = 5, .w = 10, .h = 5 }, .corners = .all(3), .border = .all(0), .background = true, .color_fill = .{ .color = dvui.Color.transparent }, .color_fill_hover = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.1) } });
+        bw.processEvents();
+        bw.drawBackground();
+        {
+            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
+            defer row.deinit();
+            dvui.labelNoFmt(@src(), i18n.text(label), .{}, .{ .padding = .all(0), .gravity_y = 0.5 });
+            var kb: [48]u8 = undefined;
+            if (badgeOfAction(&kb, a, 0)) |k| dvui.labelNoFmt(@src(), k, .{}, .{ .padding = .{ .x = 16 }, .gravity_x = 1, .gravity_y = 0.5, .color_text = .{ .color = words.ink(.quiet) } });
+        }
+        const clicked = bw.clicked() or app.pressedByScript(tag);
+        bw.drawFocus();
+        bw.deinit();
+        if (clicked) {
+            drop_open = null;
+            _ = app.runAction(.{ .action = a, .arg = 0 });
+        }
+    }
 }
 
 pub const shape_names = [_][]const u8{ "Rectangle", "Rounded rectangle", "Circle", "Ellipse", "Polygon" };

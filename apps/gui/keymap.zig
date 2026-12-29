@@ -188,6 +188,9 @@ pub const action_defs = [_]A{
     .{ .name = "settings.open" },
     // Command search: the title bar's field focused (Mnemopyx, 2026-12-20).
     .{ .name = "tools.command-search" },
+    // The title bar's Import and Export keys: their lists of formats.
+    .{ .name = "app.import" },
+    .{ .name = "app.export" },
     .{ .name = "settings.open-another" },
     // The object inspector (a developer tool: shown in developer mode).
     .{ .name = "tools.inspector" },

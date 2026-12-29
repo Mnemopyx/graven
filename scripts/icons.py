@@ -1212,6 +1212,84 @@ def flow_make_independent():
     return dashes(track + [track[0]]) + text_page(6, 2, 12, 11, "subject", 3) + width(arrow(12, 19.5, 12, 14.5, 2.4), 1.2)
 
 
+
+# --- The app's own keys (Mnemopyx, 2026-12-29: the title bar's app track
+# and the view keys on every ribbon, as the menu bar goes).
+
+
+def blank_page(x, y, w, h, kind="paper"):
+    """A page with its top right corner folded."""
+    f = 4.0
+    body = [(x, y), (x + w - f, y), (x + w, y + f), (x + w, y + h), (x, y + h)]
+    return polygon(body, kind) + polyline([(x + w - f, y), (x + w - f, y + f), (x + w, y + f)])
+
+
+def app_new():
+    """New project: a blank page, added."""
+    return blank_page(3, 2, 13, 17) + adds()
+
+
+def app_open():
+    """Open project: its folder, the front leaf swung open."""
+    back = [(2, 4.5), (9, 4.5), (11, 7), (20, 7), (20, 19.5), (2, 19.5)]
+    front = [(5, 10), (22.5, 10), (19.5, 19.5), (2, 19.5)]
+    return polygon(back, "neutral") + polygon(front, "base")
+
+
+def app_save():
+    """Save: the project's page, an arrow down into the tray it is kept in."""
+    tray = [(2.5, 13), (2.5, 19.5), (21.5, 19.5), (21.5, 13)]
+    return blank_page(6.5, 2, 11, 12) + [("fill", [(2.5, 15), (21.5, 15), (21.5, 19.5), (2.5, 19.5)], "base")] + polyline(tray) + width(arrow(12, 5, 12, 16.5, 3.0), 1.6)
+
+
+def app_import():
+    """Import: a file's arrow coming in to the project's page."""
+    return blank_page(9, 2, 12.5, 17) + width(arrow(1.5, 10.5, 13.5, 10.5, 3.2), 1.6)
+
+
+def app_export():
+    """Export: the project's page, an arrow carrying it out."""
+    return blank_page(2.5, 2, 12.5, 17) + width(arrow(10, 10.5, 22, 10.5, 3.2), 1.6)
+
+
+def app_undo():
+    """Undo: back over what was done."""
+    return width(turn_arrow(12, 13, 7.5, -math.pi * 0.1, -math.pi * 1.0, 3.2), 1.6)
+
+
+def app_redo():
+    """Redo: on again."""
+    return width(turn_arrow(12, 13, 7.5, -math.pi * 0.9, 0.0, 3.2), 1.6)
+
+
+def app_help():
+    """Help: the Guide, a book open on a question."""
+    left = [(12, 5), (3, 3), (3, 18), (12, 20)]
+    right = [(12, 5), (21, 3), (21, 18), (12, 20)]
+    q = arc(12, 9.2, 2.6, math.pi * 1.05, math.pi * 2.35, 10) + [(12, 13.2)]
+    return polygon(left, "paper") + polygon(right, "paper") + width([("ink", q)], 1.35) + dot(12, 16.4, 1.0)
+
+
+def view_zoom_selection():
+    """Zoom to selection: the chosen thing filling the view's frame."""
+    return [("fill", [(3, 2), (21, 2), (21, 17), (3, 17)], "base")] + corners(3, 2, 21, 17, 4) + rect(5.5, 4.5, 13, 10, "focus", 0.8)
+
+
+def view_depth():
+    """2D / 3D: a flat square and the block it stands up into."""
+    o, u = (14, 12.5), 5.0
+    top = [iso(x, y, z, o, u) for (x, y, z) in [(0, 0, 1), (1, 0, 1), (1, 1, 1), (0, 1, 1)]]
+    left = [iso(x, y, z, o, u) for (x, y, z) in [(0, 1, 1), (1, 1, 1), (1, 1, 0), (0, 1, 0)]]
+    right = [iso(x, y, z, o, u) for (x, y, z) in [(1, 0, 1), (1, 1, 1), (1, 1, 0), (1, 0, 0)]]
+    flat = rect(1.5, 3, 7, 7, "subject", 0.6)
+    return flat + polygon(top, "subject") + polygon(left, "neutral") + polygon(right, "base")
+
+
+def view_split():
+    """Split view: the view in two, side by side, the new one lit."""
+    return rect(2, 3, 9, 15, "base", 1.0) + rect(13, 3, 9, 15, "focus", 1.0)
+
+
 ICONS = {
     # Containers made on the canvas.
     # Dragged out: the panel between its two corners.
@@ -1364,6 +1442,18 @@ ICONS = {
     "new-flow": new_flow(),
     "flow-export": flow_export(),
     "flow-make-independent": flow_make_independent(),
+    # The app's keys (title bar) and the view keys on every ribbon.
+    "app-new": app_new(),
+    "app-open": app_open(),
+    "app-save": app_save(),
+    "app-import": app_import(),
+    "app-export": app_export(),
+    "app-undo": app_undo(),
+    "app-redo": app_redo(),
+    "app-help": app_help(),
+    "view-zoom-selection": view_zoom_selection(),
+    "view-depth": view_depth(),
+    "view-split": view_split(),
     # A 3D view's tools.
     "project-plane": project_plane(),
     "reference-plane": reference_plane(),

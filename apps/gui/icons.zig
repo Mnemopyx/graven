@@ -208,6 +208,19 @@ pub const GIcon = enum {
     new_flow,
     flow_export,
     flow_make_independent,
+    // The app's keys (title bar) and the view keys on every ribbon.
+    app_new,
+    app_open,
+    app_save,
+    app_import,
+    app_export,
+    app_undo,
+    app_redo,
+    app_help,
+    space_settings,
+    view_zoom_selection,
+    view_depth,
+    view_split,
 
     fn svg(comptime g: GIcon) []const u8 {
         const name = comptime blk: {

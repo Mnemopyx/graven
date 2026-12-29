@@ -28,8 +28,16 @@
 # not data: it comes from the tile's state (canvas/ribbon.zig).
 
 [view]
-canvas = ["ribbon.actions", "|", "+canvas", "+common"]
-sketch = ["ribbon.actions", "|", "+sketch", "+common"]
+# The title bar's own track (Mnemopyx, 2026-12-29: the menu bar's
+# commands on keys of their own): the project and its files, undo, and
+# the app's settings and help. Shown whatever view is active, and on
+# the start screen.
+app = [
+    "app.new", "app.open", "app.save", "|", "app.import", "app.export", "|",
+    "app.undo", "app.redo", "|", "app.settings", "app.help",
+]
+canvas = ["ribbon.actions", "|", "+canvas", "+common", "+views"]
+sketch = ["ribbon.actions", "|", "+sketch", "+common", "+views"]
 sheet = [
     "ribbon.actions", "|",
     "sheet.cell.insert-rows", "sheet.cell.delete-rows",
@@ -41,7 +49,7 @@ sheet = [
     "sheet.cell.freeze-first-column", "|",
     "sheet.cell.name-tiles-by-grid-position-r1c1",
     "sheet.cell.name-tiles-by-their-first-legend", "|",
-    "sheet.open-it-beside-the-canvas",
+    "sheet.open-it-beside-the-canvas", "+views",
 ]
 # A flow's workspace (its galley): the flow's own verbs.
 flow = [
@@ -52,13 +60,13 @@ flow = [
     "text.table.remove-row", "text.table.remove-column", "|",
     "text.style.bold", "text.style.italic", "text.style.underline",
     "text.style.strike", "text.style.superscript", "text.style.subscript", "|",
-    "flow.export-rtf", "flow.make-independent", "|", "flow.remove"]
+    "flow.export-rtf", "flow.make-independent", "|", "flow.remove", "+views"]
 plan = [
     "ribbon.actions", "|", "plan.add-an-operation", "|",
     "plan.checks.check-this-plan", "plan.checks.clear-results", "|",
     "plan.slice", "plan.stop-slicing", "plan.write-files-for-this-plan", "|",
     "plan.step-back", "plan.step-on", "|",
-    "+playback",
+    "+playback", "+views",
 ]
 
 [ribbon]
@@ -69,9 +77,14 @@ playback = [
     "program.to-start", "program.layer-back", "program.play",
     "program.layer-on", "program.to-end", "program.speed",
 ]
+# The view's own keys, on every view's ribbon (Mnemopyx, 2026-12-29:
+# the View menu's verbs on keys): zoom, 2D / 3D, a view beside.
+views = [
+    "|", "tool.zoom-to-context", "tool.zoom-selection", "tool.depth", "tool.split-view",
+]
 # A canvas's tools.
 canvas = [
-    "tool.zoom-to-context", "tool.constrain",
+    "tool.constrain",
     "tool.add-prototype", "tool.duplicate-prototype", "tool.delete-prototype",
     "tool.new-sketch", "tool.add-shape", "tool.layout", "tool.add-array",
     "tool.fit-to-tiles", "tool.select-boundaries", "tool.construction-line",
@@ -108,6 +121,33 @@ common = [
     "tool.round-edges", "tool.round-edges-chamfer", "tool.cut-plane",
     "ribbon.styles", "@extensions",
 ]
+
+[tile."app.new"]
+icon = "app_new"
+[tile."app.open"]
+icon = "app_open"
+[tile."app.save"]
+icon = "app_save"
+[tile."app.import"]
+icon = "app_import"
+panel = "import_files"
+[tile."app.export"]
+icon = "app_export"
+panel = "export_files"
+[tile."app.undo"]
+icon = "app_undo"
+[tile."app.redo"]
+icon = "app_redo"
+[tile."app.settings"]
+icon = "space_settings"
+[tile."app.help"]
+icon = "app_help"
+[tile."tool.zoom-selection"]
+icon = "view_zoom_selection"
+[tile."tool.depth"]
+icon = "view_depth"
+[tile."tool.split-view"]
+icon = "view_split"
 
 [tile."tool.zoom-to-context"]
 icon = "zoom_to_context"

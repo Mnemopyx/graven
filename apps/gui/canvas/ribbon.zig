@@ -135,7 +135,71 @@ fn solidView() bool {
     return app.vl.open[app.vl.active] and app.vl.views[app.vl.active].solid;
 }
 
+/// A project is open (not the start screen): what Save, Export and the
+/// view keys need.
+fn projectOpen() bool {
+    return !app.canvas_prompt;
+}
+
+/// The active view shows a space that zooms (not a sheet, a flow's
+/// galley or Settings).
+fn zooms() bool {
+    if (app.canvas_prompt or app.vl.isEmpty()) return false;
+    return switch (app.activeKind()) {
+        .canvas => !flow_view.view.galleyShown(),
+        .manufacture, .extension => true,
+        else => false,
+    };
+}
+
 pub const states = std.StaticStringMap(ribbon_tiles.StateFn).initComptime(.{
+    // The title bar's app keys.
+    .{ "app.save", struct {
+        fn f(_: *const ui.Tile) State {
+            return .{ .applies = projectOpen() };
+        }
+    }.f },
+    .{ "app.export", struct {
+        fn f(_: *const ui.Tile) State {
+            return .{ .applies = projectOpen() };
+        }
+    }.f },
+    .{ "app.undo", struct {
+        fn f(_: *const ui.Tile) State {
+            return .{ .applies = projectOpen() and doc.hist.canUndo() };
+        }
+    }.f },
+    .{ "app.redo", struct {
+        fn f(_: *const ui.Tile) State {
+            return .{ .applies = projectOpen() and doc.hist.canRedo() };
+        }
+    }.f },
+    .{ "app.help", struct {
+        fn f(_: *const ui.Tile) State {
+            return lit(app.guide_open);
+        }
+    }.f },
+    // The view keys on every ribbon.
+    .{ "tool.zoom-to-context", struct {
+        fn f(_: *const ui.Tile) State {
+            return .{ .applies = zooms() };
+        }
+    }.f },
+    .{ "tool.zoom-selection", struct {
+        fn f(_: *const ui.Tile) State {
+            return .{ .applies = zooms() };
+        }
+    }.f },
+    .{ "tool.depth", struct {
+        fn f(_: *const ui.Tile) State {
+            return .{ .applies = zooms() and app.activeKind() == .canvas, .on = solidView() };
+        }
+    }.f },
+    .{ "tool.split-view", struct {
+        fn f(_: *const ui.Tile) State {
+            return .{ .applies = projectOpen() };
+        }
+    }.f },
     // Only Native and plain-text flows export as RTF; a markup's would
     // be a translation.
     .{ "flow.export-rtf", struct {

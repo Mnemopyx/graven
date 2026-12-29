@@ -235,13 +235,37 @@ pub fn configure(name: []const u8) void {
 /// The live ribbon: each tile its key, gaps only between two shown keys.
 pub fn draw() void {
     const m = &(model orelse return);
+    drawLive(m, &m.live);
+}
+
+/// The title bar's own track (Mnemopyx, 2026-12-29): the layout's "app"
+/// configuration, a live sequence of its own, drawn as the ribbon's keys
+/// are (each its key, tooltip and state), whatever view is active.
+var app_live: ?ui.Live = null;
+
+pub fn drawApp() void {
+    if (model == null and !load_failed) load();
+    const m = &(model orelse return);
+    if (app_live == null) {
+        var l = ui.Live.init(gpa()) catch return;
+        l.reconfigure(gpa(), &m.layout, "app") catch |err| {
+            std.log.err("title bar track: {s}", .{@errorName(err)});
+            l.deinit(gpa());
+            return;
+        };
+        app_live = l;
+    }
+    drawLive(m, &app_live.?);
+}
+
+fn drawLive(m: anytype, live: *const ui.Live) void {
     var gap_due = false;
     var any_before = false;
     first_keys.begin();
     var group: Group = .{};
     var n: u32 = 0;
-    while (n < m.live.len()) : (n += 1) {
-        const inst = m.live.at(n);
+    while (n < live.len()) : (n += 1) {
+        const inst = live.at(n);
         const tile = inst.tile;
         const r = m.resolved.get(tile) orelse continue;
         switch (tile.kind) {
@@ -260,7 +284,7 @@ pub fn draw() void {
             },
             .key => {
                 if (r.elements.len == 0) continue;
-                if (n >= group.end) group = .of(m, n);
+                if (n >= group.end) group = .of(m, live, n);
                 const st: State = group.states[n - group.start] orelse continue;
                 if (gap_due) ribbon_pane.ribbonGapN(@src(), n);
                 gap_due = false;
@@ -303,10 +327,10 @@ const Group = struct {
     const max = 64;
     const max_firsts = 8;
 
-    fn of(m: anytype, from: u32) Group {
+    fn of(m: anytype, live: *const ui.Live, from: u32) Group {
         var g: Group = .{ .start = from, .end = from };
-        while (g.end < m.live.len() and g.end - from < max) : (g.end += 1) {
-            const tile = m.live.at(g.end).tile;
+        while (g.end < live.len() and g.end - from < max) : (g.end += 1) {
+            const tile = live.at(g.end).tile;
             if (tile.kind == .gap or tile.kind == .spacer) break;
             const r = m.resolved.get(tile) orelse continue;
             if (tile.kind != .key or r.elements.len == 0) continue;
