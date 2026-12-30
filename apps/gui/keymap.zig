@@ -1799,7 +1799,13 @@ pub fn shortcut(buf: []u8, m: ModeId, a: ActionId, arg: i32) ?[]const u8 {
 /// while a field has the keyboard, for menus) or a single key (for the
 /// ribbon's keys, which show the single-key commands).
 pub fn shortcutPreferring(buf: []u8, m: ModeId, a: ActionId, arg: i32, chorded: bool) ?[]const u8 {
-    const b = bindingPreferring(m, a, arg, chorded) orelse return bindShortcut(buf, m, a, arg);
+    return shortcutBeside(buf, m, a, arg, chorded, null);
+}
+
+/// As `shortcutPreferring`, but no key that mode `over` takes first: it does
+/// not do `a` there.
+pub fn shortcutBeside(buf: []u8, m: ModeId, a: ActionId, arg: i32, chorded: bool, over: ?ModeId) ?[]const u8 {
+    const b = bindingPreferring(m, a, arg, chorded, over) orelse return bindShortcut(buf, m, a, arg);
     var w: std.Io.Writer = .fixed(buf);
     for (0..b.len()) |i| {
         var cb: [32]u8 = undefined;
@@ -1810,10 +1816,13 @@ pub fn shortcutPreferring(buf: []u8, m: ModeId, a: ActionId, arg: i32, chorded: 
 }
 
 /// The binding `shortcutPreferring` shows.
-fn bindingPreferring(m: ModeId, a: ActionId, arg: i32, chorded: bool) ?R.Binding {
+fn bindingPreferring(m: ModeId, a: ActionId, arg: i32, chorded: bool, over: ?ModeId) ?R.Binding {
     var best: ?R.Binding = null;
     for (R.tables[m]) |b| {
         if (b.action != a or b.arg != arg or b.chord.what == .bind) continue;
+        if (over) |o| if (o != m and for (R.tables[o]) |x| {
+            if (std.meta.eql(x.key(0), b.key(0))) break true;
+        } else false) continue;
         const better = if (best) |o|
             (o.prefix.len > 0 and b.prefix.len == 0) or
                 (o.prefix.len == b.prefix.len and o.chord.mods.chorded() != chorded and b.chord.mods.chorded() == chorded)
@@ -1832,7 +1841,7 @@ pub fn firstKeyOf(a: ActionId, arg: i32) ?FirstKey {
     var i = st.len;
     while (i > 0) {
         i -= 1;
-        const b = bindingPreferring(st[i], a, arg, false) orelse continue;
+        const b = bindingPreferring(st[i], a, arg, false, null) orelse continue;
         return if (b.len() > 1) .{ .mode = st[i], .key = b.key(0) } else null;
     }
     return null;

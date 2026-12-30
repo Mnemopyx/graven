@@ -216,7 +216,7 @@ fn canvas(active: bool, view: u8) void {
     // or a tile's text edited on the canvas, into that (a sketch's values
     // box takes it too): ask for text
     // input, which the backend sends only on request.
-    if (active and ((doc.state.context == .panel and writing.flow() == null) or writing.flow() != null or writing.expression() != null or (doc.sketch_edit != null and sketch_place.sk_entry.chosen) or canvas_values.chosen()) and !app.canvas_prompt and flow_view.cursorKeysReach()) {
+    if (active and ((doc.state.context == .panel and writing.flow() == null) or writing.flow() != null or writing.expression() != null or (doc.sketch_edit != null and sketch_place.skTypes()) or canvas_values.typing()) and !app.canvas_prompt and flow_view.cursorKeysReach()) {
         const ns_ = dvui.windowNaturalScale();
         dvui.wantTextInput(.{ .x = area.x / ns_, .y = area.y / ns_, .w = area.w / ns_, .h = area.h / ns_ });
     }

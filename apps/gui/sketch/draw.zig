@@ -93,7 +93,7 @@ pub fn skDrawGeometry(area: dvui.Rect.Physical, it: sketch_session.SkPlace, g: s
             for (segs.items) |seg| {
                 var pts: std.ArrayList(geom.Point) = .empty;
                 pts.append(a, seg.start()) catch return;
-                app.flatten(a, &pts, seg, 0.5 / doc.state.view.ppm) catch return;
+                app.flatten(a, &pts, seg, app.curve_px / doc.state.view.ppm) catch return;
                 const phys = a.alloc(dvui.Point.Physical, pts.items.len) catch return;
                 for (pts.items, phys) |p, *o| o.* = sketch_session.skPx(area, it, p);
                 if (dashed) {
@@ -107,7 +107,7 @@ pub fn skDrawGeometry(area: dvui.Rect.Physical, it: sketch_session.SkPlace, g: s
             var pts: std.ArrayList(geom.Point) = .empty;
             if (segs.items.len == 0) return;
             pts.append(a, segs.items[0].start()) catch return;
-            for (segs.items) |seg| app.flatten(a, &pts, seg, 0.5 / doc.state.view.ppm) catch return;
+            for (segs.items) |seg| app.flatten(a, &pts, seg, app.curve_px / doc.state.view.ppm) catch return;
             const phys = a.alloc(dvui.Point.Physical, pts.items.len) catch return;
             for (pts.items, phys) |p, *o| o.* = sketch_session.skPx(area, it, p);
             if (dashed) {
@@ -283,7 +283,7 @@ fn skRegionOf(s: *const skl.Sketch, found: []const skl.pieces.Found) ?geom.fill.
         var pts: std.ArrayList(geom.Point) = .empty;
         if (w.segments.len == 0) return null;
         pts.append(a, w.segments[0].start()) catch return null;
-        for (w.segments) |g| app.flatten(a, &pts, g, 0.5 / doc.state.view.ppm) catch return null;
+        for (w.segments) |g| app.flatten(a, &pts, g, app.curve_px / doc.state.view.ppm) catch return null;
         l.* = pts.items;
     }
     // Every second loop in turned the other way, so its inside is not filled.
@@ -316,7 +316,7 @@ pub fn skDrawFound(area: dvui.Rect.Physical, it: sketch_session.SkPlace, f: skl.
     if (segs.items.len == 0) return;
     var pts: std.ArrayList(geom.Point) = .empty;
     pts.append(a, segs.items[0].start()) catch return;
-    for (segs.items) |seg| app.flatten(a, &pts, seg, 0.5 / doc.state.view.ppm) catch return;
+    for (segs.items) |seg| app.flatten(a, &pts, seg, app.curve_px / doc.state.view.ppm) catch return;
     const phys = a.alloc(dvui.Point.Physical, pts.items.len) catch return;
     for (pts.items, phys) |p, *o| o.* = sketch_session.skPx(area, it, p);
     stroke(phys, thick, colour);
@@ -716,7 +716,7 @@ fn skPreview(area: dvui.Rect.Physical, it: sketch_session.SkPlace, segs: []const
     const a = dvui.currentWindow().arena();
     var pts: std.ArrayList(geom.Point) = .empty;
     pts.append(a, segs[0].start()) catch return;
-    for (segs) |seg| app.flatten(a, &pts, seg, 0.5 / doc.state.view.ppm) catch return;
+    for (segs) |seg| app.flatten(a, &pts, seg, app.curve_px / doc.state.view.ppm) catch return;
     const phys = a.alloc(dvui.Point.Physical, pts.items.len) catch return;
     for (pts.items, phys) |p, *o| o.* = sketch_session.skPx(area, it, p);
     stroke(phys, 1.5 * dvui.windowNaturalScale(), colours.now.preview.opacity(strength));
@@ -780,7 +780,7 @@ fn drawReadout(area: dvui.Rect.Physical, it: sketch_session.SkPlace, to: geom.Po
         ang = m.way;
     };
     const q = sketch_session.skPx(area, it, to);
-    drawValuesBox(area, .{ .x0 = q.x, .y0 = q.y, .x1 = q.x, .y1 = q.y }, .{ at.x * k, at.y * k, if (d) |v| v * k else null, if (ang) |v| v * app.angPerDeg() else null }, "d", drawing, px);
+    drawValuesBox(area, .{ .x0 = q.x, .y0 = q.y, .x1 = q.x, .y1 = q.y }, .{ at.x * k, at.y * k, if (d) |v| v * k else null, if (ang) |v| v * app.angPerDeg() else null }, if (drawing and sketch_run.sizedRadius()) "r" else "d", drawing, px);
 }
 
 /// The values box beside the one element selected (`sketch_place.skBoxPick`):

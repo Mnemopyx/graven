@@ -1,5 +1,5 @@
 //! Values of the place a canvas tool asks for: shown beside the pointer,
-//! typed (Tab) or stepped (+ and -, < and >), as in a sketch
+//! typed (a digit, or Tab) or stepped (+ and -, < and >), as in a sketch
 //! (`values_box.zig`, `lib/tools/values.zig`). What a tool's answer sizes it
 //! says itself (`Question.size`).
 const std = @import("std");
@@ -51,9 +51,9 @@ pub fn place(p: Point) Point {
     return values.place(&typed, how(q), p);
 }
 
-/// Whether the values, or one of them, have the keyboard.
-pub fn chosen() bool {
-    return sync() != null and entry.chosen;
+/// Whether the values, or one of them, take typing.
+pub fn typing() bool {
+    return entry.ready(order(sync() orelse return false));
 }
 
 fn order(q: tools.canvas.Question) []const u2 {
@@ -76,7 +76,8 @@ pub fn key(k: dvui.Event.Key) bool {
         .nothing => return false,
         .taken, .left => {},
         .changed => read(q),
-        .given => canvas_run.place(),
+        // (Nothing here keeps a dimension: a constraint is made after.)
+        .given, .kept => canvas_run.place(),
     }
     redraw.ask();
     return true;
@@ -85,7 +86,7 @@ pub fn key(k: dvui.Event.Key) bool {
 /// Text typed: whether a value took it.
 pub fn text(t: []const u8) bool {
     const q = sync() orelse return false;
-    if (!entry.write(t)) return false;
+    if (!entry.write(t, order(q))) return false;
     read(q);
     redraw.ask();
     return true;
@@ -100,19 +101,22 @@ fn read(q: tools.canvas.Question) void {
 /// or how far and which way.
 fn now(q: tools.canvas.Question) ?struct { at: Point, size: [2]?f64 } {
     const at = canvas_run.aimed() orelse return null;
-    return .{ .at = at, .size = switch (how(q)) {
-        .free => .{ null, null },
-        .box => |b| blk: {
-            const w = @abs(at.x - b.from.x);
-            const h = @abs(at.y - b.from.y);
-            // (Square, it is made in the smaller.)
-            break :blk if (b.square) .{ @min(w, h), @min(w, h) } else .{ w, h };
+    return .{
+        .at = at,
+        .size = switch (how(q)) {
+            .free => .{ null, null },
+            .box => |b| blk: {
+                const w = @abs(at.x - b.from.x);
+                const h = @abs(at.y - b.from.y);
+                // (Square, it is made in the smaller.)
+                break :blk if (b.square) .{ @min(w, h), @min(w, h) } else .{ w, h };
+            },
+            .from => |f| .{
+                if (q.size == .way) null else std.math.hypot(at.x - f.at.x, at.y - f.at.y),
+                if (q.size == .far) null else std.math.radiansToDegrees(std.math.atan2(at.y - f.at.y, at.x - f.at.x)),
+            },
         },
-        .from => |f| .{
-            if (q.size == .way) null else std.math.hypot(at.x - f.at.x, at.y - f.at.y),
-            if (q.size == .far) null else std.math.radiansToDegrees(std.math.atan2(at.y - f.at.y, at.x - f.at.x)),
-        },
-    } };
+    };
 }
 
 /// The size being placed one step larger or smaller.

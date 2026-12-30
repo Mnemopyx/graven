@@ -158,6 +158,9 @@ pub const Answer = struct {
     /// A distance typed for it, mm; and which way, in degrees.
     typed: ?f64 = null,
     typed_way: ?f64 = null,
+    /// What was typed for its size (mm) and its way or height (degrees,
+    /// mm), to be kept as dimensions of what is made (`sizes.zig`).
+    held: [2]?f64 = .{ null, null },
     /// Taken as it is, not brought to an angle (Alt held).
     free: bool = false,
     /// What the pointer is over, wherever the answer lands: for a tool
@@ -336,6 +339,7 @@ pub const Size = of_sketch.Size;
 pub const counts = of_sketch.counts;
 /// Values typed or stepped for an answer.
 pub const values = @import("values.zig");
+pub const sizes = @import("sizes.zig");
 pub const stepped = values.stepped;
 pub const standHere = of_sketch.standHere;
 

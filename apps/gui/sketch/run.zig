@@ -4,6 +4,7 @@
 //! from another; a tool is a file in `lib/tools`.
 
 const std = @import("std");
+const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
 const tools = @import("graven_tools");
@@ -16,6 +17,7 @@ const sketch_tools = @import("tools.zig");
 const sketch_session = @import("session.zig");
 const sketch_pick = @import("pick.zig");
 const sketch_place = @import("place.zig");
+const sketch_constrain = @import("constrain.zig");
 const sketch_captions = @import("captions.zig");
 const sketch_draw = @import("draw.zig");
 const sketch_events = @import("events.zig");
@@ -203,7 +205,7 @@ fn picked(on: tools.On) ?sketch_pick.SkPick {
 fn answerOf(k: tools.Kind, s: *const skl.Sketch, p: geom.Point, l: sketch_place.SkLanding) tools.Answer {
     const hits = sketch_pick.sk_hits[0..sketch_pick.sk_nhits];
     const under: tools.On = if (hits.len > 0) landed(hits[0].pick) else .nothing;
-    var a: tools.Answer = .{ .at = p, .on = landed(l.on), .lie = l.lie, .like = l.like, .over = under, .kept = l.kept };
+    var a: tools.Answer = .{ .at = p, .on = landed(l.on), .lie = l.lie, .like = l.like, .over = under, .kept = l.kept, .held = l.held };
     switch (k) {
         // The piece nearest the pointer itself: points near it are passed
         // over (a piece is often short, its ends in reach too).
@@ -461,6 +463,12 @@ pub fn asked() ?tools.Kind {
     return (s.question() orelse return null).kind;
 }
 
+/// Whether the size asked for is a radius.
+pub fn sizedRadius() bool {
+    const s = if (made) |*x| x else return false;
+    return !s.making and (s.question() orelse return false).radius;
+}
+
 /// What the answer asked for sizes, typed or stepped.
 pub fn sized() tools.Size {
     const s = if (made) |*x| x else return .none;
@@ -696,7 +704,18 @@ fn give(x: *const tools.Made) void {
     {
         layout.model.sketch_made = x.handOver();
         defer layout.model.sketch_made = null;
-        _ = app.act(.editSketchRun, .{ r.sketch, x.edits }) catch return sketch_session.tellKept("That change could not be made. ");
+        // Dimensions kept find their places in the same undo step.
+        const step = app.mergeKey(.{ "sketch run", platform.monotonicNs() });
+        _ = (if (x.kept > 0) app.actM(step, .editSketchRun, .{ r.sketch, x.edits }) else app.act(.editSketchRun, .{ r.sketch, x.edits })) catch return sketch_session.tellKept("That change could not be made. ");
+        if (x.kept > 0) {
+            const was = sketch_session.sk_edit_merge;
+            sketch_session.sk_edit_merge = step;
+            defer sketch_session.sk_edit_merge = was;
+            layout.model.sketch_made = null;
+            const it = sketch_session.skItem() orelse return;
+            const n = it.sketch.constraints.items.len;
+            for (n - @min(n, x.kept)..n) |c| sketch_constrain.skPlaceNew(@intCast(c));
+        }
     }
     if (x.tool.unchoose) doc.sk_sel.clearRetainingCapacity();
     sketch_session.skSayWhatGave();

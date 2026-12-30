@@ -4,7 +4,7 @@ const tools = @import("root.zig");
 
 pub const tool: tools.Tool = .{
     .name = "polygon",
-    .next = tools.asks(&.{ .{ .kind = .place, .ask = "Click the polygon's center. ", .offers = .{ .on = .held } }, .{ .kind = .place, .ask = "Click one of its corners. ", .size = .last } }),
+    .next = tools.asks(&.{ .{ .kind = .place, .ask = "Click the polygon's center. ", .offers = .{ .on = .held } }, .{ .kind = .place, .ask = "Click one of its corners. ", .size = .last, .radius = true } }),
     .stand = tools.standHere,
     .make = make,
     .centred = centred,

@@ -55,6 +55,9 @@ pub const Maker = struct {
     size: ?f64 = null,
     /// Which way it lies, degrees, where the question says that counts.
     way: ?f64 = null,
+    /// How many sizes that were typed are kept as dimensions, the last
+    /// constraints made.
+    kept: usize = 0,
     /// What the last sub-action returned.
     out: u32 = 0,
     /// What solving found, over all the sub-actions.
@@ -116,17 +119,21 @@ pub const Maker = struct {
     pub fn lie(m: *Maker, g: skl.GeomId, from: tools.Answer, c: tools.Answer) Error!void {
         if (!c.kept.lie) return;
         if (c.lie) |l| if (l == .parallel) return m.alike(.parallel, l.parallel, g);
-        _ = try m.do(.{ .constrain = .{ .kind = switch (c.lie orelse return) {
-            .across => .{ .horizontal = .{ .geom = g } },
-            .upright => .{ .vertical = .{ .geom = g } },
-            .parallel => unreachable,
-            .square => |h| .{ .perpendicular = .{ .a = h, .b = g } },
-            // Held on the curve where it touches, square to its radius
-            // there (a tangency would have a double root).
-            .tangent => |h| for ([_]tools.Answer{ from, c }, [_]@FieldType(skl.PointRef, "role"){ .start, .end }) |x, role| {
-                if (x.kept.on and tools.relate.isOn(m.sketch, x, h)) break .{ .normal = .{ .from = .{ .geom = h, .role = .centre }, .to = .{ .geom = g, .role = role }, .line = g } };
-            } else .{ .tangent = .{ .a = h, .b = g } },
-        } } });
+        _ = try m.do(.{
+            .constrain = .{
+                .kind = switch (c.lie orelse return) {
+                    .across => .{ .horizontal = .{ .geom = g } },
+                    .upright => .{ .vertical = .{ .geom = g } },
+                    .parallel => unreachable,
+                    .square => |h| .{ .perpendicular = .{ .a = h, .b = g } },
+                    // Held on the curve where it touches, square to its radius
+                    // there (a tangency would have a double root).
+                    .tangent => |h| for ([_]tools.Answer{ from, c }, [_]@FieldType(skl.PointRef, "role"){ .start, .end }) |x, role| {
+                        if (x.kept.on and tools.relate.isOn(m.sketch, x, h)) break .{ .normal = .{ .from = .{ .geom = h, .role = .centre }, .to = .{ .geom = g, .role = role }, .line = g } };
+                    } else .{ .tangent = .{ .a = h, .b = g } },
+                },
+            },
+        });
     }
 
     /// Line or circle `g` of one size with what answer `c` says, if that

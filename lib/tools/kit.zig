@@ -54,6 +54,8 @@ pub fn Kit(comptime W: type) type {
             /// What its answer sizes: typed, or stepped with + and -
             /// (Mnemopyx, 2026-12-29).
             size: Size = .none,
+            /// The size is a radius: called so by the pointer.
+            radius: bool = false,
             /// A box as high as it is wide (`size` = `.box`).
             square: bool = false,
         };

@@ -12,7 +12,7 @@ pub const slot: tools.Tool = .{
     .name = "slot",
     .next = tools.asks(&.{
         .{ .kind = .place, .ask = "Click the center of one end. ", .offers = .{ .on = .held } },
-        .{ .kind = .place, .ask = "Click the center of the other end. ", .size = .last, .offers = .{ .on = .held, .lie = .turned } },
+        .{ .kind = .place, .ask = "Click the center of the other end. ", .size = .last, .radius = true, .offers = .{ .on = .held, .lie = .turned } },
         .{ .kind = .place, .ask = "Click how far out its sides are. ", .size = .made },
     }),
     .stand = stand,
@@ -42,7 +42,7 @@ fn make(m: *Maker, c: Answers) Maker.Error!void {
 
 const around = tools.asks(&.{
     .{ .kind = .place, .ask = "Click the center it runs round. ", .offers = .{ .on = .held } },
-    .{ .kind = .place, .ask = "Click the middle of its start. ", .size = .last },
+    .{ .kind = .place, .ask = "Click the middle of its start. ", .size = .last, .radius = true },
     .{ .kind = .place, .ask = "Click where it ends, counter-clockwise. " },
     .{ .kind = .place, .ask = "Click how wide it is. ", .size = .made },
 });

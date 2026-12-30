@@ -264,7 +264,7 @@ pub fn skHorizontalOrVertical() SkKind {
 pub fn skRadiusOrDiameter() SkKind {
     const it = sketch_session.skItem() orelse return .radius;
     const s = it.sketch;
-    const p = skParts();
+    const p = skByCentre(s, skParts());
     if (p.nc == 0) return .radius;
     return switch (s.geometry.items[p.curves[0]].kind) {
         .circle => .diameter,
@@ -281,7 +281,50 @@ pub fn skConstraintsFor(kind: SkKind) []const skl.Constraint {
     return out[0..skMakes(it.sketch, kind, p, out)];
 }
 
-fn skMakes(s: *const skl.Sketch, kind: SkKind, p: SkSelParts, out: []skl.Constraint) usize {
+/// `p`, a circle or an arc picked by its centre as itself, for its size
+/// (the whole of it is lit): a radius is of no centre alone.
+fn skByCentre(s: *const skl.Sketch, p: SkSelParts) SkSelParts {
+    if (p.np != 1 or p.nc != 0) return p;
+    const r = p.points[0];
+    if (r.role != .centre or r.geom >= s.geometry.items.len or !skIsRound(s, r.geom)) return p;
+    const g = dvui.currentWindow().arena().dupe(skl.GeomId, &.{r.geom}) catch return p;
+    return .{ .curves = g, .nc = 1 };
+}
+
+/// The width (`up`: the height) of the rectangle or round-rect that is
+/// chosen whole: of the side that has a dimension, if one does.
+fn skAcross(s: *const skl.Sketch, p: SkSelParts, up: bool) ?skl.Constraint {
+    if (p.np != 0 or p.nc < 3) return null;
+    const o = skl.composite.objectOf(s, p.curves[0]) orelse return null;
+    for (p.curves[1..p.nc]) |g| if (skl.composite.objectOf(s, g) != o) return null;
+    const grp = s.groups.get(o) catch return null;
+    const m = for (grp.paramList()) |x| {
+        if (std.mem.eql(u8, x.name, if (up) "h" else "w")) break x.measure;
+    } else return null;
+    if (m.kind != .line_distance) return null;
+    const d = m.kind.line_distance;
+    // Between two sides; a plain rectangle's is the length of one square to
+    // them, as its dimension is made with that side chosen.
+    var first: ?skl.Constraint = null;
+    for (p.curves[0..p.nc]) |g| {
+        if (g == d.line or g == d.p.geom or s.geometry.items[g].kind != .segment) continue;
+        const v = sketch_pick.skDist(sketch_pick.skVal(s, s.geometry.items[g].kind.segment.a), sketch_pick.skVal(s, s.geometry.items[g].kind.segment.b));
+        if (@abs(v - @abs(s.measure(m) orelse return null)) > 1e-6) continue;
+        const c: skl.Constraint = .{ .kind = .{ .distance = .{ .a = .{ .geom = g, .role = .start }, .b = .{ .geom = g, .role = .end }, .value = v } } };
+        if (skDimAlready(c, false) != null) return c;
+        first = first orelse c;
+    }
+    if (first) |c| return c;
+    var c: skl.Constraint = .{ .kind = m.kind };
+    c.kind.line_distance.value = s.measure(m) orelse return null;
+    return c;
+}
+
+fn skMakes(s: *const skl.Sketch, kind: SkKind, chosen: SkSelParts, out: []skl.Constraint) usize {
+    const p = switch (kind) {
+        .distance, .radius, .diameter => skByCentre(s, chosen),
+        else => chosen,
+    };
     var n: usize = 0;
     switch (kind) {
         // The first with each of the others, however many.
@@ -313,6 +356,10 @@ fn skMakes(s: *const skl.Sketch, kind: SkKind, p: SkSelParts, out: []skl.Constra
             }
         },
         .distance, .distance_x, .distance_y => {
+            if (skAcross(s, p, kind == .distance_y)) |c| {
+                out[0] = c;
+                return 1;
+            }
             var a: skl.PointRef = undefined;
             var b: skl.PointRef = undefined;
             if (p.np == 2 and p.nc == 0) {
@@ -746,6 +793,24 @@ pub fn skConstrain(kind: SkKind, area: dvui.Rect.Physical) void {
     if (last) |id| skOpenDim(id, area);
 }
 
+/// Segment `g`, given that length or way by typing it, dimensioned so
+/// (Mnemopyx, 2026-12-30), where it is not already.
+pub fn skKeep(g: skl.GeomId, len: ?f64, deg: ?f64) void {
+    const a: skl.PointRef = .{ .geom = g, .role = .start };
+    const b: skl.PointRef = .{ .geom = g, .role = .end };
+    for ([_]?skl.Constraint{
+        if (len) |v| .{ .kind = .{ .distance = .{ .a = a, .b = b, .value = @abs(v) } } } else null,
+        if (deg) |v| .{ .kind = .{ .angle = .{ .a = skl.h_axis, .b = g, .value = v * std.math.pi / 180 } } } else null,
+    }) |want| {
+        const it = sketch_session.skItem() orelse return;
+        var c = want orelse continue;
+        if (c.kind == .angle) c = marks.asCorner(it.sketch, c);
+        if (skDimAlready(c, false) != null) continue;
+        c.driving = skDecided(it.sketch, c, null) == null;
+        if (sketch_session.skEdit(.{ .constrain = c })) |id| skPlaceNew(id);
+    }
+}
+
 /// How many dimensions constrain now.
 pub fn skLocked() usize {
     const it = sketch_session.skItem() orelse return 0;
@@ -895,7 +960,7 @@ const dim_step = 20;
 /// value would lie on something, the nearest place clear of it: slid along
 /// or a row further out, turned, or a longer arc (Mnemopyx, 2026-12-27:
 /// it gets crowded inside shapes).
-fn skPlaceNew(id: skl.ConstraintId) void {
+pub fn skPlaceNew(id: skl.ConstraintId) void {
     const it = sketch_session.skItem() orelse return;
     const s = it.sketch;
     if (id >= s.constraints.items.len) return;

@@ -54,7 +54,7 @@ What a tool can ask of the kit, beyond a list of questions:
 | `Question.offers` | constraints suggested by an answer, made only when accepted (below) |
 | `Tool.centred` | a shape about its first answer: that answer and the rest as a symmetry guide's centre has them (a rectangle made square), or why it can't be. Without it, the shape is always copied |
 | `Question.fine`, `Tool.fine` | its answer is given closer up than the sketch is seen: where, and how wide if known. Magnify (`/`, a button in the tool's options) is then offered, never done unasked (`apps/gui/canvas/magnify.zig`) |
-| `Question.size` | what its answer sizes (`last`: how far from the answer before; `box`; `made`: `Maker.size`, from `Answer.typed`): Tab types it, + and - step it |
+| `Question.size` | what its answer sizes (`last`: how far from the answer before; `box`; `made`: `Maker.size`, from `Answer.typed`): a digit types it at once, Tab the next, + and - step it, Shift+Enter keeps what was typed as a dimension (`sizes.zig`, nothing for the tool to do); `radius`: it is called r |
 | `Tool.count` | how many of something it makes: [ and ]; `tools.counts` for an option with ends |
 | `Question.turns`, `Maker.way` | which way a distance lies counts too: its angle is shown and typed with it, and Alt leaves it unsnapped (`Answer.free`) |
 | `Maker.guide` | a dashed line the preview shows, for a distance being pulled |

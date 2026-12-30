@@ -18,6 +18,7 @@ const canvas_grids = @import("../canvas/grids.zig");
 const canvas_dims = @import("../canvas/dims.zig");
 const flow_view = @import("../flow/root.zig");
 const sketch_session = @import("session.zig");
+const sketch_constrain = @import("constrain.zig");
 const colours = @import("colours.zig");
 const sketch_annotate = @import("annotate.zig");
 const sketch_select = @import("select.zig");
@@ -109,6 +110,8 @@ pub fn skHoldWireLength(w: u32, per_part: bool) void {
     const ar = dvui.currentWindow().arena();
     const len = skl.wires.length(it.sketch, ar, wire.pieces.items) catch return;
     const v = if (per_part) len / @as(f64, @floatFromInt(wire.count)) else len;
+    // Held already: its dimension opens, none is made again.
+    if (skWireLength(it.sketch, w)) |old| if (it.sketch.constraints.items[old].kind.path_length.per_part == per_part) return sketch_constrain.skOpenDim(old, sk_last_area);
     if (skWireLength(it.sketch, w)) |old| _ = sketch_session.skEdit(.{ .unconstrain = old });
     if (sketch_session.skEdit(.{ .constrain = .{ .kind = .{ .path_length = .{ .wire = w, .value = v, .per_part = per_part } } } })) |id| {
         doc.sk_sel.clearRetainingCapacity();
@@ -127,7 +130,22 @@ pub fn skPathToHold() ?u32 {
     var buf: [256]skl.pieces.Found = undefined;
     const fs = sketch_ink.skFound(&buf);
     if (fs.len == 0 or !skFoundOnePath(it.sketch, fs)) return null;
+    if (skWireOf(it.sketch, fs)) |w| return w;
     return sketch_session.skEdit(.{ .wire = .{ .found = fs, .count = 0 } });
+}
+
+/// The path that `fs`, whole curves, are already.
+fn skWireOf(s: *const skl.Sketch, fs: []const skl.pieces.Found) ?u32 {
+    for (fs) |f| if (!f.whole()) return null;
+    for (s.wires.items, 0..) |w, i| {
+        if (w.removed or w.pieces.items.len != fs.len) continue;
+        for (w.pieces.items) |p| {
+            for (fs) |f| {
+                if (f.geom == p.geom and p.whole()) break;
+            } else break;
+        } else return @intCast(i);
+    }
+    return null;
 }
 
 /// Each divided path's marks: ticks across it (a major one longer), the
@@ -148,7 +166,7 @@ pub fn skDrawWires(area: dvui.Rect.Physical, it: sketch_session.SkPlace) void {
             for (segs.items) |sg| {
                 var pts: std.ArrayList(geom.Point) = .empty;
                 pts.append(ar, sg.start()) catch continue;
-                app.flatten(ar, &pts, sg, 0.5 / doc.state.view.ppm) catch continue;
+                app.flatten(ar, &pts, sg, app.curve_px / doc.state.view.ppm) catch continue;
                 const phys = ar.alloc(dvui.Point.Physical, pts.items.len) catch continue;
                 for (pts.items, phys) |q, *o| o.* = sketch_session.skPx(area, it, q);
                 dvui.Path.stroke(.{ .points = phys }, .{ .thickness = 5 * px, .color = .{ .color = colours.now.selected.opacity(0.25) } });

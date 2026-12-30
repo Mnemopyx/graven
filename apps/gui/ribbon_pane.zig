@@ -1035,34 +1035,26 @@ pub var in_ribbon = false;
 /// The key that runs button `tag`'s action (in canvas mode, else
 /// globally), short: Shift as ⇧. Null when it has no key.
 pub fn badgeText(buf: *[48]u8, tag: []const u8, arg: i32) ?[]const u8 {
-    const a = app.buttonActionId(tag) orelse return null;
-    var kb: [48]u8 = undefined;
-    // The active modes' keys, innermost first (a sketch's), then the
-    // canvas's, then the view's (0 zooms to the context); a single key
-    // over a chorded one.
-    const st = keymap.stack();
-    var i = st.len;
-    const sc = while (i > 0) {
-        i -= 1;
-        if (keymap.shortcutPreferring(&kb, st[i], a, arg, false)) |x| break x;
-    } else keymap.shortcutPreferring(&kb, kmode("canvas"), a, arg, false) orelse keymap.shortcutPreferring(&kb, kmode("view"), a, arg, false) orelse return null;
-    // Modifiers come as symbols already (⇧R).
-    @memcpy(buf[0..sc.len], sc);
-    return buf[0..sc.len];
+    return badgeOfAction(buf, app.buttonActionId(tag) orelse return null, arg);
 }
 
 /// `badgeText` for action `a` itself (a key showing another action's
-/// key: a constraint's).
+/// key: a constraint's). The active modes' keys, innermost first (a
+/// sketch's), then the canvas's, then the view's (0 zooms to the context); a
+/// single key over a chorded one. In a sketch, only keys that do it there:
+/// the canvas's own do not, nor what the sketch takes first.
 pub fn badgeOfAction(buf: *[48]u8, a: keymap.ActionId, arg: i32) ?[]const u8 {
-    var kb: [48]u8 = undefined;
+    const over: ?keymap.ModeId = if (doc.sketch_edit != null) kmode("sketch") else null;
     const st = keymap.stack();
     var i = st.len;
-    const sc = while (i > 0) {
+    // Modifiers come as symbols already (⇧R).
+    while (i > 0) {
         i -= 1;
-        if (keymap.shortcutPreferring(&kb, st[i], a, arg, false)) |x| break x;
-    } else keymap.shortcutPreferring(&kb, kmode("canvas"), a, arg, false) orelse keymap.shortcutPreferring(&kb, kmode("view"), a, arg, false) orelse return null;
-    @memcpy(buf[0..sc.len], sc);
-    return buf[0..sc.len];
+        if (over != null and st[i] == kmode("canvas")) continue;
+        if (keymap.shortcutBeside(buf, st[i], a, arg, false, over)) |x| return x;
+    }
+    if (over == null) if (keymap.shortcutPreferring(buf, kmode("canvas"), a, arg, false)) |x| return x;
+    return keymap.shortcutBeside(buf, kmode("view"), a, arg, false, over);
 }
 
 /// A key's mixed state (a tri-state's dash): half its fill, a bar across

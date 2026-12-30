@@ -2169,3 +2169,13 @@ Mnemopyx, 2026-12-30, of a dimension's entry whose text lost its bottom line: "W
 - **`apps/gui/clipped.zig`** looks at every label, layout and entry of the last frame and tells of one with less height than its line needs: an error, which fails a GUI test; in the app with `GRAVEN_CLIP_LOG=1`. It looks at height only, not at text cut at its side or drawn over by something else.
 
 **Contrast audit of everything drawn** (Mnemopyx, 2026-12-30): `scripts/contrast-audit.py` measures each element of 13 scenes, light and dark, against the pixels it is drawn on ([contrast-review.md](contrast-review.md)). Found and fixed with it: 15 icons (undo, redo, import, export and others) missing from the icon file, so drawn in the light scheme's ink on dark; keys that cannot be used now, quiet words and key letters too faint in the dark scheme (now shared values per scheme in `chrome.zig`); the log tab's warning, the pane tabs' icons and the sheet's fx dark on dark; the log tab's icon over its name. The title bar's keys show their key letters only while Alt is held (they covered up to half the icon); the ribbon's key chips are only as tall as their letters. Not failed, only counted: hairlines and field borders under Lc 15.
+
+## Typing sizes at once, and a sketch's own ribbon (2026-12-30)
+
+Mnemopyx, 2026-12-30, of the reassessment of sketching: "Faults, typing and ribbon".
+
+- **A digit types at once** while a size is being placed, in sketches and on the canvas (`values.Entry.ready`: a size comes first in what the step takes). Tab goes on to the next value, Enter places. Before the first click a digit still chooses a tool's variant.
+- **Shift+Enter places it and keeps what was typed as dimensions** (Enter sets the size only, as before). One place for every tool, `lib/tools/sizes.zig`: `Answer.held`, and what an answer sized found in what was drawn; a law tries every tool. One undo step. A size the rest decides already is informational. Lines without end, arrays, polygons, dials, patterns and offsets take no such dimension, and say so. A selected segment's typed length or angle is kept the same way.
+- **Radii are called r** while drawing (`Question.radius`).
+- **R and D on a circle picked by its center** are its own diameter. **D or L on a rectangle chosen whole** is its width, I its height; one it has already opens. D on a path whose length is held opens that instead of making another.
+- **The sketch ribbon** has the sketch's tools, layers, grid snap, rulers and the view's keys: the canvas's tools (`common`) are off it. A key letter shows on a ribbon key only when that key does it in a sketch (`ribbon_pane.badgeOfAction`). The expression line shows in a sketch only while text in it is edited.

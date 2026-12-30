@@ -667,6 +667,10 @@ pub fn strokeLoop(area: dvui.Rect.Physical, line: []const geom.Point, at: geom.P
     dvui.Path.stroke(.{ .points = pts }, .{ .thickness = width, .color = .{ .color = color }, .closed = true });
 }
 
+/// How far a curve's drawn chords may stray from it, pixels: at half of one
+/// a large circle's corners show.
+pub const curve_px = 0.1;
+
 /// Appends a segment's points after its start, within `tol` of the curve.
 pub fn flatten(a: std.mem.Allocator, pts: *std.ArrayList(geom.Point), s: geom.Segment, tol: f64) !void {
     switch (s) {
@@ -5799,9 +5803,11 @@ fn statusHeight() f32 {
 
 /// The expression line edits a tile's or a flow's markup, which only a
 /// canvas view (a flow's galley among them) shows: a sheet has its own
-/// input line, Settings and the rest nothing to edit there, so the bottom
-/// area is the status line alone.
+/// input line, Settings and the rest nothing to edit there, nor has a
+/// sketch but the text in it (Mnemopyx, 2026-12-30), so the bottom area is
+/// the status line alone.
 fn expressionShown() bool {
+    if (doc.sketch_edit != null and writing.flow() == null and writing.expression() == null) return false;
     return !noViews() and activeKind() == .canvas and !vl.views[vl.active].solid;
 }
 /// Space between the key palette and the panes beside it.

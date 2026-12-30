@@ -782,3 +782,50 @@ test "a line nearly parallel, square, tangent or as long: offered so, put there,
         try testing.expect(!(tools.Taken{}).acceptable(o, far, c.what));
     }
 }
+
+test "every tool: a size typed to be kept is a dimension of what is made, of that size, in the same step" {
+    // What has nothing a dimension could be put on, or takes none.
+    const none = [_][]const u8{ "line", "ray", "rect_array", "offset", "tessellate", "guide", "polygon", "polar_grid", "dial", "ellipse_axis" };
+    for (tools.all) |t| {
+        errdefer std.debug.print("tool: {s}\n", .{t.name});
+        if (t.held or t.only_chooses) continue;
+        const o: tools.Options = .{};
+        for (t.example, 0..) |a, n| {
+            const q = t.next(t.example[0..n], &o) orelse break;
+            if (q.size == .none or n == 0) continue;
+            var b: Bench = undefined;
+            try b.init();
+            defer b.deinit();
+            b.conditions.chosen = t.example_chosen;
+            b.s.choose(t);
+            const from = t.example[n - 1].at;
+            const first = b.view().of.constraints.items.len;
+            for (t.example, 0..) |c, i| {
+                var x = c;
+                if (i == n) switch (q.size) {
+                    .none => unreachable,
+                    .made => {
+                        x.typed = 1.25;
+                        x.held = .{ 1.25, null };
+                    },
+                    .box => x.held = .{ @abs(a.at.x - t.example[0].at.x) * (if (std.mem.endsWith(u8, t.name, "centre")) @as(f64, 2) else 1), null },
+                    .last, .far, .way => x.held = .{ tools.dist(from, a.at), null },
+                };
+                try testing.expectEqual(null, b.s.answer(b.view(), x));
+            }
+            const steps = b.h.stepCount();
+            const r = (try b.settle()).?;
+            if (r != .made) continue;
+            try testing.expectEqual(steps + 1, b.h.stepCount());
+            const s = &b.m.sketches.items[0].sketch;
+            var found = false;
+            for (s.constraints.items[first..]) |c| if (c.isDimension() and c.group == tools.skl.group.none) {
+                found = true;
+            };
+            const without = for (none) |x| {
+                if (std.mem.eql(u8, x, t.name)) break true;
+            } else false;
+            try testing.expectEqual(!without, found);
+        }
+    }
+}

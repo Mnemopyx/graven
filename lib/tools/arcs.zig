@@ -10,7 +10,7 @@ pub const centre: tools.Tool = .{
     .name = "arc_centre",
     .next = tools.asks(&.{
         .{ .kind = .place, .ask = "Click the arc's center. ", .offers = .{ .on = .held } },
-        .{ .kind = .place, .ask = "Click where the arc starts. ", .size = .last, .offers = .{ .on = .held } },
+        .{ .kind = .place, .ask = "Click where the arc starts. ", .size = .last, .radius = true, .offers = .{ .on = .held } },
         .{ .kind = .place, .ask = "Click where the arc ends, counter-clockwise. " },
     }),
     .stand = standCentre,

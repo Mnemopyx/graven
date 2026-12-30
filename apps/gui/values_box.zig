@@ -1,7 +1,8 @@
 //! The values of the answer being placed, beside the pointer, in sketches
 //! and on the canvas alike: drawn, and the keys that type and step them read
 //! (`lib/tools/values.zig` has what they do). Mnemopyx, 2026-12-22: typed
-//! values only set where things are; none becomes a constraint.
+//! values only set where things are; in a sketch, Shift+Enter keeps what was
+//! typed as a dimension too (Mnemopyx, 2026-12-30).
 const std = @import("std");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
@@ -18,8 +19,10 @@ pub fn keyOf(k: dvui.Event.Key) ?values.Entry.Key {
     return switch (k.code) {
         .tab => if (k.mod.shift()) .back else .tab,
         .backspace => .erase,
-        .enter, .kp_enter => .enter,
+        .enter, .kp_enter => if (k.mod.shift()) .keep else .enter,
         .escape => .escape,
+        .zero, .one, .two, .three, .four, .five, .six, .seven, .eight, .nine, .period => if (k.mod.shift()) .other else .digit,
+        .kp_0, .kp_1, .kp_2, .kp_3, .kp_4, .kp_5, .kp_6, .kp_7, .kp_8, .kp_9, .kp_decimal => .digit,
         else => .other,
     };
 }

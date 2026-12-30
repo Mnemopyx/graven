@@ -5,6 +5,7 @@ const layout = @import("graven_layout");
 const jobs = @import("graven_jobs");
 const tools = @import("root.zig");
 const copies = @import("copies.zig");
+const sizes = @import("sizes.zig");
 const skl = tools.skl;
 const Allocator = std.mem.Allocator;
 
@@ -126,6 +127,8 @@ pub const Made = struct {
     size: ?f64 = null,
     /// Which way it lies, degrees.
     way: ?f64 = null,
+    /// How many dimensions it keeps of sizes typed: its last constraints.
+    kept: usize = 0,
     out: u32 = 0,
     note: []const u8 = "",
     /// A preview's: what its constraints leave free, for Properties.
@@ -198,7 +201,7 @@ pub fn make(j: *const Job, stop: @FieldType(skl.Sketch, "stop")) error{ OutOfMem
             if (j.tool.centred.?(&u.frame, &given, &m.options)) |why| break :made m.refuse(why);
             if (j.n < tools.most) j.tool.stand(&given, j.n - 1);
         };
-        break :made if (j.tool.make(&m, given)) copies.after(&m, j.conditions.copies) else |err| err;
+        break :made if (j.tool.make(&m, given)) (if (copies.after(&m, j.conditions.copies)) sizes.keep(&m, j.tool, &given) else |err| err) else |err| err;
     };
     done catch |err| switch (err) {
         error.Refused => out.refused = m.why,
@@ -219,6 +222,7 @@ pub fn make(j: *const Job, stop: @FieldType(skl.Sketch, "stop")) error{ OutOfMem
     out.next = m.next;
     out.size = m.size;
     out.way = m.way;
+    out.kept = m.kept;
     out.out = m.out;
     out.note = m.note;
     if (!j.final and j.n > 0 and out.refused == null and !j.tool.only_chooses) out.analysis = out.sketch.analyse(j.base.gpa, a) catch null;

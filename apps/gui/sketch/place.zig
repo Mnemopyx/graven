@@ -45,6 +45,7 @@ const tools = @import("graven_tools");
 const values = tools.values;
 const values_box = @import("../values_box.zig");
 const sketch_run = @import("run.zig");
+const sketch_constrain = @import("constrain.zig");
 const sketch_ink = @import("ink.zig");
 const canvas_snap = @import("../canvas/snap.zig");
 const canvas_events = @import("../canvas/events.zig");
@@ -355,33 +356,39 @@ pub var sk_step_of: struct { tool: sketch_tools.SkTool, n: usize } = .{ .tool = 
 
 /// What a click lands on, the way the line to it lies or nearly does, and
 /// which of these are held without being accepted.
-pub const SkLanding = struct { on: ?sketch_pick.SkPick = null, lie: ?tools.Lie = null, like: ?skl.GeomId = null, kept: tools.Kept = .{} };
+pub const SkLanding = struct { on: ?sketch_pick.SkPick = null, lie: ?tools.Lie = null, like: ?skl.GeomId = null, kept: tools.Kept = .{}, held: [2]?f64 = .{ null, null } };
 
 /// What a click where `skClickPoint` last was lands on: what the pointer
 /// is locked onto (locking it is asking for that), else what was found
 /// there (`skAutoPoint`), held unasked only when set to be (`Offering`).
-/// Values typed only place it: none constrains what is made (Mnemopyx
-/// 2026-12-22: they set current values).
+/// Values typed only place it (Mnemopyx 2026-12-22: they set current
+/// values), unless they are given to be kept (`held`).
 pub fn skLanding() SkLanding {
     if (doc.sk_lock) |l| return if (sketch_run.canHold(l.at, l.pick)) .{ .on = l.pick, .kept = .{ .on = true } } else .{};
     const how = if (sk_auto_on) |p| (if (p == .curve) sk_auto.on_curve else sk_auto.join) else .off;
-    return .{ .on = sk_auto_on, .lie = sk_auto_lie, .like = sk_auto_like, .kept = .{
-        .on = how == .apply,
-        // Held on something, a line lies as that has it.
-        .lie = sk_auto_kept.lie and sk_auto_on == null,
-        .like = sk_auto_kept.like and sk_auto_on == null,
-    } };
+    return .{
+        .on = sk_auto_on,
+        .lie = sk_auto_lie,
+        .like = sk_auto_like,
+        .kept = .{
+            .on = how == .apply,
+            // Held on something, a line lies as that has it.
+            .lie = sk_auto_kept.lie and sk_auto_on == null,
+            .like = sk_auto_kept.like and sk_auto_on == null,
+        },
+    };
 }
 
 // The values box beside the pointer or the selection (Mnemopyx 2026-12-22) --
 
 /// The values box: x, y, d (a length or radius) and a (an angle), beside
 /// the pointer while drawing, beside a single selected element otherwise.
-/// Tab chooses the box as a whole (its border shows it), so the sketch's
+/// While a size is being placed a digit types it at once. Tab chooses the box as a whole (its border shows it), so the sketch's
 /// keys still act; Tab again types its first value, Tab moves on (Shift+Tab
 /// back), Enter applies, Escape steps back out (typing, then the box).
 /// Typed values only set where things are (Mnemopyx: entering values sets
-/// current values); none becomes a constraint.
+/// current values); Shift+Enter in place of Enter keeps the sizes among
+/// them as dimensions too (Mnemopyx, 2026-12-30).
 pub var sk_entry: values.Entry = .{};
 /// Values typed for the selected element, applied on Enter or a press
 /// elsewhere.
@@ -609,9 +616,23 @@ pub fn skTyped() *[4]?f64 {
 /// element's own value.
 pub fn skTypingText(txt: []const u8) bool {
     skTypingSync();
-    if (!sk_entry.write(txt)) return false;
+    var ob: [4]u2 = undefined;
+    if (!sk_entry.write(txt, skTypingOrder(&ob))) return false;
     skReadTyping();
     return true;
+}
+
+/// Whether a digit types into the box now.
+pub fn skTypes() bool {
+    var ob: [4]u2 = undefined;
+    return sk_entry.ready(skTypingOrder(&ob));
+}
+
+/// Whether key `k` is the box's before the view's own: any while a value is
+/// typed, a digit or a decimal point when it begins one.
+pub fn skTypingTakes(k: dvui.Event.Key) bool {
+    if (k.mod.control() or k.mod.command() or k.mod.alt()) return false;
+    return sk_entry.at != null or (values_box.keyOf(k) == .digit and skTypes());
 }
 
 /// What is typed holds as it is typed: read in the space's units, kept in
@@ -642,7 +663,8 @@ pub fn skTypingKey(k: dvui.Event.Key) bool {
         .nothing => return false,
         .taken => {},
         .changed => skReadTyping(),
-        .given => skBoxApply(box),
+        .given => skBoxApply(box, false),
+        .kept => skBoxApply(box, true),
         // (A step's value typed stays, to be placed with.)
         .left => if (box == .selection) {
             sk_sel_typed[at.?] = null;
@@ -658,7 +680,7 @@ pub fn skBoxLeave() bool {
     if (skBox() != .selection) return false;
     for (sk_sel_typed) |v| if (v != null) {
         sk_entry.at = null;
-        skBoxApply(.selection);
+        skBoxApply(.selection, false);
         return true;
     };
     return false;
@@ -666,12 +688,15 @@ pub fn skBoxLeave() bool {
 
 /// Enter: the step placed where the values put it, or the selected
 /// element moved to them (as a drag would move it: its constraints kept,
-/// none added).
-fn skBoxApply(box: SkBox) void {
+/// none added); `keep`, the sizes typed are dimensions then.
+fn skBoxApply(box: SkBox, keep: bool) void {
     switch (box) {
         .drawing => {
             const p = skClickPoint() orelse return;
-            sketch_run.click(p, .{});
+            const t = sk_step_typed;
+            var l = skLanding();
+            if (keep) l.held = .{ t[2], t[3] };
+            sketch_run.click(p, l);
         },
         .selection => {
             const it = sketch_session.skItem() orelse return;
@@ -696,6 +721,7 @@ fn skBoxApply(box: SkBox) void {
                             const len = v[2] orelse sketch_pick.skDist(a2, b2);
                             const ang = if (v[3]) |deg| deg * std.math.pi / 180 else std.math.atan2(b2.y - a2.y, b2.x - a2.x);
                             _ = sketch_session.skEdit(.{ .drag = .{ .p = .{ .geom = g, .role = .end }, .to = .{ .x = a2.x + len * @cos(ang), .y = a2.y + len * @sin(ang) } } });
+                            if (keep) sketch_constrain.skKeep(g, v[2], v[3]);
                         }
                     },
                     .circle => |c| {

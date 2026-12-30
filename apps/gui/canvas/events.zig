@@ -309,7 +309,7 @@ fn beforeCanvas(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, 
     // sketch editor's own keys come first (C, U), and every key while a
     // value is typed into its values box (a decimal point there is not
     // Reveal in Browser's).
-    const sketch_key = doc.sketch_edit != null and ((sketch_place.sk_entry.at != null and e.evt == .key and !e.evt.key.mod.control() and !e.evt.key.mod.command() and !e.evt.key.mod.alt()) or sketch_events.wants(e));
+    const sketch_key = doc.sketch_edit != null and ((e.evt == .key and sketch_place.skTypingTakes(e.evt.key)) or sketch_events.wants(e));
     if (!sketch_key) if (keymap.match1(e, kmode("view"))) |inv| {
         if (inv.action == kact("view.pan-hold")) {
             if (flow_view.cursorKeysReach()) {

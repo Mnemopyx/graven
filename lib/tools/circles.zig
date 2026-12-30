@@ -16,7 +16,7 @@ fn draw(m: *Maker, c: Point, r: f64, through: bool) Maker.Error!skl.GeomId {
 
 pub const centre: tools.Tool = .{
     .name = "circle",
-    .next = tools.asks(&.{ .{ .kind = .place, .ask = "Click the circle's center. ", .offers = .{ .on = .held } }, .{ .kind = .place, .ask = "Click a place it passes through. ", .size = .last, .offers = .{ .on = .passes, .like = .radius } } }),
+    .next = tools.asks(&.{ .{ .kind = .place, .ask = "Click the circle's center. ", .offers = .{ .on = .held } }, .{ .kind = .place, .ask = "Click a place it passes through. ", .size = .last, .radius = true, .offers = .{ .on = .passes, .like = .radius } } }),
     .stand = tools.standHere,
     .make = makeCentre,
     .after = .stay,

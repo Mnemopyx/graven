@@ -14,16 +14,18 @@ const Point = geom.Point;
 pub const Values = [4]?f64;
 pub const none: Values = .{ null, null, null, null };
 
-/// Which of them is being typed, and what is typed so far. Tab chooses the
-/// values as a whole, so a tool's keys still act; Tab again types the first,
-/// Tab moves on (Shift+Tab back), Enter gives them, Escape steps back out.
+/// Which of them is being typed, and what is typed so far. While a size is
+/// being placed a digit types it at once (Mnemopyx, 2026-12-30). Tab chooses
+/// the values as a whole, so a tool's keys still act; Tab again, or a digit,
+/// types the first, Tab moves on (Shift+Tab back), Enter gives them,
+/// Shift+Enter gives them to be kept as dimensions, Escape steps back out.
 pub const Entry = struct {
     chosen: bool = false,
     at: ?u2 = null,
     buf: [24]u8 = undefined,
     len: usize = 0,
 
-    pub const Key = enum { tab, back, erase, enter, escape, other };
+    pub const Key = enum { tab, back, erase, enter, keep, escape, digit, other };
     pub const Did = enum {
         /// The key is not theirs.
         nothing,
@@ -32,6 +34,8 @@ pub const Entry = struct {
         changed,
         /// They are to be used.
         given,
+        /// They are to be used, and what was typed held after.
+        kept,
         /// Typing was left, not given.
         left,
     };
@@ -46,9 +50,20 @@ pub const Entry = struct {
         e.at = null;
     }
 
-    /// `t` typed: whether a value took it (it is then to be read again).
-    pub fn write(e: *Entry, t: []const u8) bool {
-        if (e.at == null or t.len == 0 or t[0] < ' ') return false;
+    /// Whether a digit begins typing, with `order` to be typed: a size comes
+    /// first in it (what a step sizes), or they are chosen.
+    pub fn ready(e: *const Entry, order: []const u2) bool {
+        return order.len > 0 and (e.at != null or e.chosen or order[0] >= 2);
+    }
+
+    /// `t` typed: whether a value took it (it is then to be read again). The
+    /// first of `order`, when none is being typed and a number begins.
+    pub fn write(e: *Entry, t: []const u8, order: []const u2) bool {
+        if (t.len == 0 or t[0] < ' ') return false;
+        if (e.at == null) {
+            if (!e.ready(order) or !(std.ascii.isDigit(t[0]) or t[0] == '.' or t[0] == ',')) return false;
+            e.go(order[0]);
+        }
         if (e.len + t.len <= e.buf.len) {
             @memcpy(e.buf[e.len..][0..t.len], t);
             e.len += t.len;
@@ -59,6 +74,8 @@ pub const Entry = struct {
     /// Key `k`, those of `order` taking typing; `tabs`: Tab is theirs.
     pub fn key(e: *Entry, k: Key, order: []const u2, tabs: bool) Did {
         const f = e.at orelse {
+            // (What it types comes as text.)
+            if (k == .digit) return if (e.ready(order)) .taken else .nothing;
             if (k == .tab or k == .back) {
                 if (!tabs) return .nothing;
                 if (!e.chosen) {
@@ -70,6 +87,7 @@ pub const Entry = struct {
             switch (k) {
                 .escape => e.chosen = false,
                 .enter => return .given,
+                .keep => return .kept,
                 else => return .nothing,
             }
             return .taken;
@@ -92,12 +110,16 @@ pub const Entry = struct {
                 e.at = null;
                 return .given;
             },
+            .keep => {
+                e.at = null;
+                return .kept;
+            },
             .escape => {
                 e.at = null;
                 return .left;
             },
             // (What it types comes as text.)
-            .other => return .taken,
+            .digit, .other => return .taken,
         }
     }
 
@@ -170,9 +192,9 @@ test "values: Tab goes in and round, Enter gives, Escape steps out" {
     try testing.expectEqual(.nothing, e.key(.enter, &order, true));
     try testing.expectEqual(.nothing, e.key(.tab, &order, false));
     try testing.expectEqual(.taken, e.key(.tab, &order, true));
-    try testing.expect(e.chosen and e.at == null and !e.write("4"));
+    try testing.expect(e.chosen and e.at == null and !e.write("x", &order));
     _ = e.key(.tab, &order, true);
-    try testing.expect(e.write("4") and e.write("½"));
+    try testing.expect(e.write("4", &order) and e.write("½", &order));
     try testing.expectEqualStrings("4½", e.text());
     try testing.expectEqual(.changed, e.key(.erase, &order, true));
     try testing.expectEqualStrings("4", e.text());
@@ -182,6 +204,26 @@ test "values: Tab goes in and round, Enter gives, Escape steps out" {
     try testing.expectEqual(.given, e.key(.enter, &order, true));
     try testing.expectEqual(.taken, e.key(.escape, &order, true));
     try testing.expect(!e.chosen);
+}
+
+test "values: a digit types the size being placed at once" {
+    var e: Entry = .{};
+    const sizes = [_]u2{ 2, 3, 0, 1 };
+    const places = [_]u2{ 0, 1 };
+    try testing.expectEqual(.nothing, e.key(.digit, &places, true));
+    try testing.expect(!e.write("4", &places) and !e.write("c", &sizes));
+    try testing.expectEqual(.taken, e.key(.digit, &sizes, true));
+    try testing.expect(e.write("4", &sizes) and e.write("0", &sizes));
+    try testing.expectEqual(2, e.at.?);
+    try testing.expectEqualStrings("40", e.text());
+    // Tab goes on to the next; Shift+Enter gives them to be kept.
+    try testing.expectEqual(.taken, e.key(.tab, &sizes, true));
+    try testing.expectEqual(3, e.at.?);
+    try testing.expectEqual(.kept, e.key(.keep, &sizes, true));
+    try testing.expectEqual(.nothing, e.key(.keep, &sizes, true));
+    // Chosen, the first is typed whatever it is.
+    _ = e.key(.tab, &places, true);
+    try testing.expect(e.write("7", &places) and e.at.? == 0);
 }
 
 test "values: a place is as they have it, on the pointer's side" {

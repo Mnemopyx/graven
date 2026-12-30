@@ -199,7 +199,7 @@ fn drawArrayConstruction(area: dvui.Rect.Physical, pi: Parent, s: *const skl.Ske
                 for (segs.items) |seg| {
                     var pts: std.ArrayList(geom.Point) = .empty;
                     pts.append(a, seg.start()) catch return;
-                    app.flatten(a, &pts, seg, 0.5 / doc.state.view.ppm) catch return;
+                    app.flatten(a, &pts, seg, app.curve_px / doc.state.view.ppm) catch return;
                     const phys = a.alloc(dvui.Point.Physical, pts.items.len) catch return;
                     for (pts.items, phys) |p, *o| o.* = toPx(area, pi, at, p);
                     dvui.Path.stroke(.{ .points = phys }, .{ .thickness = px, .color = .{ .color = colour } });

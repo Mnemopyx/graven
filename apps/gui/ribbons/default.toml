@@ -37,7 +37,7 @@ app = [
     "app.undo", "app.redo", "|", "app.settings", "app.help",
 ]
 canvas = ["ribbon.actions", "|", "+canvas", "+text", "+common", "+views"]
-sketch = ["ribbon.actions", "|", "+sketch", "+common", "+views"]
+sketch = ["ribbon.actions", "|", "+sketch", "+aids", "+views"]
 sheet = [
     "ribbon.actions", "|",
     "sheet.cell.insert-rows", "sheet.cell.delete-rows",
@@ -120,8 +120,10 @@ sketch = [
     "sketch.end.update", "sketch.end.discard", "sketch.end.finish",
     "@sketch-tool-options",
 ]
-# After a canvas's or a sketch's: palettes, view aids, 3D and Part
-# Design, extensions.
+# After a sketch's: the view aids that act in one (Mnemopyx, 2026-12-30:
+# the canvas's own tools are off its ribbon).
+aids = ["|", "ribbon.layers", "tool.snap-grid", "tool.rulers"]
+# After a canvas's: palettes, view aids, 3D and Part Design, extensions.
 common = [
     "|", "ribbon.layers", "tool.snap-grid", "tool.rulers",
     "tool.project-plane", "tool.reference-plane",
