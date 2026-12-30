@@ -32,6 +32,7 @@
 const std = @import("std");
 const dvui = @import("dvui");
 const platform = @import("graven_platform");
+const icons = @import("icons.zig");
 
 pub const Rgb = [3]u8;
 
@@ -96,6 +97,11 @@ fn load() void {
     const a = arena_state.?.allocator();
     add(a, @embedFile("icons/graven.json"), @embedFile("icons/graven.png"), "graven") catch |err|
         std.log.warn("icons: Graven's own icon file: {s}", .{@errorName(err)});
+    // An icon with no cell falls back to its SVG, in the light scheme's
+    // colours whatever the scheme: undo and redo were dark on dark so
+    // (2026-12-29).
+    for (std.enums.values(icons.GIcon)) |g| if (!cells.contains(icons.gravenFileName(g)))
+        std.log.err("icons: {s} is not in graven.png: run scripts/icons.py build", .{icons.gravenFileName(g)});
     const dir_path = std.fs.path.join(a, &.{ platform.appDir(a, .data) catch return, "icons" }) catch return;
     addDir(a, dir_path);
 }

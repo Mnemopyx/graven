@@ -30,6 +30,7 @@
 const title_bar = @import("title_bar.zig");
 const std = @import("std");
 const dvui = @import("dvui");
+const chrome = @import("chrome.zig");
 const layout = @import("graven_layout");
 const labels = @import("labels.zig");
 const treerow = @import("treerow.zig");
@@ -371,7 +372,7 @@ fn reindex(m: *const Model) void {
             objects.put(a, @intFromPtr(d), h) catch {};
             objects.put(a, h.addr(), h) catch {};
             all.append(a, h) catch {};
-            if (d.id != .none) identity.assign(a, h, @enumFromInt(@backingInt(d.id))) catch {};
+            if (d.id != .none) identity.assign(a, h, @fromBackingInt(@intCast(@backingInt(d.id)))) catch {};
         }
     }
     uses.rebuild(reg, a, all.items) catch {};
@@ -610,7 +611,7 @@ pub fn tree(host: Host, allocator: std.mem.Allocator) void {
         defer top.deinit();
         var total: [32]u8 = undefined;
         const ink = dvui.themeGet().color(.window, .text);
-        dvui.label(@src(), "{d} objects, {d} GOM objects, {s}", .{ ids.count(), identity.count(), fmtBytes(&total, sizeCached(root(m), 0)) }, .{ .gravity_y = 0.5, .color_text = .{ .color = ink.opacity(0.6) } });
+        dvui.label(@src(), "{d} objects, {d} GOM objects, {s}", .{ ids.count(), identity.count(), fmtBytes(&total, sizeCached(root(m), 0)) }, .{ .gravity_y = 0.5, .color_text = .{ .color = ink.opacity(chrome.quiet()) } });
         _ = dvui.checkbox(@src(), &follow, labels.get("inspector.follow"), .{ .gravity_x = 1, .gravity_y = 0.5, .tag = "inspector.follow" });
     }
     var scroll = dvui.scrollArea(@src(), .{ .vertical_bar = .hide, .horizontal_bar = .hide }, .{ .expand = .both, .background = false });
@@ -1034,8 +1035,8 @@ fn props(host: Host, v_: Val, p: *Path) void {
         var b: [32]u8 = undefined;
         var b2: [32]u8 = undefined;
         var tb: [96]u8 = undefined;
-        dvui.label(@src(), "{s}  (type #{d} in the GOM type table)", .{ typeName(v.t, &tb), @intFromEnum(v.t) }, .{ .font = dvui.Font.theme(.mono), .color_text = .{ .color = ink.opacity(0.55) } });
-        dvui.label(@src(), "{s} inline, {s} on the heap", .{ fmtBytes(&b, info(v.t).size), fmtBytes(&b2, heapBytes(v)) }, .{ .font = dvui.Font.theme(.mono), .color_text = .{ .color = ink.opacity(0.55) }, .margin = .{ .h = 6 } });
+        dvui.label(@src(), "{s}  (type #{d} in the GOM type table)", .{ typeName(v.t, &tb), @backingInt(v.t) }, .{ .font = dvui.Font.theme(.mono), .color_text = .{ .color = ink.opacity(chrome.quiet()) } });
+        dvui.label(@src(), "{s} inline, {s} on the heap", .{ fmtBytes(&b, info(v.t).size), fmtBytes(&b2, heapBytes(v)) }, .{ .font = dvui.Font.theme(.mono), .color_text = .{ .color = ink.opacity(chrome.quiet()) }, .margin = .{ .h = 6 } });
     }
     if (obj) |h| objectProps(host, h);
     if (derefKind(v.t) == .object) return;
@@ -1078,22 +1079,22 @@ fn objectProps(host: Host, h: Obj) void {
     for (lines, 0..) |l, i| {
         var r = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = i });
         defer r.deinit();
-        dvui.labelNoFmt(@src(), l[0], .{}, .{ .min_size_content = .{ .w = 120 }, .font = mono, .color_text = .{ .color = ink.opacity(0.7) } });
+        dvui.labelNoFmt(@src(), l[0], .{}, .{ .min_size_content = .{ .w = 120 }, .font = mono, .color_text = .{ .color = ink.opacity(chrome.quiet()) } });
         dvui.labelNoFmt(@src(), l[1], .{}, .{ .font = mono });
     }
     var b1: [32]u8 = undefined;
-    dvui.label(@src(), "type #{d}, {s}, segment {s}", .{ @intFromEnum(h.type), fmtBytes(&b1, info(h.type).size), @tagName(reg.segmentOf(h)) }, .{ .font = mono, .color_text = .{ .color = ink.opacity(0.7) } });
+    dvui.label(@src(), "type #{d}, {s}, segment {s}", .{ @backingInt(h.type), fmtBytes(&b1, info(h.type).size), @tagName(reg.segmentOf(h)) }, .{ .font = mono, .color_text = .{ .color = ink.opacity(chrome.quiet()) } });
     for (chain, 0..) |lv, i| {
         const c = info(lv).type.class;
         var b2: [32]u8 = undefined;
-        dvui.label(@src(), "part {s} at +{d}, {s}", .{ info(lv).name, c.part_offset, fmtBytes(&b2, info(c.part).size) }, .{ .id_extra = i, .font = mono, .color_text = .{ .color = ink.opacity(0.7) } });
+        dvui.label(@src(), "part {s} at +{d}, {s}", .{ info(lv).name, c.part_offset, fmtBytes(&b2, info(c.part).size) }, .{ .id_extra = i, .font = mono, .color_text = .{ .color = ink.opacity(chrome.quiet()) } });
     }
     if (identity.idOf(h)) |id| {
-        dvui.label(@src(), "identity #{d} (found again: {s})", .{ @backingInt(id), if (if (identity.find(id)) |f| f.eql(h) else false) "yes" else "no" }, .{ .font = mono, .color_text = .{ .color = ink.opacity(0.7) } });
-    } else dvui.labelNoFmt(@src(), "no identity", .{}, .{ .font = mono, .color_text = .{ .color = ink.opacity(0.7) } });
+        dvui.label(@src(), "identity #{d} (found again: {s})", .{ @backingInt(id), if (if (identity.find(id)) |f| f.eql(h) else false) "yes" else "no" }, .{ .font = mono, .color_text = .{ .color = ink.opacity(chrome.quiet()) } });
+    } else dvui.labelNoFmt(@src(), "no identity", .{}, .{ .font = mono, .color_text = .{ .color = ink.opacity(chrome.quiet()) } });
     const users = uses.usersOf(h);
     var hb: [64]u8 = undefined;
-    dvui.labelNoFmt(@src(), std.fmt.bufPrint(&hb, "GOM references to it: {d}", .{users.len}) catch "", .{}, .{ .font = mono, .color_text = .{ .color = ink.opacity(0.7) } });
+    dvui.labelNoFmt(@src(), std.fmt.bufPrint(&hb, "GOM references to it: {d}", .{users.len}) catch "", .{}, .{ .font = mono, .color_text = .{ .color = ink.opacity(chrome.quiet()) } });
     for (users, 0..) |u, i| {
         var nb: [128]u8 = undefined;
         const id = if (identity.idOf(u.from)) |x| @backingInt(x) else 0;
@@ -1121,7 +1122,7 @@ fn fieldRow(host: Host, v: Val, name: []const u8, p: *Path, i: usize) void {
     const ink = dvui.themeGet().color(.window, .text);
     var r = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = title_bar.nameId(name, @intCast(i)) });
     defer r.deinit();
-    dvui.labelNoFmt(@src(), name, .{}, .{ .min_size_content = .{ .w = 120 }, .font = dvui.Font.theme(.mono), .color_text = .{ .color = ink.opacity(0.7) }, .gravity_y = 0.5 });
+    dvui.labelNoFmt(@src(), name, .{}, .{ .min_size_content = .{ .w = 120 }, .font = dvui.Font.theme(.mono), .color_text = .{ .color = ink.opacity(chrome.quiet()) }, .gravity_y = 0.5 });
     var vb: [400]u8 = undefined;
     var w: std.Io.Writer = .fixed(&vb);
     const leads = isNode(v.t) and present(v);
@@ -1151,8 +1152,8 @@ fn fieldRow(host: Host, v: Val, name: []const u8, p: *Path, i: usize) void {
 
 /// Where an ID (or an optional one) leads.
 fn idTarget(v: Val) ?[]const u8 {
-    if (v.t == t_id) return pathOfId(@enumFromInt(readId(v)));
-    if (info(v.t).type == .optional) if (optionalPayload(v)) |x| if (x.t == t_id) return pathOfId(@enumFromInt(readId(x)));
+    if (v.t == t_id) return pathOfId(@fromBackingInt(@intCast(readId(v))));
+    if (info(v.t).type == .optional) if (optionalPayload(v)) |x| if (x.t == t_id) return pathOfId(@fromBackingInt(@intCast(readId(x))));
     return null;
 }
 

@@ -15,6 +15,7 @@
 
 const std = @import("std");
 const dvui = @import("dvui");
+const chrome = @import("chrome.zig");
 const i18n = @import("i18n.zig");
 
 /// The interface's text styles beside the theme's own four (`.body`,
@@ -75,9 +76,9 @@ pub const Ink = enum {
 
 pub fn ink(i: Ink) dvui.Color {
     return dvui.themeGet().color(.window, .text).opacity(switch (i) {
-        .soft => 0.75,
-        .quiet => 0.6,
-        .faint => 0.45,
+        .soft => 0.9,
+        .quiet => chrome.quiet(),
+        .faint => chrome.faint(),
     });
 }
 

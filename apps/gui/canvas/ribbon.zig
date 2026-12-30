@@ -436,5 +436,5 @@ pub fn inDrawingContainer() bool {
 
 /// Faint while drawn, unless it applies; the alpha before, to restore.
 pub fn faintUnless(applies: bool) f32 {
-    return dvui.alpha(if (applies) 1 else 0.4);
+    return dvui.alpha(if (applies) 1 else chrome.faint());
 }

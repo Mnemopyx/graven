@@ -13,6 +13,9 @@ const std = @import("std");
 /// Perceptual contrast (APCA) of text on a solid ground, and a review log.
 pub const contrast = @import("contrast.zig");
 
+/// How well a thing drawn can be seen, from its pixels.
+pub const visibility = @import("visibility.zig");
+
 /// The CSS named colours (`data/`), as a table: name, value.
 pub const css_named_csv = @embedFile("data/css-named-colours.csv");
 
@@ -254,6 +257,7 @@ const testing = std.testing;
 
 test {
     _ = contrast;
+    _ = visibility;
 }
 
 test "CSS colour text: hex, rgb() and lab(); no alpha, nothing else" {

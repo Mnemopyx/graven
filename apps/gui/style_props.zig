@@ -1,6 +1,7 @@
 const std = @import("std");
 const title_bar = @import("title_bar.zig");
 const dvui = @import("dvui");
+const chrome = @import("chrome.zig");
 const redraw = @import("redraw.zig");
 const layout = @import("graven_layout");
 const words = @import("words.zig");
@@ -229,9 +230,9 @@ pub fn paragraphProperties(pi: Parent, ri: usize) !void {
         defer row.deinit();
         app.propName("Kind");
         const kinds = [_][]const u8{ "Body text", "Heading 1", "Heading 2", "Heading 3" };
-        var choice: usize = @intFromEnum(m.paraKindAt(pi, ri, at));
+        var choice: usize = @backingInt(m.paraKindAt(pi, ri, at));
         if (app.tdropdown(@src(), &kinds, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 905 })) {
-            flow_edit.setParaKind(@enumFromInt(choice), false);
+            flow_edit.setParaKind(@fromBackingInt(@intCast(choice)), false);
         }
     }
     {
@@ -528,7 +529,7 @@ pub fn followLeading() void {
 pub fn defaultTemplate() !layout.model.ObjectId {
     if (doc.state.model.templates.items.len > 0) return doc.state.model.templates.items[0].id;
     const text = try app.labelStyle();
-    const para = try doc.hist.join(&doc.state.model, .addParagraphStyle, .{"Default paragraph", layout.model.ParagraphStyle{}});
+    const para = try doc.hist.join(&doc.state.model, .addParagraphStyle, .{ "Default paragraph", layout.model.ParagraphStyle{} });
     return try doc.hist.join(&doc.state.model, .addStyleTemplate, .{ "Default", text, @as(?layout.model.ParaId, para), @as(?layout.model.Leading, null) });
 }
 
@@ -799,6 +800,7 @@ pub fn colourEntry(name: []const u8, colour: ?layout.art.Color, allow_none: bool
         .gravity_y = 0.5,
         .margin = .{ .w = 6 },
         .border = .all(1),
+        .color_border = .{ .color = app.colors.chrome_muted },
         .background = colour != null,
         .color_fill = if (colour) |c| .{ .color = .{ .r = c.r, .g = c.g, .b = c.b, .a = c.a } } else null,
     });
@@ -952,7 +954,7 @@ fn colourChoice(name: []const u8, v: layout.colour.Value, k: usize) bool {
 }
 
 fn colourHeading(text: []const u8, k: usize) void {
-    dvui.labelNoFmt(@src(), i18n.text(text), .{}, .{ .id_extra = title_bar.nameId(text, @intCast(k)), .font = words.font(.small), .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.6) }, .margin = .{ .x = 4, .y = 6 } });
+    dvui.labelNoFmt(@src(), i18n.text(text), .{}, .{ .id_extra = title_bar.nameId(text, @intCast(k)), .font = words.font(.small), .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(chrome.quiet()) }, .margin = .{ .x = 4, .y = 6 } });
 }
 
 /// The colours a colour field may take (the owner, 2026-11-29: a palette

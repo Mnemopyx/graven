@@ -346,7 +346,7 @@ pub fn panelEditHeader() void {
         app.keyButton(@src(), "grid-settings", 0, .{ .expand = .horizontal, .id_extra = 7005 });
     }
     inline for (.{ "Click a point: place or pick.", "Drag across points: span them.", "Delete removes the picked one." }, 0..) |line, k| {
-        dvui.labelNoFmt(@src(), line, .{}, .{ .id_extra = 7010 + k, .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.65) } });
+        dvui.labelNoFmt(@src(), line, .{}, .{ .id_extra = 7010 + k, .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(chrome.quiet()) } });
     }
     app.keyButton(@src(), "leave-panel-editing", 0, .{ .expand = .horizontal, .id_extra = 7007, .margin = .{ .y = 6, .h = 10 } });
 }

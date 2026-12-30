@@ -396,8 +396,8 @@ pub fn iconName(p: *const Pane, buf: []u8) []const u8 {
 pub const heading_icon: f32 = 20;
 
 /// Draws pane `p`'s icon (from the icon files) filling `r`: on the dark
-/// pane (`on_dark`) in its file's dark scheme, on its lighter tab in the
-/// file's own colours; nothing if no file has it.
+/// chrome (`on_dark`), its tab included, in its file's dark scheme, else
+/// in the file's own colours; nothing if no file has it.
 pub fn drawIcon(p: *const Pane, r: dvui.Rect.Physical, on_dark: bool) void {
     var buf: [64]u8 = undefined;
     const name = iconName(p, &buf);
@@ -473,7 +473,7 @@ pub fn tab(p: *Pane, r: dvui.Rect, id_extra: usize) TabResult {
         // Its icon at the tab's start, to know the pane by while it is out.
         const cr = tb.data().contentRectScale().r;
         const d = @min(cr.w, cr.h);
-        if (d > 0) drawIcon(p, .{ .x = cr.x, .y = cr.y + (if (vertical) 2 * tb.data().contentRectScale().s else 0), .w = d, .h = d }, false);
+        if (d > 0) drawIcon(p, .{ .x = cr.x, .y = cr.y + (if (vertical) 2 * tb.data().contentRectScale().s else 0), .w = d, .h = d }, dvui.themeGet().dark);
     }
     var result: TabResult = .none;
     _ = dvui.spacer(@src(), .{ .expand = if (vertical) .vertical else .horizontal });
