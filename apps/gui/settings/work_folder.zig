@@ -8,6 +8,7 @@
 const std = @import("std");
 const accepted = @import("../fields.zig");
 const dvui = @import("dvui");
+const fitted = @import("../fitted.zig");
 const platform = @import("graven_platform");
 const app = @import("../main.zig");
 const i18n = @import("../i18n.zig");
@@ -99,7 +100,7 @@ pub fn rows(id: usize) void {
         var row = dvui.box(@src(), .{ .dir = controls.rowDir() }, .{ .expand = .horizontal, .id_extra = id, .margin = .{ .y = 3 } });
         defer row.deinit();
         controls.rowName("Work folder");
-        var te = dvui.textEntry(@src(), .{ .text_initial = now }, .{ .expand = .horizontal, .font = words.font(.code_note) });
+        var te = fitted.entry(@src(), .{ .text_initial = now }, .{ .expand = .horizontal, .font = words.font(.code_note) });
         defer te.deinit();
         if (accepted.takeText(te, now)) |typed| set(std.mem.trim(u8, typed, " "));
     }

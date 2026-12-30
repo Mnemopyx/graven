@@ -1,5 +1,6 @@
 const std = @import("std");
 const dvui = @import("dvui");
+const fitted = @import("../fitted.zig");
 const redraw = @import("../redraw.zig");
 const layout = @import("graven_layout");
 const ghost_pane = @import("../ghost.zig");
@@ -239,15 +240,13 @@ pub fn caseOverlay() void {
     const key_h: f32 = 54;
     const gap: f32 = 3;
     const w: f32 = 13.5 * (key_w + gap) + 16;
-    const h: f32 = 4 * (key_h + gap) + 36;
     const cr = doc.canvas_rect;
     if (cr.w < w * 0.5) return;
     // Clear of the expression line and status bar at the window's foot.
     const foot = @min(cr.y + cr.h, dvui.windowRect().h - 96);
-    const rect: dvui.Rect = .{ .x = cr.x + @max(0, (cr.w - w) / 2), .y = @max(cr.y, foot - h - 8), .w = @min(w, cr.w), .h = h };
+    const ns = dvui.windowNaturalScale();
     var fw: dvui.FloatingWidget = undefined;
-    fw.init(@src(), .{ .mouse_events = false }, .{
-        .rect = rect,
+    fitted.float(@src(), &fw, .{ .at = .{ .x = (cr.x + cr.w / 2) * ns, .y = (foot - 8) * ns }, .x = 0.5, .y = 0 }, .{ .mouse_events = false }, .{
         .background = true,
         .color_fill = .{ .color = dvui.Color.gray.opacity(palette_alpha) },
         .corners = .all(8),
@@ -321,20 +320,11 @@ pub fn caseHint() void {
         const c = caseAt(active_case.?) orelse return;
         lines.append(a, std.fmt.allocPrint(a, "Case: {s}", .{doc.state.model.nameOf(c)}) catch "") catch {};
     }
-    const line_h = font.textHeight() + 6;
-    var w: f32 = 0;
-    for (lines.items) |l| w = @max(w, font.textSize(l).w);
-    w += 24;
-    const h: f32 = 10 + line_h * @as(f32, @floatFromInt(lines.items.len));
     const cm = app.caret_mark orelse return;
     const ns = dvui.windowNaturalScale();
-    const win = dvui.windowRect();
-    // Above the caret (a digraph's hint goes below it).
-    const y = if (cm.y / ns - h - 8 >= 0) cm.y / ns - h - 8 else (cm.y + cm.h) / ns + 8;
-    const at: dvui.Rect.Natural = .{ .x = @min(@max(0, cm.x / ns - 16), @max(0, win.w - w)), .y = y, .w = w, .h = h };
     var fw: dvui.FloatingWidget = undefined;
-    fw.init(@src(), .{ .stay_above_parent = false, .mouse_events = false }, .{
-        .rect = .{ .x = at.x, .y = at.y, .w = at.w, .h = at.h },
+    // Above the caret (a digraph's hint goes below it).
+    fitted.float(@src(), &fw, .{ .at = .{ .x = cm.x - 16 * ns, .y = cm.y - 8 * ns }, .y = 0, .other_y = cm.y + cm.h + 8 * ns }, .{ .stay_above_parent = false, .mouse_events = false }, .{
         .background = true,
         .color_fill = .{ .color = dvui.themeGet().color(.window, .fill) },
         .border = .all(1),

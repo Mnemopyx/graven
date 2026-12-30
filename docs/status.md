@@ -2158,3 +2158,12 @@ Mnemopyx, 2026-12-30.
 - **Two ways to draw**: click, drag, release; or click, move, click, mixed as one likes. In the kit, for every tool ([tools.md](tools.md)).
 
 **No project open is the ordinary window** (Mnemopyx, 2026-12-30: "the start screen isn't special. It's just another display config of the basic display layout"; replaces the start screen's own drawing and the cards of 2026-12-05 and 2026-12-11): the frame draws the same edges, panes, status bar and prompts with or without a project. With none, no view is shown (`noViews`) and both side panes are held in (`holdPanes`, derived, at the sizes the pane layout in the config gives): News at the left, Start at the right (New project, Open, recovered, recent, examples). The middle is the splash alone; it no longer shows behind a project whose tabs are all closed. Settings opened with no project returns there when closed. The workspace and guided-project cards, their pictures and the S, T, W, L keys are gone: a new project's empty view offers canvas, sketch, sheet and text.
+
+## Boxes are sized by what they hold (2026-12-30)
+
+Mnemopyx, 2026-12-30, of a dimension's entry whose text lost its bottom line: "Why is layout not sizing to hold its content? This is a fundamental requirement of UI that some containers be required to not clip content."
+
+- **Why it was cut**: the box had a height typed in by hand (40), and DVUI holds a height it is given whatever is inside. About a dozen other boxes were made the same way.
+- **`apps/gui/fitted.zig`** makes a box that stands somewhere of its own (`float` over everything, `box` in the view, `label` one line), given the point it stands at and never a height; it turns the other way up where there is no room. On it: a dimension's entry, the completion list, the key-choice and digraph hints, the sketch's summary, the case overlay, the tool drawn under the pointer, the canvas's labels.
+- **A text entry is `fitted.entry`**: DVUI's own has the height of a line of the body font, whatever font it is in, so an entry in another font was cut. `scripts/check-fitted.py` (in `zig build checks`) refuses DVUI's.
+- **`apps/gui/clipped.zig`** looks at every label, layout and entry of the last frame and tells of one with less height than its line needs: an error, which fails a GUI test; in the app with `GRAVEN_CLIP_LOG=1`. It looks at height only, not at text cut at its side or drawn over by something else.

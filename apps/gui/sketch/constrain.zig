@@ -2,6 +2,7 @@ const std = @import("std");
 const accepted = @import("../fields.zig");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
+const fitted = @import("../fitted.zig");
 const redraw = @import("../redraw.zig");
 const layout = @import("graven_layout");
 const skl = layout.model.sketch_;
@@ -1026,13 +1027,13 @@ pub fn skDimEntry(area: dvui.Rect.Physical) void {
     const ns = dvui.windowNaturalScale();
     // A plain widget in the canvas, by the dimension: in the main window,
     // so it takes the keyboard as the expression line does.
-    var holder = dvui.box(@src(), .{}, .{ .rect = .{ .x = (d.at.x - area.x) / ns + 8, .y = (d.at.y - area.y) / ns - 62, .w = 150, .h = 40 }, .background = true, .border = .all(1), .corners = .all(4), .padding = .all(2), .color_fill = .{ .color = dvui.themeGet().color(.window, .fill) } });
+    var holder = fitted.box(@src(), area, .{ .at = .{ .x = d.at.x + 8 * ns, .y = d.at.y - 22 * ns }, .y = 0, .other_y = d.at.y + 22 * ns }, .{ .background = true, .border = .all(1), .corners = .all(4), .padding = .all(2), .color_fill = .{ .color = dvui.themeGet().color(.window, .fill) } });
     defer holder.deinit();
     const angle = sketch_annotate.skIsAngle(c);
     const v0 = sketch_annotate.skShownValue(c) orelse 0;
     var buf: [32]u8 = undefined;
     const shown = if (c.expr.len > 0) c.expr else std.fmt.bufPrint(&buf, "{d:.3}", .{if (angle) v0 else @abs(v0)}) catch "";
-    var te = dvui.textEntry(@src(), .{ .text_initial = shown }, .{ .expand = .horizontal, .font = .theme(.mono) });
+    var te = fitted.entry(@src(), .{ .text_initial = shown }, .{ .expand = .horizontal, .font = .theme(.mono), .min_size_content = .{ .w = 122 } });
     defer te.deinit();
     const id = te.data().id;
     sketch_draw.sk_dim_id = id;

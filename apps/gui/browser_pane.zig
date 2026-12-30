@@ -1,6 +1,7 @@
 const std = @import("std");
 const pointer_menu = @import("pointer_menu.zig");
 const dvui = @import("dvui");
+const fitted = @import("fitted.zig");
 const redraw = @import("redraw.zig");
 const layout = @import("graven_layout");
 const inspector = @import("inspector.zig");
@@ -186,7 +187,7 @@ fn treeFilterEntry() void {
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
     defer row.deinit();
     groupToggle();
-    var te = dvui.textEntry(@src(), .{ .text_initial = treeFilter(), .placeholder = ui_labels.get("tree.filter") }, .{ .expand = .horizontal, .tag = "tree.filter", .margin = .{ .x = 4, .w = 4, .y = 2, .h = 4 } });
+    var te = fitted.entry(@src(), .{ .text_initial = treeFilter(), .placeholder = ui_labels.get("tree.filter") }, .{ .expand = .horizontal, .tag = "tree.filter", .margin = .{ .x = 4, .w = 4, .y = 2, .h = 4 } });
     defer te.deinit();
     const focused = dvui.focusedWidgetId() == te.data().id;
     if (focused) for (dvui.events()) |*e| {

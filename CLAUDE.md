@@ -107,6 +107,7 @@ Screen points for clicks are device pixels (twice the layout's). Under Xvfb ther
 | `GRAVEN_TEXT_GAMMA`, `GRAVEN_TEXT_DARKEN` | display gamma (2.2), stem darkening (0) |
 | `GRAVEN_FIELDS_INLINE=1` | glyph fields made on the drawing thread |
 | `GRAVEN_FRAME_LOG=1` | each frame's time printed, with the glyph atlas's counts and its rastering and upload times |
+| `GRAVEN_CLIP_LOG=1` | text with less height than its line needs printed, with where it is made (`apps/gui/clipped.zig`; always on in the GUI tests) |
 | `GRAVEN_SOLVE_LOG=1` | each layout's time printed, with the flow pass's stages (pieces, sizes, setting, emitting) summed over its parents |
 | `GRAVEN_LAYOUT_DELAY=ms` | every canvas layout takes that much longer, to try the app while one is under way |
 | `GRAVEN_DUMP_OUTLINES=file.svg` | exact glyph outlines in window pixels, for `scripts/text-overlay.py` |
@@ -155,6 +156,7 @@ Better than screen points: `zig build gui-test` runs Graven's own frames under D
 - `apps/gui/prompts.zig` (2026-12-27): **what asks something is a prompt made there** (`question`, `line`, `ask`, or a `Dialog`): a window opened anywhere else fails `zig build prompts-test`.
 - `apps/gui/words.zig` (2026-12-27): **words drawn on a surface are `words.text` or `words.label`, a message with values is `app.tellFmt`, a small or faded text is `words.font` / `words.ink`**; `zig build checks` refuses others, and US spellings with no en-001 entry.
 - `scripts/check-libraries.py` (2026-12-27, in `zig build checks`): **OCCT is reached through `bridge/occt`, the system through `lib/platform`**, never from `apps/gui` itself.
+- `apps/gui/fitted.zig` (2026-12-30): **what holds text is sized by it.** A box that stands somewhere of its own (at the caret, by a dimension, over the canvas) is `fitted.float`, `box` or `label`, given the point it stands at and never a height; a text entry is `fitted.entry`. `apps/gui/clipped.zig` finds text given less height than its line needs as the app runs: an error, which fails a GUI test.
 - `apps/gui/redraw.zig` (2026-12-27): **drawing never changes the document.** What follows from a layout is done where the layout is taken (`app.laidOut`); a value drawn otherwise than it is stored is not written back. A change made while drawing with no event behind it is logged as an error, which fails a GUI test; one a person asked for by other means (a script, a switch) says so with `redraw.acted()`.
 - `lib/layout/reactive.zig` and `apps/gui/signals.zig` (2026-12-26): the open document on React. **A result kept from one object goes by `signals.changed(id, turn)`, not `Model.revision`**; `GRAVEN_SIGNALS=1` shows what each change signals.
 - `apps/gui/following.zig` (2026-12-27): canvases and 3D views follow a sketch being drawn, through a gom4z link and its filter; they draw a copy of the document in its place. **A cache a canvas draws from, kept by revision or `signals.turn`, is named in `following.Kept.Caches`**, or the two documents spoil it for each other. A new filter is a class in gom4z `src/links.zig` and a line in its `kinds`.

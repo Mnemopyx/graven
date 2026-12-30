@@ -9,6 +9,7 @@
 
 const std = @import("std");
 const dvui = @import("dvui");
+const fitted = @import("fitted.zig");
 const redraw = @import("redraw.zig");
 const app = @import("main.zig");
 const keymap = @import("keymap.zig");
@@ -133,7 +134,7 @@ fn onScreen() []const Command {
 
 /// The field, in the title bar.
 pub fn field() void {
-    var te = dvui.textEntry(@src(), .{ .placeholder = i18n.text("Search commands  F3") }, .{
+    var te = fitted.entry(@src(), .{ .placeholder = i18n.text("Search commands  F3") }, .{
         .tag = "command-search.field",
         .min_size_content = .{ .w = 240 },
         .max_size_content = .width(240),

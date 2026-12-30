@@ -420,7 +420,9 @@ fn heading(p: *const Pane, beside: bool) void {
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{
             .expand = if (beside) .vertical else .horizontal,
-            .padding = .{ .x = 8, .y = 5, .w = 8, .h = 5 },
+            // (Centred beside its content, it needs no room of its own
+            // above and below: the pane may be one line tall.)
+            .padding = if (beside) .{ .x = 8, .w = 8 } else .{ .x = 8, .y = 5, .w = 8, .h = 5 },
             .background = true,
             .color_fill = .{ .color = display.fix(chrome.scheme(t.dark).bar) },
             // Beside the content, centred across the pane; above it, at

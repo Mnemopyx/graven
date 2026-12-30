@@ -15,6 +15,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const dvui = @import("dvui");
+const fitted = @import("fitted.zig");
 const platform = @import("graven_platform");
 const layout = @import("graven_layout");
 const app = @import("main.zig");
@@ -166,7 +167,7 @@ pub fn line(src: std.builtin.SourceLocation, l: Line) union(Dialog.Answer) { ope
         var r = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
         defer r.deinit();
         app.propName(l.label);
-        var te = dvui.textEntry(@src(), .{ .text_initial = l.initial }, .{ .expand = .horizontal, .id_extra = l.id_extra });
+        var te = fitted.entry(@src(), .{ .text_initial = l.initial }, .{ .expand = .horizontal, .id_extra = l.id_extra });
         defer te.deinit();
         if (l.new.*) {
             d.focus(te.data().id);

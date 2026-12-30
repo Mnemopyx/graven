@@ -12,6 +12,7 @@
 
 const std = @import("std");
 const dvui = @import("dvui");
+const fitted = @import("../fitted.zig");
 const redraw = @import("../redraw.zig");
 const app = @import("../main.zig");
 const icons = @import("../icons.zig");
@@ -355,9 +356,10 @@ fn drawCursor() void {
     const font = dvui.Font.theme(.body);
     const w = font.textSize(name).w + 20;
     const win = dvui.windowRect();
+    const right = r.x + r.w + 4 + w <= win.w;
+    const ns = dvui.windowNaturalScale();
     var fw: dvui.FloatingWidget = undefined;
-    fw.init(@src(), .{ .stay_above_parent = false, .mouse_events = false }, .{
-        .rect = .{ .x = if (r.x + r.w + 4 + w > win.w) r.x - w - 4 else r.x + r.w + 4, .y = r.y, .w = w, .h = r.h },
+    fitted.float(@src(), &fw, .{ .at = .{ .x = (if (right) r.x + r.w + 4 else r.x - 4) * ns, .y = (r.y + r.h / 2) * ns }, .x = if (right) 1 else 0, .y = 0.5 }, .{ .stay_above_parent = false, .mouse_events = false }, .{
         .background = true,
         .color_fill = .{ .color = dvui.themeGet().focus },
         .corners = .all(4),

@@ -2,6 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
+const fitted = @import("../fitted.zig");
 const layout = @import("graven_layout");
 const words = @import("../words.zig");
 const refId = layout.model.refId;
@@ -232,9 +233,8 @@ pub fn drawViews(area: dvui.Rect.Physical, host: usize, depth: usize, layer: lay
         const text = std.fmt.bufPrint(&buf, "{s} · {s}", .{ doc.state.model.nameOf(sv), scaleText(sv.scale) }) catch doc.state.model.nameOf(sv);
         const corner = doc.state.view.toPx(area, .{ .x = hb.x0, .y = hb.y1 });
         const font = words.font(.small);
-        dvui.labelNoFmt(@src(), text, .{}, .{
+        fitted.label(@src(), area, above(corner), text, .{
             .id_extra = vi,
-            .rect = annotationRect(area, corner, font, 320),
             .padding = .{ .x = 0, .w = 0, .y = app.annotation_pad, .h = app.annotation_pad },
             .color_text = .{ .color = if (sel) canvas_colours.now.selected else canvas_colours.now.name },
             .font = font,
@@ -242,13 +242,10 @@ pub fn drawViews(area: dvui.Rect.Physical, host: usize, depth: usize, layer: lay
     }
 }
 
-/// A one-line annotation's rectangle just above canvas point `corner`
-/// (physical pixels), in the canvas's own logical coordinates: as tall as
-/// the font's line with its padding, so no part of the text is clipped.
-pub fn annotationRect(area: dvui.Rect.Physical, corner: dvui.Point.Physical, font: dvui.Font, w: f32) dvui.Rect {
-    const ns = dvui.windowNaturalScale();
-    const h = font.lineHeight() + 2 * app.annotation_pad;
-    return .{ .x = (corner.x - area.x) / ns, .y = (corner.y - area.y) / ns - h - 2, .w = w, .h = h };
+/// Where a one-line annotation stands: just above canvas point `corner`
+/// (physical pixels).
+pub fn above(corner: dvui.Point.Physical) fitted.Place {
+    return .{ .at = .{ .x = corner.x, .y = corner.y - 2 * dvui.windowNaturalScale() }, .y = 0 };
 }
 
 /// A scale as a ratio: 1:1, 1:2 (smaller), 2:1 (larger).

@@ -1,5 +1,6 @@
 const std = @import("std");
 const dvui = @import("dvui");
+const fitted = @import("../fitted.zig");
 const layout = @import("graven_layout");
 const app = @import("../main.zig");
 const tabs = @import("../tabs.zig");
@@ -40,7 +41,7 @@ pub fn formulaBar(id: layout.model.ObjectId, sh: *const layout.model.LegendSheet
     const a = dvui.currentWindow().arena();
     const name = if (select.sheetBlock(sh)) |g| blockName(a, g) else "";
     {
-        var te = dvui.textEntry(@src(), .{}, .{ .min_size_content = .{ .w = 110 }, .max_size_content = .width(110), .font = cell_font, .id_extra = v });
+        var te = fitted.entry(@src(), .{}, .{ .min_size_content = .{ .w = 110 }, .max_size_content = .width(110), .font = cell_font, .id_extra = v });
         defer te.deinit();
         if (dvui.focusedWidgetId() != te.data().id and !std.mem.eql(u8, te.textGet(), name)) te.textSet(name, false);
         if (te.enter_pressed) {
@@ -55,7 +56,7 @@ pub fn formulaBar(id: layout.model.ObjectId, sh: *const layout.model.LegendSheet
     }
     dvui.labelNoFmt(@src(), "fx", .{}, .{ .font = cell_font.withWeight(.bold), .gravity_y = 0.5, .padding = .{ .x = 8, .w = 8 }, .color_text = .{ .color = app.colors.ink.opacity(0.5) } });
     const shown = if (entry.now()) |e| e.text() else edit.selText(sh);
-    var te = dvui.textEntry(@src(), .{}, .{ .expand = .horizontal, .font = cell_font, .id_extra = v });
+    var te = fitted.entry(@src(), .{}, .{ .expand = .horizontal, .font = cell_font, .id_extra = v });
     defer te.deinit();
     view.sheet_line_id = te.data().id;
     const mine = dvui.focusedWidgetId() == te.data().id;

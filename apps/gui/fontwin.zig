@@ -16,6 +16,7 @@ const glyphic = @import("graven_glyphic");
 const display = @import("display.zig");
 const keymap = @import("keymap.zig");
 const dvui = @import("dvui");
+const fitted = @import("fitted.zig");
 const redraw = @import("redraw.zig");
 const menus = @import("menus.zig");
 const layout = @import("graven_layout");
@@ -347,7 +348,7 @@ fn criteria() void {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
             defer row.deinit();
             words.text(@src(), "Words", .{}, .{ .gravity_y = 0.5, .min_size_content = .{ .w = 82 } });
-            var te = dvui.textEntry(@src(), .{ .text_initial = text(&find_words, words_len), .placeholder = "in the family or style name" }, .{ .expand = .horizontal });
+            var te = fitted.entry(@src(), .{ .text_initial = text(&find_words, words_len), .placeholder = "in the family or style name" }, .{ .expand = .horizontal });
             defer te.deinit();
             keep(&find_words, &words_len, te.textGet());
         }
@@ -355,7 +356,7 @@ fn criteria() void {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
             defer row.deinit();
             words.text(@src(), "Characters", .{}, .{ .gravity_y = 0.5, .min_size_content = .{ .w = 82 } });
-            var te = dvui.textEntry(@src(), .{ .text_initial = text(&covers, covers_len), .placeholder = "it must have" }, .{ .expand = .horizontal });
+            var te = fitted.entry(@src(), .{ .text_initial = text(&covers, covers_len), .placeholder = "it must have" }, .{ .expand = .horizontal });
             defer te.deinit();
             keep(&covers, &covers_len, te.textGet());
         }
@@ -944,7 +945,7 @@ fn installPrompt(allocator: Allocator, area: dvui.Rect) void {
             }
         }
     }
-    var te = dvui.textEntry(@src(), .{ .multiline = true, .break_lines = false, .placeholder = "~/Downloads/SomeFont.woff2" }, .{ .expand = .horizontal, .min_size_content = .{ .h = 96 } });
+    var te = fitted.entry(@src(), .{ .multiline = true, .break_lines = false, .placeholder = "~/Downloads/SomeFont.woff2" }, .{ .expand = .horizontal, .min_size_content = .{ .h = 96 } });
     if (install_new) {
         dvui.focusSubwindow(fw.data().id, null);
         dvui.focusWidget(te.data().id, fw.data().id, null);
@@ -1220,7 +1221,7 @@ fn compare(a: Allocator, width: f32) void {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
         defer row.deinit();
         words.text(@src(), "Sample", .{}, .{ .gravity_y = 0.5 });
-        var te = dvui.textEntry(@src(), .{ .text_initial = text(&sample, sample_len) }, .{ .expand = .horizontal });
+        var te = fitted.entry(@src(), .{ .text_initial = text(&sample, sample_len) }, .{ .expand = .horizontal });
         keep(&sample, &sample_len, te.textGet());
         te.deinit();
         const flip = if (overlay)

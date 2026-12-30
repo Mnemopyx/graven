@@ -1,6 +1,7 @@
 const std = @import("std");
 const title_bar = @import("title_bar.zig");
 const dvui = @import("dvui");
+const fitted = @import("fitted.zig");
 const redraw = @import("redraw.zig");
 const layout = @import("graven_layout");
 const words = @import("words.zig");
@@ -622,7 +623,7 @@ pub fn styleProperties(sid: layout.model.StyleId) !void {
         // Empty: from its text face.
         var buf: [32]u8 = undefined;
         const shown: []const u8 = if (st.line_pitch) |lp| std.fmt.bufPrint(&buf, "{d}", .{lp}) catch "" else "";
-        var te = dvui.textEntry(@src(), .{ .text_initial = shown, .placeholder = "from its face" }, .{ .expand = .horizontal, .id_extra = 3 });
+        var te = fitted.entry(@src(), .{ .text_initial = shown, .placeholder = "from its face" }, .{ .expand = .horizontal, .id_extra = 3 });
         defer te.deinit();
         if (accepted.take(?f64, te, shown, {}, struct {
             fn read(_: void, text: []const u8) accepted.Reading(?f64) {
@@ -684,7 +685,7 @@ fn styleFeatureProps(sid: layout.model.StyleId) void {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 42 });
         defer row.deinit();
         app.propName("OpenType features");
-        var te = dvui.textEntry(@src(), .{ .text_initial = ft.value.name, .placeholder = "smcp onum ss01 -kern" }, .{ .expand = .horizontal, .id_extra = 42, .font = app.styled(.theme(.body), !ft.own) });
+        var te = fitted.entry(@src(), .{ .text_initial = ft.value.name, .placeholder = "smcp onum ss01 -kern" }, .{ .expand = .horizontal, .id_extra = 42, .font = app.styled(.theme(.body), !ft.own) });
         defer te.deinit();
         if (accepted.takeText(te, ft.value.name)) |typed| {
             const t = std.mem.trim(u8, typed, " ");
@@ -805,7 +806,7 @@ pub fn colourEntry(name: []const u8, colour: ?layout.art.Color, allow_none: bool
     swatch.deinit();
     var buf: [7]u8 = undefined;
     const text: []const u8 = if (colour) |c| c.format(&buf) else "";
-    var te = dvui.textEntry(@src(), .{ .text_initial = text }, .{ .expand = .horizontal, .font = .theme(.mono), .id_extra = title_bar.nameId(name, @intCast(n)) });
+    var te = fitted.entry(@src(), .{ .text_initial = text }, .{ .expand = .horizontal, .font = .theme(.mono), .id_extra = title_bar.nameId(name, @intCast(n)) });
     defer te.deinit();
     const C = struct {
         colour: ?layout.art.Color,
@@ -857,7 +858,7 @@ pub fn namedColourEntry(name: []const u8, colour: layout.art.Color, ref: layout.
     var buf: [7]u8 = undefined;
     const dc: ?layout.model.DocColour = if (m.colourIndex(ref)) |i| m.colours.items[i].* else null;
     const text: []const u8 = if (dc) |c| doc.state.model.nameOf(c) else colour.format(&buf);
-    var te = dvui.textEntry(@src(), .{ .text_initial = text }, .{ .expand = .horizontal, .font = if (dc != null) null else .theme(.mono), .id_extra = title_bar.nameId(name, @intCast(n)) });
+    var te = fitted.entry(@src(), .{ .text_initial = text }, .{ .expand = .horizontal, .font = if (dc != null) null else .theme(.mono), .id_extra = title_bar.nameId(name, @intCast(n)) });
     const offered = accepted.takeText(te, text);
     te.deinit();
     if (dc) |c| if (c.linked()) {
@@ -968,7 +969,7 @@ fn colourPopup() void {
     defer fm.deinit();
     const filter_tag = app.uniqueTag("colour.filter");
     app.checkElement(filter_tag, .field, "Find a color");
-    var te = dvui.textEntry(@src(), .{ .text = .{ .buffer = &colour_pop_filter }, .placeholder = i18n.text("Find a color: a name, or part of one") }, .{ .expand = .horizontal, .tag = filter_tag });
+    var te = fitted.entry(@src(), .{ .text = .{ .buffer = &colour_pop_filter }, .placeholder = i18n.text("Find a color: a name, or part of one") }, .{ .expand = .horizontal, .tag = filter_tag });
     if (colour_pop_new) {
         dvui.focusSubwindow(fm.data().id, null);
         dvui.focusWidget(te.data().id, fm.data().id, null);

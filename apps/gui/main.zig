@@ -13,6 +13,8 @@ const std = @import("std");
 const builtin = @import("builtin");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
+const fitted_box = @import("fitted.zig");
+const clipped = @import("clipped.zig");
 const redraw = @import("redraw.zig");
 const prompts = @import("prompts.zig");
 const layout = @import("graven_layout");
@@ -2443,6 +2445,7 @@ fn frame() !dvui.App.Result {
     defer signals.endFrame();
     // The frame's time: from here to the end of everything `frame` draws.
     const frame_start: std.Io.Timestamp = .now(dvui.io, .awake);
+    clipped.look();
     title_bar.frame_time_slot = null;
     defer {
         const end: std.Io.Timestamp = .now(dvui.io, .awake);
@@ -2789,6 +2792,7 @@ fn frame() !dvui.App.Result {
         // GRAVEN_SETTINGS=extensions (a section): Settings open at start.
         if (platform.env("GRAVEN_SETTINGS")) |v| settings_pending = std.meta.stringToEnum(settings_view.Section, v) orelse .general;
         frame_log = platform.env("GRAVEN_FRAME_LOG") != null;
+        if (platform.env("GRAVEN_CLIP_LOG") != null) clipped.on = true;
         keymap.log = platform.env("GRAVEN_KEY_LOG") != null;
         if (platform.env("GRAVEN_DUMP_OUTLINES")) |v| dump_path = v;
         if (platform.env("GRAVEN_TEXT_GAMMA")) |v| glyphs.gamma = std.fmt.parseFloat(f64, v) catch glyphs.gamma;
@@ -6181,7 +6185,7 @@ fn expressionLine() !void {
             next_slot = inv.arg == 1;
         }
     };
-    var te = dvui.textEntry(@src(), .{ .text_initial = content }, .{
+    var te = fitted_box.entry(@src(), .{ .text_initial = content }, .{
         .expand = .horizontal,
         .gravity_y = 0.5,
         .font = .theme(.mono),
@@ -6239,11 +6243,9 @@ fn completionList(entry: dvui.Rect.Physical) void {
     const ns = dvui.windowNaturalScale();
     const font = dvui.Font.theme(.mono);
     const row_pad: f32 = 3;
-    const row_h: f32 = font.textHeight() + 2 * row_pad;
-    const h = row_h * @as(f32, @floatFromInt(comp.items.len)) + 10;
     var fw: dvui.FloatingWidget = undefined;
-    fw.init(@src(), .{}, .{
-        .rect = .{ .x = entry.x / ns + 8, .y = entry.y / ns - h - 4, .w = 360, .h = h },
+    fitted_box.float(@src(), &fw, .{ .at = .{ .x = entry.x + 8 * ns, .y = entry.y - 4 * ns }, .y = 0 }, .{}, .{
+        .min_size_content = .{ .w = 350 },
         .background = true,
         .color_fill = .{ .color = dvui.themeGet().color(.window, .fill) },
         .border = .all(1),
@@ -8151,7 +8153,7 @@ fn tabAddPopup(leaf: u8) void {
     const all = viewContexts(&buf);
     const filter_tag = uniqueTag("views.filter");
     checkElement(filter_tag, .field, "Find a space");
-    var te = dvui.textEntry(@src(), .{ .text = .{ .buffer = &tab_add_filter }, .placeholder = "Find a space" }, .{ .expand = .horizontal, .tag = filter_tag });
+    var te = fitted_box.entry(@src(), .{ .text = .{ .buffer = &tab_add_filter }, .placeholder = "Find a space" }, .{ .expand = .horizontal, .tag = filter_tag });
     if (tab_add_new) {
         dvui.focusSubwindow(fm.data().id, null);
         dvui.focusWidget(te.data().id, fm.data().id, null);
@@ -9179,20 +9181,15 @@ fn keyChoiceHint() void {
     var ob: [32]keymap.Offer = undefined;
     const offers = keymap.choiceOffers(&ob);
     const font = ghost_pane.fieldFont();
-    const line_h = font.textHeight() + 12;
     const cols: usize = if (offers.len > 6) 2 else 1;
     const rows = (offers.len + cols - 1) / cols;
     const col_w: f32 = 190;
-    const w: f32 = 16 + col_w * @as(f32, @floatFromInt(cols));
-    const h: f32 = 20 + line_h * @as(f32, @floatFromInt(rows + 1));
     // The canvas's lower left corner, over the expression bar (clear of the
     // drops that hang from the ribbon).
     const ca = doc.canvas_rect;
-    const foot = footOver();
-    const at: dvui.Rect = .{ .x = ca.x + 12, .y = @max(ca.y, ca.y + ca.h - foot - h - 12), .w = w, .h = h };
+    const ns = dvui.windowNaturalScale();
     var fw: dvui.FloatingWidget = undefined;
-    fw.init(@src(), .{ .stay_above_parent = false, .mouse_events = false }, .{
-        .rect = at,
+    fitted_box.float(@src(), &fw, .{ .at = .{ .x = (ca.x + 12) * ns, .y = (ca.y + ca.h - footOver() - 12) * ns }, .y = 0 }, .{ .stay_above_parent = false, .mouse_events = false }, .{
         .background = true,
         .color_fill = .{ .color = dvui.themeGet().color(.window, .fill) },
         .color_border = .{ .color = dvui.themeGet().focus },
@@ -9282,25 +9279,18 @@ fn digraphHint() void {
     const per_row: usize = 8;
     const rows = (cands.len + per_row - 1) / per_row;
     const font = ghost_pane.fieldFont();
-    const line_h = font.textHeight() + 6;
-    const w: f32 = if (cands.len > 0) 8 + @as(f32, @floatFromInt(@min(cands.len, per_row))) * 58 else 340;
-    const h: f32 = 12 + line_h * @as(f32, @floatFromInt(1 + rows));
     // By the canvas's caret, below it (above when there is no room); over
     // a field, above it; else inside the place's top left corner.
     const ns = dvui.windowNaturalScale();
-    const win = dvui.windowRect();
-    const at: dvui.Rect.Natural = if (caret_mark) |c| blk: {
-        const below = (c.y + c.h) / ns + 8;
-        const y = if (below + h > win.h) @max(0, c.y / ns - h - 8) else below;
-        break :blk .{ .x = @min(@max(0, c.x / ns - 16), @max(0, win.w - w)), .y = y, .w = w, .h = h };
-    } else if (dg_rect.h > 120)
-        .{ .x = dg_rect.x + 12, .y = dg_rect.y + 12, .w = w, .h = h }
+    const at: fitted_box.Place = if (caret_mark) |c|
+        .{ .at = .{ .x = c.x - 16 * ns, .y = c.y + c.h + 8 * ns }, .other_y = c.y - 8 * ns }
+    else if (dg_rect.h > 120)
+        .{ .at = .{ .x = (dg_rect.x + 12) * ns, .y = (dg_rect.y + 12) * ns } }
     else
-        .{ .x = dg_rect.x, .y = if (dg_rect.y - h - 4 >= 0) dg_rect.y - h - 4 else dg_rect.y + dg_rect.h + 4, .w = w, .h = h };
+        .{ .at = .{ .x = dg_rect.x * ns, .y = (dg_rect.y - 4) * ns }, .y = 0, .other_y = (dg_rect.y + dg_rect.h + 4) * ns };
     var fw: dvui.FloatingWidget = undefined;
     // Over everything, the panes too; the pointer goes through it.
-    fw.init(@src(), .{ .stay_above_parent = false, .mouse_events = false }, .{
-        .rect = .{ .x = at.x, .y = at.y, .w = at.w, .h = at.h },
+    fitted_box.float(@src(), &fw, at, .{ .stay_above_parent = false, .mouse_events = false }, .{
         .background = true,
         .color_fill = .{ .color = dvui.themeGet().color(.window, .fill) },
         .border = .all(1),
@@ -12762,7 +12752,7 @@ fn tileProperties(id: TileId) !void {
         headingAs(scopeId("tile.slot", tt.name), "Track {s}", .{tt.name}, n);
         const arena = dvui.currentWindow().arena();
         const text = doc.state.model.tileTrackText(arena, id, tt.id) catch "";
-        var te = dvui.textEntry(@src(), .{ .text_initial = text, .multiline = true }, .{
+        var te = fitted_box.entry(@src(), .{ .text_initial = text, .multiline = true }, .{
             .expand = .horizontal,
             .min_size_content = .{ .h = 40 },
             .id_extra = @as(usize, @truncate(@backingInt(id))) *% 64 +% k,
@@ -13875,7 +13865,7 @@ pub fn sizesProp(name: []const u8, shown: []const u8, n: usize) ?[]const f64 {
     propName(name);
     // Shown without the unit, as typed.
     const value = if (std.mem.eql(u8, shown, "any")) "" else std.mem.trimEnd(u8, shown, " u");
-    var te = dvui.textEntry(@src(), .{ .text_initial = value }, .{ .expand = .horizontal, .id_extra = title_bar.nameId(name, @intCast(n)) });
+    var te = fitted_box.entry(@src(), .{ .text_initial = value }, .{ .expand = .horizontal, .id_extra = title_bar.nameId(name, @intCast(n)) });
     defer te.deinit();
     return accepted.take([]const f64, te, value, {}, struct {
         fn read(_: void, typed: []const u8) accepted.Reading([]const f64) {
@@ -14268,7 +14258,8 @@ fn checkNotices() void {
 
 /// On the log's tab: its name, and the warnings not yet seen.
 fn logTabLabel(r: dvui.Rect) void {
-    var b = dvui.box(@src(), .{ .dir = .horizontal }, .{ .rect = r, .padding = .{ .x = 8, .w = 8 } });
+    // (Clear of the pane's icon, a square at the tab's start.)
+    var b = dvui.box(@src(), .{ .dir = .horizontal }, .{ .rect = r, .padding = .{ .x = r.h + 4, .w = 8 } });
     defer b.deinit();
     const ink = dvui.themeGet().color(.window, .text);
     const small = words.font(.fine);

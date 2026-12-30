@@ -1,6 +1,7 @@
 const std = @import("std");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
+const fitted = @import("../fitted.zig");
 const layout = @import("graven_layout");
 const words = @import("../words.zig");
 const refId = layout.model.refId;
@@ -778,7 +779,7 @@ fn sketchParameters(it: sketch_session.SkPlace) void {
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 9999 });
     defer row.deinit();
     {
-        var te = dvui.textEntry(@src(), .{ .placeholder = "name = expression" }, .{ .expand = .horizontal, .font = .theme(.mono), .tag = "sketch.parameters.line" });
+        var te = fitted.entry(@src(), .{ .placeholder = "name = expression" }, .{ .expand = .horizontal, .font = .theme(.mono), .tag = "sketch.parameters.line" });
         defer te.deinit();
         const line = sk_param_line[0..sk_param_len];
         if (sk_param_reset) {

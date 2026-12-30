@@ -197,7 +197,7 @@ pub fn drawKey(v: u8, r: *const programs.Read) void {
     const p = r.program orelse return;
     const look = &looks[v];
     const by = look.colourBy(p.dialect);
-    var pane = dvui.box(@src(), .{ .dir = .vertical }, .{ .rect = .{ .x = 8, .y = key_top, .w = key_width - 8, .h = keyHeight(p, r, by, look.design) }, .background = true, .color_fill = .{ .color = app.colors.desk.opacity(0.9) }, .padding = .all(6), .corners = .all(4), .id_extra = title_bar.nameId("program.look", v) });
+    var pane = dvui.box(@src(), .{ .dir = .vertical }, .{ .rect = .{ .x = 8, .y = key_top, .w = key_width - 8 }, .background = true, .color_fill = .{ .color = app.colors.desk.opacity(0.9) }, .padding = .all(6), .corners = .all(4), .id_extra = title_bar.nameId("program.look", v) });
     defer pane.deinit();
     covered[v][0] = pane.data().borderRectScale().r;
     {
@@ -244,7 +244,7 @@ fn differencesKey(v: u8) void {
     const note: dvui.Options = .{ .padding = .all(2), .font = words.font(.note) };
     const r = compared.report(v) orelse return words.text(@src(), "Comparing…", .{}, note);
     for ([_]layout.print_compare.Side{ r.extra, r.missing }, [_]dvui.Color{ compared.extra_colour, compared.missing_colour }, [_][]const u8{ "Extra", "Missing" }, 0..) |side, colour, name, i| {
-        var line = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .min_size_content = .{ .h = row_height }, .max_size_content = .height(row_height), .id_extra = i });
+        var line = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .min_size_content = .{ .h = row_height }, .id_extra = i });
         defer line.deinit();
         swatch(colour);
         const o = note.override(.{ .gravity_y = 0.5 });
@@ -262,20 +262,10 @@ fn differencesKey(v: u8) void {
 
 const row_height: f32 = 26;
 
-fn keyHeight(p: gcode.Program, r: *const programs.Read, by: By, design: Look.Design) f32 {
-    var rows: f32 = 1;
-    if (by == .feature) {
-        for (r.measures.feature) |s| rows += @floatFromInt(@intFromBool(s > 0));
-    } else rows += @floatFromInt(scaleSteps(r, by));
-    if (p.layers.len > 1) rows += 1;
-    if (design == .differences) rows += 3;
-    return 12 + rows * row_height + 66 + (if (p.dialect.additive()) @as(f32, 72) else 0);
-}
-
 /// A colour of the key: what it stands for, whether that is shown, and how
 /// long it takes.
 fn row(name: []const u8, colour: dvui.Color, on: *bool, secs: f64) bool {
-    var line = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .min_size_content = .{ .h = row_height }, .max_size_content = .height(row_height), .id_extra = title_bar.nameId(name, 0) });
+    var line = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .min_size_content = .{ .h = row_height }, .id_extra = title_bar.nameId(name, 0) });
     defer line.deinit();
     swatch(colour);
     app.listItem("program.look", name);
@@ -302,7 +292,7 @@ fn scale(r: *const programs.Read, by: By) void {
     const steps = scaleSteps(r, by);
     const flat = steps == 1;
     for (0..steps) |i| {
-        var line = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .min_size_content = .{ .h = row_height }, .max_size_content = .height(row_height), .id_extra = i });
+        var line = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .min_size_content = .{ .h = row_height }, .id_extra = i });
         defer line.deinit();
         // The most at the top.
         const t: f32 = if (flat) 0.5 else 1 - @as(f32, @floatFromInt(i)) / 3;

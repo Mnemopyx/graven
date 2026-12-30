@@ -2,6 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
+const fitted = @import("../fitted.zig");
 const layout = @import("graven_layout");
 const tools = @import("graven_tools");
 const words = @import("../words.zig");
@@ -303,9 +304,8 @@ pub fn drawTrackPlan(area: dvui.Rect.Physical, plan: tools.canvas.Plan) void {
         std.fmt.bufPrint(&buf, "{d} {s}{s} × {d} u", .{ n, word, plural, plan.length }) catch "";
     const corner = doc.state.view.toPx(area, .{ .x = plan.box.x0, .y = plan.box.y1 });
     const font = dvui.themeGet().font_body;
-    dvui.labelNoFmt(@src(), text, .{}, .{
-        // In the canvas's own coordinates, just above the region.
-        .rect = canvas_insets.annotationRect(area, corner, font, 220),
+    // Just above the region.
+    fitted.label(@src(), area, canvas_insets.above(corner), text, .{
         .padding = .{ .x = 4, .w = 4, .y = app.annotation_pad, .h = app.annotation_pad },
         .font = font,
         .color_text = .{ .color = colour },

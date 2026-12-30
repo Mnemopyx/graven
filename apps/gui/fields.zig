@@ -19,6 +19,7 @@
 
 const std = @import("std");
 const dvui = @import("dvui");
+const fitted = @import("fitted.zig");
 const redraw = @import("redraw.zig");
 const doc = @import("doc.zig");
 const i18n = @import("i18n.zig");
@@ -344,7 +345,7 @@ pub fn numberField(src: std.builtin.SourceLocation, comptime T: type, value: T, 
     }
     var buf: [64]u8 = undefined;
     const shown = std.fmt.bufPrint(&buf, "{d}", .{value}) catch "";
-    var te = dvui.textEntry(src, .{ .text_initial = shown }, opts);
+    var te = fitted.entry(src, .{ .text_initial = shown }, opts);
     defer te.deinit();
     const N = struct {
         value: T,
@@ -505,7 +506,7 @@ pub fn unitNumberField(src: std.builtin.SourceLocation, value: f64, min: f64, ma
     var te_opts = opts;
     if (mid != null and te_opts.min_size_content == null) te_opts.min_size_content = dvui.TextEntryWidget.defaults.min_sizeM(6, 1).min_size_content;
     if (mid != null) te_opts = unitJoined(te_opts);
-    var te = dvui.textEntry(src, .{ .text_initial = shown }, te_opts);
+    var te = fitted.entry(src, .{ .text_initial = shown }, te_opts);
     const N = struct {
         value: f64,
         min: f64,
@@ -597,7 +598,7 @@ pub fn measureField(src: std.builtin.SourceLocation, comptime M: type, value: M,
     var te_opts = opts;
     if (mid != null and te_opts.min_size_content == null) te_opts.min_size_content = dvui.TextEntryWidget.defaults.min_sizeM(6, 1).min_size_content;
     if (mid != null) te_opts = unitJoined(te_opts);
-    var te = dvui.textEntry(src, .{ .text_initial = shown }, te_opts);
+    var te = fitted.entry(src, .{ .text_initial = shown }, te_opts);
     const N = struct {
         value: M,
         min: f64,
@@ -777,7 +778,7 @@ pub fn quantityField(src: std.builtin.SourceLocation, q: ?units.Quantity, defaul
     var te_opts = opts;
     if (mid != null and te_opts.min_size_content == null) te_opts.min_size_content = dvui.TextEntryWidget.defaults.min_sizeM(6, 1).min_size_content;
     if (mid != null) te_opts = unitJoined(te_opts);
-    var te = dvui.textEntry(src, .{ .text_initial = shown }, te_opts);
+    var te = fitted.entry(src, .{ .text_initial = shown }, te_opts);
     const N = struct {
         unit: units.Unit,
         reference: ?f64,
@@ -860,7 +861,7 @@ pub fn draftNumber(src: std.builtin.SourceLocation, value: *f64, unit: ?units.Un
     label_u = false;
     measure_id = null;
     var buf: [64]u8 = undefined;
-    var te = dvui.textEntry(src, .{ .text_initial = formatValue(&buf, value.*) }, opts);
+    var te = fitted.entry(src, .{ .text_initial = formatValue(&buf, value.*) }, opts);
     defer te.deinit();
     const id = te.data().id;
     // What it opened with, and what it was last given from outside.
@@ -886,7 +887,7 @@ pub fn textField(src: std.builtin.SourceLocation, value: []const u8, opts: dvui.
     measure_id = null;
     var o = init;
     o.text_initial = value;
-    var te = dvui.textEntry(src, o, opts);
+    var te = fitted.entry(src, o, opts);
     defer te.deinit();
     return take([]const u8, te, value, value, struct {
         fn read(was: []const u8, text: []const u8) Reading([]const u8) {

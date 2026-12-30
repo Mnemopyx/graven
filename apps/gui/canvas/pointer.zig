@@ -2,6 +2,7 @@ const std = @import("std");
 const accepted = @import("../fields.zig");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
+const fitted = @import("../fitted.zig");
 const redraw = @import("../redraw.zig");
 const layout = @import("graven_layout");
 const icons = @import("../icons.zig");
@@ -179,11 +180,7 @@ pub fn sparkFrameEnd() void {
 pub fn annunciate(area: dvui.Rect.Physical, q: dvui.Point.Physical, text: []const u8) void {
     const font = words.font(.small);
     const ns = dvui.windowNaturalScale();
-    var r = canvas_insets.annotationRect(area, .{ .x = q.x + 14 * ns, .y = q.y - 6 * ns }, font, 300);
-    // Its text, its padding and its border.
-    r.w = font.textSize(text).w + 2 * (app.annotation_pad + 2) + 8;
-    dvui.labelNoFmt(@src(), text, .{}, .{
-        .rect = r,
+    fitted.label(@src(), area, canvas_insets.above(.{ .x = q.x + 14 * ns, .y = q.y - 6 * ns }), text, .{
         .padding = .{ .x = app.annotation_pad + 2, .w = app.annotation_pad + 2, .y = app.annotation_pad, .h = app.annotation_pad },
         .background = true,
         .color_fill = .{ .color = canvas_colours.now.readout.opacity(0.92) },
