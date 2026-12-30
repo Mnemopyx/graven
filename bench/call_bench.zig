@@ -1,11 +1,12 @@
-//! How fast a call crosses between Zig and Wasm (WAMR, as Graven embeds
+//! How fast a call crosses between Zig and Wasm (Wasmtime, as Graven runs
 //! it), against a native call: the timing
 //! Mnemopyx asked for (2026-12-20) to decide whether formulas stay
 //! interpreted calls into Zig functions. `zig build call-bench` (always
 //! ReleaseFast). Each figure is nanoseconds per call, best of 5 runs.
 
 const std = @import("std");
-const c = @import("wamr");
+const wasmtime = @import("castle_run").wasmtime;
+const Store = wasmtime.Store;
 
 const wasm_bytes = @embedFile("call_wasm");
 
@@ -14,7 +15,7 @@ noinline fn transform(x: f64) f64 {
     return 2 * x + 1;
 }
 
-fn hostRaw(_: c.wasm_exec_env_t, args: [*]u64) callconv(.c) void {
+fn hostRaw(_: *Store, args: [*]u64) void {
     const x: f64 = @bitCast(args[0]);
     args[0] = @bitCast(transform(x));
 }
@@ -26,17 +27,18 @@ const Slot = struct {
 };
 var slots: [1]Slot = .{.{}};
 
-fn deliverRaw(_: c.wasm_exec_env_t, args: [*]u64) callconv(.c) void {
+fn deliverRaw(_: *Store, args: [*]u64) void {
     const slot: u32 = @truncate(args[0]);
     slots[slot].v = @bitCast(args[1]);
     slots[slot].full.store(1, .release);
     fwake(&slots[slot].full, 1);
 }
 
-var natives = [_]c.NativeSymbol{
-    .{ .symbol = "host", .func_ptr = @constCast(@as(*const anyopaque, @ptrCast(&hostRaw))), .signature = "(F)F", .attachment = null },
-    .{ .symbol = "deliver", .func_ptr = @constCast(@as(*const anyopaque, @ptrCast(&deliverRaw))), .signature = "(iF)", .attachment = null },
-};
+const natives: wasmtime.Natives = .{ .module = "bench", .all = &.{
+    .{ .name = "host", .f = hostRaw, .signature = "(F)F" },
+    .{ .name = "deliver", .f = deliverRaw, .signature = "(iF)" },
+} };
+var linker: *wasmtime.Linker = undefined;
 
 fn now() u64 {
     var ts: std.c.timespec = undefined;
@@ -67,40 +69,40 @@ fn fwake(p: *const std.atomic.Value(u32), n: u32) void {
 }
 
 const Wasm = struct {
-    inst: c.wasm_module_inst_t,
-    env: c.wasm_exec_env_t,
-    pure: c.wasm_function_inst_t,
-    through: c.wasm_function_inst_t,
-    many: c.wasm_function_inst_t,
-    answer: c.wasm_function_inst_t,
+    x: *Store,
+    pure: wasmtime.Function,
+    through: wasmtime.Function,
+    many: wasmtime.Function,
+    answer: wasmtime.Function,
 
-    fn call1(w: *const Wasm, f: c.wasm_function_inst_t, x: f64) f64 {
-        var argv: [2]u32 = @bitCast(x);
-        if (!c.wasm_runtime_call_wasm(w.env, f, 2, &argv)) @panic("trap");
-        return @bitCast(argv);
+    fn call1(w: *const Wasm, f: wasmtime.Function, x: f64) f64 {
+        var argv = [1]u64{@bitCast(x)};
+        if (!w.x.call(f, &argv)) @panic("trap");
+        return @bitCast(argv[0]);
     }
 };
 
-fn load(mode: c.RunningMode) !Wasm {
-    var err: [256]u8 = undefined;
-    const bytes = try std.heap.page_allocator.dupe(u8, wasm_bytes);
-    const module = c.wasm_runtime_load(bytes.ptr, @intCast(bytes.len), &err, err.len) orelse {
-        std.debug.print("load: {s}\n", .{std.mem.sliceTo(&err, 0)});
+fn start(bytes: []const u8) !*Store {
+    var why: wasmtime.Why = .{};
+    const module = wasmtime.Module.load(bytes, .fast, &why) orelse {
+        std.debug.print("load: {s}\n", .{why.told()});
         return error.Load;
     };
-    const inst = c.wasm_runtime_instantiate(module, 64 * 1024, 0, &err, err.len) orelse {
-        std.debug.print("instantiate: {s}\n", .{std.mem.sliceTo(&err, 0)});
-        return error.Load;
-    };
-    if (!c.wasm_runtime_set_running_mode(inst, mode)) return error.Mode;
-    const env = c.wasm_runtime_create_exec_env(inst, 64 * 1024) orelse return error.Wamr;
+    defer module.deinit();
+    const x: *Store = try .init(std.heap.page_allocator, linker);
+    if (x.instantiate(module)) return x;
+    std.debug.print("instantiate: {s}\n", .{x.why()});
+    return error.Load;
+}
+
+fn load() !Wasm {
+    const x = try start(wasm_bytes);
     return .{
-        .inst = inst,
-        .env = env,
-        .pure = c.wasm_runtime_lookup_function(inst, "pure") orelse return error.Missing,
-        .through = c.wasm_runtime_lookup_function(inst, "through") orelse return error.Missing,
-        .many = c.wasm_runtime_lookup_function(inst, "many") orelse return error.Missing,
-        .answer = c.wasm_runtime_lookup_function(inst, "answer") orelse return error.Missing,
+        .x = x,
+        .pure = x.function("pure", "(F)F") orelse return error.Missing,
+        .through = x.function("through", "(F)F") orelse return error.Missing,
+        .many = x.function("many", "(iF)F") orelse return error.Missing,
+        .answer = x.function("answer", "(iF)") orelse return error.Missing,
     };
 }
 
@@ -113,17 +115,12 @@ const Worker = struct {
     spin: bool = false,
 
     fn run(k: *Worker) void {
-        _ = c.wasm_runtime_init_thread_env();
-        defer c.wasm_runtime_destroy_thread_env();
         while (true) {
             while (k.req.load(.acquire) == 0) if (k.spin) std.atomic.spinLoopHint() else fwait(&k.req, 0);
             k.req.store(0, .release);
             if (k.stop) return;
-            var argv = [3]u32{ 0, 0, 0 };
-            const xb: [2]u32 = @bitCast(k.x);
-            argv[1] = xb[0];
-            argv[2] = xb[1];
-            if (!c.wasm_runtime_call_wasm(k.w.env, k.w.answer, 3, &argv)) @panic("trap");
+            var argv = [2]u64{ 0, @bitCast(k.x) };
+            if (!k.w.x.call(k.w.answer, &argv)) @panic("trap");
         }
     }
 
@@ -196,52 +193,36 @@ fn genChain(a: std.mem.Allocator, n: u32, host_every: u32) ![]u8 {
     return out.items;
 }
 
-/// Build `chain` of `n` transforms, load, instantiate, first call (the
-/// JIT compiles then); then the steady per-call time. Microseconds.
-fn chainTimes(mode: c.RunningMode, n: u32, host_every: u32) !struct { gen: f64, load: f64, inst: f64, first: f64, call_ns: f64 } {
+/// Build `chain` of `n` transforms, load, instantiate, first call (it
+/// is all compiled before that); then the steady per-call time. Microseconds.
+fn chainTimes(n: u32, host_every: u32) !struct { gen: f64, load: f64, inst: f64, first: f64, call_ns: f64 } {
     const a = std.heap.page_allocator;
-    var err: [256]u8 = undefined;
     const t0 = now();
     const bytes = try genChain(a, n, host_every);
     const t1 = now();
-    const module = c.wasm_runtime_load(bytes.ptr, @intCast(bytes.len), &err, err.len) orelse {
-        std.debug.print("load: {s}\n", .{std.mem.sliceTo(&err, 0)});
-        return error.Load;
-    };
-    const inst = c.wasm_runtime_instantiate(module, 16 * 1024, 0, &err, err.len) orelse return error.Load;
-    if (!c.wasm_runtime_set_running_mode(inst, mode)) return error.Mode;
-    const env = c.wasm_runtime_create_exec_env(inst, 16 * 1024) orelse return error.Wamr;
-    const f = c.wasm_runtime_lookup_function(inst, "chain") orelse return error.Missing;
+    const x = try start(bytes);
+    defer x.deinit();
+    const f = x.function("chain", "(F)F") orelse return error.Missing;
     const t2 = now();
-    var argv: [2]u32 = @bitCast(@as(f64, 1));
-    if (!c.wasm_runtime_call_wasm(env, f, 2, &argv)) @panic("trap");
+    var argv = [1]u64{@bitCast(@as(f64, 1))};
+    if (!x.call(f, &argv)) @panic("trap");
     const t3 = now();
-    const W = struct { env: c.wasm_exec_env_t, f: c.wasm_function_inst_t };
+    const W = struct { x: *Store, f: wasmtime.Function };
     const calls: usize = if (n >= 1000) 20_000 else 200_000;
-    const steady = best(calls, W{ .env = env, .f = f }, struct {
+    const steady = best(calls, W{ .x = x, .f = f }, struct {
         fn g(w: W, i: usize) void {
-            var av: [2]u32 = @bitCast(@as(f64, @floatFromInt(i)));
-            if (!c.wasm_runtime_call_wasm(w.env, w.f, 2, &av)) @panic("trap");
-            sink += @as(f64, @bitCast(av));
+            var av = [1]u64{@bitCast(@as(f64, @floatFromInt(i)))};
+            if (!w.x.call(w.f, &av)) @panic("trap");
+            sink += @as(f64, @bitCast(av[0]));
         }
     }.g);
-    const ta = now();
-    c.wasm_runtime_destroy_exec_env(env);
-    c.wasm_runtime_deinstantiate(inst);
-    c.wasm_runtime_unload(module);
-    _ = ta;
     const us = 1000.0;
     // Load and instantiate measured together (t1..t2).
     return .{ .gen = @as(f64, @floatFromInt(t1 - t0)) / us, .load = @as(f64, @floatFromInt(t2 - t1)) / us, .inst = 0, .first = @as(f64, @floatFromInt(t3 - t2)) / us, .call_ns = steady };
 }
 
 pub fn main() !void {
-    var args = std.mem.zeroes(c.RuntimeInitArgs);
-    args.mem_alloc_type = c.Alloc_With_System_Allocator;
-    const jit = c.wasm_runtime_is_running_mode_supported(c.Mode_Fast_JIT);
-    args.running_mode = if (jit) c.Mode_Fast_JIT else c.Mode_Interp;
-    if (!c.wasm_runtime_full_init(&args)) return error.Wamr;
-    if (!c.wasm_runtime_register_natives_raw("bench", &natives, natives.len)) return error.Wamr;
+    linker = try .init(std.heap.page_allocator, .fast, &.{natives});
 
     const n = 2_000_000;
     std.debug.print("ns per call (best of 5, {d} calls each)\n\n", .{n});
@@ -255,11 +236,9 @@ pub fn main() !void {
     }.f);
     std.debug.print("native Zig call                         {d:8.1}\n", .{t_native});
 
-    for ([_]c.RunningMode{ c.Mode_Interp, c.Mode_Fast_JIT }) |mode| {
-        if (mode == c.Mode_Fast_JIT and !jit) continue;
-        const w = try load(mode);
-        const name = if (mode == c.Mode_Fast_JIT) "Fast JIT" else "interpreter";
-        std.debug.print("\nWAMR, {s}\n", .{name});
+    {
+        const w = try load();
+        std.debug.print("\nWasmtime {s}\n", .{wasmtime.version});
         const tp = best(n, &w, struct {
             fn f(ww: *const Wasm, i: usize) void {
                 sink += ww.call1(ww.pure, @floatFromInt(i));
@@ -276,12 +255,9 @@ pub fn main() !void {
         const m: u32 = 1000;
         const tm = best(n / m, &w, struct {
             fn f(ww: *const Wasm, i: usize) void {
-                var argv = [3]u32{ 1000, 0, 0 };
-                const xb: [2]u32 = @bitCast(@as(f64, @floatFromInt(i)));
-                argv[1] = xb[0];
-                argv[2] = xb[1];
-                if (!c.wasm_runtime_call_wasm(ww.env, ww.many, 3, &argv)) @panic("trap");
-                sink += @as(f64, @bitCast(argv[0..2].*));
+                var argv = [2]u64{ m, @bitCast(@as(f64, @floatFromInt(i))) };
+                if (!ww.x.call(ww.many, &argv)) @panic("trap");
+                sink += @as(f64, @bitCast(argv[0]));
             }
         }.f) / m;
         std.debug.print("  Wasm -> Zig host fn, inside a loop    {d:8.1}\n", .{tm});
@@ -289,7 +265,7 @@ pub fn main() !void {
         // Through a rendezvous: another thread runs the Wasm; parked
         // threads (futex), then threads spinning (a busy pool).
         for ([_]bool{ false, true }) |spin| {
-        var k = Worker{ .w = try load(mode), .spin = spin };
+        var k = Worker{ .w = try load(), .spin = spin };
         const th = try std.Thread.spawn(.{}, Worker.run, .{&k});
         const tr = best(n / 20, &k, struct {
             fn f(kk: *Worker, i: usize) void {
@@ -303,15 +279,13 @@ pub fn main() !void {
         std.debug.print("  rendezvous, {s}: post, Wasm on another thread, host delivers   {d:8.1}\n", .{ if (spin) "spinning" else "parked", tr });
         }
     }
-    std.debug.print("\nA generated chain of n transforms (x*k+1, every 10th a host call): build it, load and instantiate, first call (JIT), then per call\n", .{});
-    for ([_]c.RunningMode{ c.Mode_Interp, c.Mode_Fast_JIT }) |mode| {
-        if (mode == c.Mode_Fast_JIT and !jit) continue;
-        std.debug.print("  {s}\n", .{if (mode == c.Mode_Fast_JIT) "Fast JIT" else "interpreter"});
+    std.debug.print("\nA generated chain of n transforms (x*k+1, every 10th a host call): build it, load and instantiate, first call, then per call\n", .{});
+    {
         for ([_]u32{ 1, 10, 100, 1000 }) |len| {
-            var bt: @TypeOf(try chainTimes(mode, len, 10)) = undefined;
+            var bt: @TypeOf(try chainTimes(len, 10)) = undefined;
             var first = true;
             for (0..5) |_| {
-                const t = try chainTimes(mode, len, 10);
+                const t = try chainTimes(len, 10);
                 if (first or t.gen + t.load + t.first < bt.gen + bt.load + bt.first) bt = t;
                 first = false;
             }

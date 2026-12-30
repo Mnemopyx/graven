@@ -40,8 +40,8 @@
 const std = @import("std");
 const layout = @import("graven_layout");
 const tools = @import("graven_tools");
-const c = @import("wamr");
-const castle_wamr = @import("castle_wamr");
+const wasmtime = @import("castle_run").wasmtime;
+const Store = wasmtime.Store;
 const wasm_widgets = @import("wasm_widgets.zig");
 const schema_form = @import("schema_form.zig");
 const app = @import("main.zig");
@@ -179,17 +179,10 @@ pub fn install(x: *const wasm_widgets.Ext, why: *[]const u8) ?[]const *const kit
 
 /// Whether a module may be a tool's: it runs beside the event thread, so it
 /// has nothing but what is made for that.
-pub fn mayBe(module: c.wasm_module_t) bool {
-    for (0..@intCast(c.wasm_runtime_get_import_count(module))) |k| {
-        var imp: c.wasm_import_t = undefined;
-        c.wasm_runtime_get_import_type(module, @intCast(k), &imp);
-        if (!std.mem.eql(u8, std.mem.span(imp.module_name), module_name)) return false;
-    }
+pub fn mayBe(wasm: []const u8) bool {
+    var all: wasmtime.Imports = .of(wasm);
+    while (all.next()) |i| if (!std.mem.eql(u8, i.module, module_name)) return false;
     return true;
-}
-
-pub fn register() bool {
-    return c.wasm_runtime_register_natives_raw(module_name, &natives, natives.len);
 }
 
 // Making ---------------------------------------------------------------------
@@ -205,49 +198,45 @@ threadlocal var now: ?*Call = null;
 
 fn make(m: *kit.Maker, given: kit.Answers) kit.Maker.Error!void {
     const own: *const Made = @ptrCast(@alignCast(m.tool.of.?));
-    if (!castle_wamr.enter()) return m.refuse("Its extension could not be run. ");
     var in: std.Io.Writer.Allocating = .init(m.a);
     write(m, own, given, &in.writer) catch return error.OutOfMemory;
     const text = in.written();
 
-    var eb: [160]u8 = undefined;
-    const inst = c.wasm_runtime_instantiate(own.ext.module, 64 * 1024, 0, &eb, eb.len) orelse return stopped(m, own, std.mem.sliceTo(&eb, 0));
-    defer c.wasm_runtime_deinstantiate(inst);
-    const env = c.wasm_runtime_create_exec_env(inst, 64 * 1024) orelse return m.refuse("Its extension could not be run. ");
-    defer c.wasm_runtime_destroy_exec_env(env);
-    const input = c.wasm_runtime_lookup_function(inst, "op_input");
-    const run = c.wasm_runtime_lookup_function(inst, "op_run");
-    if (input == null or run == null) return stopped(m, own, "it exports no op_input() and op_run()");
-
+    const x = Store.init(std.heap.smp_allocator, own.ext.run.?.linker) catch return m.refuse("Its extension could not be run. ");
+    defer x.deinit();
     var call: Call = .{ .m = m, .reply = .init(m.a) };
     const outer = now;
     now = &call;
     defer now = outer;
-    if (m.task) |t| try t.endedBy(@ptrCast(inst), end, longest);
+    if (m.task) |t| try t.endedBy(x, end, longest);
     defer if (m.task) |t| t.endedByNone();
 
-    var argv = [_]u32{@intCast(text.len)};
-    if (!c.wasm_runtime_call_wasm(env, input, 1, &argv)) return over(m, own, inst);
-    if (argv[0] == 0 or !c.wasm_runtime_validate_app_addr(inst, argv[0], text.len)) return stopped(m, own, "it gave no room for the answers");
-    const room: [*]u8 = @ptrCast(c.wasm_runtime_addr_app_to_native(inst, argv[0]) orelse return stopped(m, own, "it gave no room for the answers"));
-    @memcpy(room[0..text.len], text);
-    argv = .{@intCast(text.len)};
-    if (!c.wasm_runtime_call_wasm(env, run, 1, &argv)) return over(m, own, inst);
+    if (!x.instantiate(own.ext.module.?)) return over(m, own, x);
+    const input = x.function("op_input", "(i)i");
+    const run = x.function("op_run", "(i)i");
+    if (input == null or run == null) return stopped(m, own, "it exports no op_input() and op_run()");
+    var argv = [_]u64{text.len};
+    if (!x.call(input.?, &argv)) return over(m, own, x);
+    const at: u32 = @truncate(argv[0]);
+    const room = if (at == 0) null else x.at(at, @intCast(text.len));
+    @memcpy(room orelse return stopped(m, own, "it gave no room for the answers"), text);
+    argv = .{text.len};
+    if (!x.call(run.?, &argv)) return over(m, own, x);
     if (call.lost) |e| return e;
     if (call.refused) |why| return m.refuse(why);
-    if (argv[0] != 0) return stopped(m, own, "its answers were refused");
+    if (@as(u32, @truncate(argv[0])) != 0) return stopped(m, own, "its answers were refused");
 }
 
 fn end(ctx: *anyopaque) void {
-    castle_wamr.stop(@ptrCast(ctx));
+    const x: *Store = @ptrCast(@alignCast(ctx));
+    x.stop();
 }
 
 /// A call into it did not come back.
-fn over(m: *kit.Maker, own: *const Made, inst: c.wasm_module_inst_t) kit.Maker.Error {
+fn over(m: *kit.Maker, own: *const Made, x: *Store) kit.Maker.Error {
     if (m.stop) |s| if (s.asked(s.ctx)) return error.Canceled;
-    const why = if (c.wasm_runtime_get_exception(inst)) |e| std.mem.span(e) else "trapped";
-    if (std.mem.indexOf(u8, why, "terminated") != null) return stopped(m, own, "it took too long");
-    return stopped(m, own, why);
+    if (x.stopping.load(.acquire)) return stopped(m, own, "it took too long");
+    return stopped(m, own, x.why());
 }
 
 fn stopped(m: *kit.Maker, own: *const Made, why: []const u8) kit.Maker.Error {
@@ -451,7 +440,7 @@ fn tSheet(name: []const u8, path: []const u8) i32 {
 }
 
 const sym = wasm_widgets.sym;
-var natives = [_]c.NativeSymbol{
+pub const natives: wasmtime.Natives = .{ .module = module_name, .all = &.{
     sym("action", tAction, "(iiii)i"),
     sym("query", tQuery, "(iiii)i"),
     sym("reply", tReply, "(ii)i"),
@@ -462,7 +451,7 @@ var natives = [_]c.NativeSymbol{
     sym("suggest", tSuggest, "(iiii)"),
     sym("table", tTable, "(ii)i"),
     sym("sheet", tSheet, "(iiii)i"),
-};
+} };
 
 /// The kit's words are constants, so a module's are kept, each once, for the
 /// run: short, and only so many.

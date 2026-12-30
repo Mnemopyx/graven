@@ -1,6 +1,6 @@
 //! Formulas run as Wasm (Mnemopyx, 2026-12-22: Castle's stages 1 and 2):
 //! the tree read from a formula's text (`formula.zig`) compiled by Castle,
-//! run by WAMR, its inputs filled from the sheets for each run. Sketches'
+//! run by Wasmtime, its inputs filled from the sheets for each run. Sketches'
 //! expressions run the same way (`layout/sketch_exprs.zig`).
 //!
 //! A program has one library of compiled expressions, whatever documents
@@ -10,7 +10,7 @@
 
 const std = @import("std");
 const castle = @import("castle");
-const wamr = @import("castle_wamr");
+const castle_run = @import("castle_run");
 const values = @import("values.zig");
 const model = @import("model.zig");
 const formula = @import("formula.zig");
@@ -19,7 +19,7 @@ const Formula = model.Formula;
 const Calc = @import("calc.zig").Calc;
 
 var lock: std.atomic.Mutex = .unlocked;
-var runner: wamr.Runner = .{};
+var runner: castle_run.Runner = .{};
 var library: ?castle.Library = null;
 
 pub fn open() Allocator.Error!*castle.Library {

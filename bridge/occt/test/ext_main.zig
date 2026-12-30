@@ -1,5 +1,5 @@
-//! The Gridfinity extension run without a window: WAMR started, Graven's
-//! geometry imports (zparades' script/host.zig) registered with the widget imports as
+//! The Gridfinity extension run without a window: with Graven's
+//! geometry imports (zparades' script/host.zig) and the widget imports as
 //! no-ops, the module's `make` called for a few bins, each checked (a valid
 //! solid, a sensible volume, nothing left in the handle table but what it
 //! keeps). GRAVEN_EXT_OBJ=prefix writes each bin's mesh as prefix-XxYxH.obj.
@@ -8,24 +8,21 @@
 //! Gridfinity (`zig build ext-test-as`).
 
 const std = @import("std");
-const c = @import("wamr");
+const wasmtime = @import("castle_run").wasmtime;
+const Store = wasmtime.Store;
 const occt = @import("zparades_occt");
 const geometry = @import("zparades_script");
 
 const ext = @embedFile("gridfinity_wasm");
 
-fn noop() callconv(.c) void {}
-
-fn stub(comptime name: [:0]const u8, comptime sig: [:0]const u8) c.NativeSymbol {
-    const T = struct {
-        fn call(_: c.wasm_exec_env_t, args: [*]u64) callconv(.c) void {
-            args[0] = 0;
-        }
-    };
-    return .{ .symbol = name.ptr, .func_ptr = @constCast(@as(*const anyopaque, @ptrCast(&T.call))), .signature = sig.ptr, .attachment = null };
+fn nothing(_: *Store, slots: [*]u64) void {
+    slots[0] = 0;
+}
+fn stub(comptime name: []const u8, comptime sig: []const u8) wasmtime.Native {
+    return .{ .name = name, .f = nothing, .signature = sig };
 }
 
-var widgets = [_]c.NativeSymbol{
+const widgets = [_]wasmtime.Native{
     stub("label", "(ii)"),    stub("heading", "(ii)"), stub("button", "(ii)i"), stub("checkbox", "(iii)i"),
     stub("slider", "(fff)f"), stub("row_begin", "()"), stub("row_end", "()"),   stub("gap", "(f)"),
     stub("log", "(ii)"),
@@ -35,30 +32,23 @@ var widgets = [_]c.NativeSymbol{
 extern "c" fn clock() c_long;
 
 pub fn main(init: std.process.Init.Minimal) !void {
-    var args = std.mem.zeroes(c.RuntimeInitArgs);
-    args.mem_alloc_type = c.Alloc_With_System_Allocator;
-    const jit = c.wasm_runtime_is_running_mode_supported(c.Mode_Fast_JIT);
-    args.running_mode = if (jit) c.Mode_Fast_JIT else c.Mode_Interp;
-    if (!c.wasm_runtime_full_init(&args)) return error.Wamr;
-    if (!c.wasm_runtime_register_natives_raw("graven", &widgets, widgets.len)) return error.Wamr;
-    if (!geometry.register() or !geometry.registerAs("graven_geom")) return error.Wamr;
-    var err: [256]u8 = undefined;
-    // WAMR may write into the bytes it loads, so they are a copy.
     const cli = try init.args.toSlice(std.heap.page_allocator);
     const arg: ?[*:0]const u8 = if (cli.len > 1) cli[1].ptr else std.c.getenv("GRAVEN_EXT_WASM");
     const src: []const u8 = if (arg) |path| try readFile(std.mem.span(path)) else ext;
-    const bytes = try std.heap.page_allocator.dupe(u8, src);
-    const module = c.wasm_runtime_load(bytes.ptr, @intCast(bytes.len), &err, err.len) orelse {
-        std.debug.print("load: {s}\n", .{std.mem.sliceTo(&err, 0)});
+    const gpa = std.heap.page_allocator;
+    var why: wasmtime.Why = .{};
+    const module = wasmtime.Module.load(src, .fast, &why) orelse {
+        std.debug.print("load: {s}\n", .{why.told()});
         return error.Load;
     };
-    const inst = c.wasm_runtime_instantiate(module, 256 * 1024, 0, &err, err.len) orelse {
-        std.debug.print("instantiate: {s}\n", .{std.mem.sliceTo(&err, 0)});
+    const linker: *wasmtime.Linker = try .init(gpa, .fast, &.{ .{ .module = "graven", .all = &widgets }, geometry.natives("zparades"), geometry.natives("graven_geom") });
+    const x: *Store = try .init(gpa, linker);
+    if (!x.instantiate(module)) {
+        std.debug.print("instantiate: {s}\n", .{x.why()});
         return error.Load;
-    };
-    const env = c.wasm_runtime_create_exec_env(inst, 256 * 1024) orelse return error.Wamr;
-    const make = c.wasm_runtime_lookup_function(inst, "make") orelse return error.NoMake;
-    std.debug.print("gridfinity extension: {d} KB, {s}\n", .{ bytes.len / 1024, if (jit) "Fast JIT" else "interpreter" });
+    }
+    const make = x.function("make", "(iiiiFi)i") orelse return error.NoMake;
+    std.debug.print("gridfinity extension: {d} KB\n", .{src.len / 1024});
 
     // Each: cells across, deep, height units, lip, and the floor fillet
     // (0: none; the volumes before it was made).
@@ -70,16 +60,14 @@ pub fn main(init: std.process.Init.Minimal) !void {
         var host = try geometry.Host.init(std.heap.page_allocator, geometry.interface.exposes);
         defer host.deinit();
         geometry.current = &host;
-        const fb: [2]u32 = @bitCast(fillet);
-        var argv = [7]u32{ cs[0], cs[1], cs[2], cs[3], fb[0], fb[1], notch };
+        var argv = [6]u64{ cs[0], cs[1], cs[2], cs[3], @bitCast(fillet), notch };
         const t0 = clock();
-        if (!c.wasm_runtime_call_wasm(env, make, 7, &argv)) {
-            const ex: ?[*:0]const u8 = c.wasm_runtime_get_exception(inst);
-            std.debug.print("trap: {s}\n", .{if (ex) |e| std.mem.span(e) else "?"});
+        if (!x.call(make, &argv)) {
+            std.debug.print("trap: {s}\n", .{x.why()});
             return error.Trap;
         }
         const t1 = clock();
-        const status: i32 = @bitCast(argv[0]);
+        const status: i32 = @bitCast(@as(u32, @truncate(argv[0])));
         const bin = host.take() orelse {
             std.debug.print("bin {d}x{d}x{d}: status {d}, no result\n", .{ cs[0], cs[1], cs[2], status });
             return error.NoResult;

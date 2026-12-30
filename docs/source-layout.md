@@ -38,7 +38,7 @@ zparades (`zparades`, `zparades_2d`, `zparades_constraint`, `zparades_sketch`, `
 | `lib/richtext` | graven_richtext | styled text (its RTF reader is `lib/format/rtf`) |
 | `lib/format` | graven_format, graven_format_<id> | every file format Graven reads or writes itself (below) |
 | `lib/glyphic` | graven_glyphic | the legend engine |
-| Castle, a package since 2026-12-25 ([github.com/Mnemopyx/castle](https://github.com/Mnemopyx/castle)) | castle, castle_wamr | the AssemblyScript compiler and what runs its Wasm; was `lib/castle`, `lib/assemblyscript`, `lib/line` and `apps/castle` |
+| Castle, a package since 2026-12-25 ([github.com/Mnemopyx/castle](https://github.com/Mnemopyx/castle)) | castle, castle_run | the AssemblyScript compiler and what runs its Wasm; was `lib/castle`, `lib/assemblyscript`, `lib/line` and `apps/castle` |
 | `lib/keys` | graven_keys | key positions, layouts |
 | `lib/layout` | graven_layout | for now the document too (`model.zig`, history); later text layout, placement, fabrication and output only, the document moving to `lib/doc` |
 | `lib/fontsearch` | | as now |

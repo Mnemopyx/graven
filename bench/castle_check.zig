@@ -1,15 +1,13 @@
 //! `zig build castle-check`: 10,000 generated formulas compiled by Castle
-//! and run by WAMR as the GUI runs them: the values the reactive model
+//! and run by Wasmtime as the GUI runs them: the values the reactive model
 //! holds against ones worked out afresh, as cells change; long columns;
 //! formulas typed one at a time; two documents on two threads. Then the
-//! times. `-- interp`: WAMR's interpreter instead of its Fast JIT;
-//! `-- 1000`: that many formulas. Values known to be right are in the
+//! times. `-- 1000`: that many formulas. Values known to be right are in the
 //! library's tests (`lib/layout/formulas_test.zig`).
 
 const std = @import("std");
 const layout = @import("graven_layout");
 const sheet = @import("graven_sheet");
-const castle_wamr = @import("castle_wamr");
 const Model = layout.model.Model;
 const compiled = sheet.compiled;
 const Value = sheet.values.Value;
@@ -289,12 +287,10 @@ fn working(k: usize) !bool {
 pub fn main(init: std.process.Init.Minimal) !void {
     var it = init.args.iterate();
     _ = it.next();
-    var interp = false;
     var count: usize = 10_000;
     while (it.next()) |x| {
-        if (std.mem.eql(u8, x, "interp")) interp = true else count = try std.fmt.parseInt(usize, x, 10);
+        count = try std.fmt.parseInt(usize, x, 10);
     }
-    castle_wamr.interpret = interp;
 
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();

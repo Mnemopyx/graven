@@ -127,11 +127,11 @@ pub fn build(b: *std.Build) void {
 
     // Castle, the AssemblyScript compiler (Mnemopyx, 2026-12-22; a
     // repository of its own since 2026-12-25), and what runs its Wasm, one
-    // for a program: its own expressions and the GUI's extensions (WAMR).
-    // zparades takes the same with these options, so there is one WAMR.
+    // for a program: its own expressions and the GUI's extensions (Wasmtime).
+    // zparades takes the same with these options, so there is one of it.
     const castle_dep = b.dependency("castle", .{ .target = target, .optimize = optimize });
     // Missing while Castle's own packages are fetched: the build runs again.
-    const castle_wamr = castle_dep.builder.modules.get("castle_wamr") orelse return;
+    const castle_run = castle_dep.builder.modules.get("castle_run") orelse return;
     const castle = castle_dep.module("castle");
 
     // What every model shares (ids, import sources); colours; the sheet
@@ -166,7 +166,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "zparades_constraint", .module = constraint },
             .{ .name = "gom4z", .module = gom },
             .{ .name = "castle", .module = castle },
-            .{ .name = "castle_wamr", .module = castle_wamr },
+            .{ .name = "castle_run", .module = castle_run },
         },
     });
 
@@ -454,7 +454,7 @@ pub fn build(b: *std.Build) void {
             // Its 3D views, STEP files and 3D references, through OCCT.
             gui.root_module.addImport("graven_occt3d", occtView3d(b, target, optimize, zparades_occt.?, layout, platform, topo));
             gui.root_module.addImport("graven_editor_fonts", editorFonts(b) orelse return);
-            addWasmWidgets(b, gui.root_module, castle_wamr, zp.module("zparades_script"));
+            addWasmWidgets(b, gui.root_module, castle_run, zp.module("zparades_script"));
             const install_gui = b.addInstallArtifact(gui, .{});
             const run_gui = b.addRunArtifact(gui);
             run_gui.step.dependOn(&install_gui.step);
@@ -502,7 +502,7 @@ pub fn build(b: *std.Build) void {
             }) });
             t.root_module.addImport("graven_occt3d", occtView3d(b, target, optimize, zparades_occt.?, layout, platform, topo));
             t.root_module.addImport("graven_editor_fonts", editorFonts(b) orelse return);
-            addWasmWidgets(b, t.root_module, castle_wamr, zp.module("zparades_script"));
+            addWasmWidgets(b, t.root_module, castle_run, zp.module("zparades_script"));
             const run = b.addRunArtifact(t);
             // From the repository's root: the examples and their fonts.
             run.setCwd(b.path("."));
@@ -704,8 +704,8 @@ pub fn build(b: *std.Build) void {
     // Call timing (Mnemopyx, 2026-12-20): Zig and Wasm calls each way, a
     // rendezvous; always ReleaseFast.
     {
-        const bench_step = b.step("call-bench", "Time calls between Zig and Wasm (WAMR), and a rendezvous (ReleaseFast)");
-        if (b.dependency("castle", .{ .target = target, .optimize = .ReleaseFast }).builder.modules.get("wamr")) |bench_wamr| {
+        const bench_step = b.step("call-bench", "Time calls between Zig and Wasm (Wasmtime), and a rendezvous (ReleaseFast)");
+        if (b.dependency("castle", .{ .target = target, .optimize = .ReleaseFast }).builder.modules.get("castle_run")) |bench_run| {
             const wasm = b.addExecutable(.{ .name = "call_wasm", .root_module = b.createModule(.{
                 .root_source_file = b.path("bench/call_wasm.zig"),
                 .target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding }),
@@ -714,7 +714,7 @@ pub fn build(b: *std.Build) void {
             wasm.entry = .disabled;
             wasm.rdynamic = true;
             const bm = b.createModule(.{ .root_source_file = b.path("bench/call_bench.zig"), .target = target, .optimize = .ReleaseFast, .link_libc = true });
-            bm.addImport("wamr", bench_wamr);
+            bm.addImport("castle_run", bench_run);
             bm.addAnonymousImport("call_wasm", .{ .root_source_file = wasm.getEmittedBin() });
             const exe = b.addExecutable(.{ .name = "call-bench", .root_module = bm });
             bench_step.dependOn(&b.addRunArtifact(exe).step);
@@ -722,9 +722,8 @@ pub fn build(b: *std.Build) void {
     }
     // Castle's formulas checked and timed.
     {
-        const check_step = b.step("castle-check", "Compile and run 10,000 formulas with Castle and WAMR: each run's value against a fresh one's, the known values, and times (-Doptimize=ReleaseFast)");
+        const check_step = b.step("castle-check", "Compile and run 10,000 formulas with Castle and Wasmtime: each run's value against a fresh one's, the known values, and times (-Doptimize=ReleaseFast)");
         const m = b.createModule(.{ .root_source_file = b.path("bench/castle_check.zig"), .target = target, .optimize = optimize, .link_libc = true, .imports = &.{
-            .{ .name = "castle_wamr", .module = castle_wamr },
             .{ .name = "graven_layout", .module = layout },
             .{ .name = "graven_sheet", .module = sheet },
         } });
@@ -752,7 +751,7 @@ fn addOcctBridge(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.
         const ext_mod = b.createModule(.{ .root_source_file = b.path("bridge/occt/test/ext_main.zig"), .target = target, .optimize = optimize });
         ext_mod.addImport("zparades_occt", zparades_occt);
         ext_mod.addImport("zparades", mods.topo);
-        ext_mod.addImport("wamr", scripts.import_table.get("wamr").?);
+        ext_mod.addImport("castle_run", scripts.import_table.get("castle_run").?);
         ext_mod.addImport("zparades_script", scripts);
         ext_mod.addAnonymousImport("gridfinity_wasm", .{ .root_source_file = zigWasm(b, "gridfinity") });
         const ext_exe = b.addExecutable(.{ .name = "ext-test", .root_module = ext_mod });
@@ -895,12 +894,11 @@ fn filesIn(b: *std.Build, path: []const u8) []const []const u8 {
     return names.items;
 }
 
-/// The GUI's Wasm widgets (apps/gui/wasm_widgets.zig): WAMR, geometry for
+/// The GUI's Wasm widgets (apps/gui/wasm_widgets.zig): Wasmtime, geometry for
 /// extensions (zparades' `script/host.zig`), and the sample module built for
 /// wasm32-freestanding and embedded.
-fn addWasmWidgets(b: *std.Build, gui: *std.Build.Module, castle_wamr: *std.Build.Module, scripts: *std.Build.Module) void {
-    gui.addImport("wamr", castle_wamr.import_table.get("wamr").?);
-    gui.addImport("castle_wamr", castle_wamr);
+fn addWasmWidgets(b: *std.Build, gui: *std.Build.Module, castle_run: *std.Build.Module, scripts: *std.Build.Module) void {
+    gui.addImport("castle_run", castle_run);
     gui.addImport("zparades_script", scripts);
     // The built-in extensions, each a directory under extensions/ (its
     // source and its resources, packaged into one .wasm).

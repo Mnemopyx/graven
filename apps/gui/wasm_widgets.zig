@@ -1,7 +1,7 @@
 //! Wasm widgets (prototype, the owner 2026-12-05): a WebAssembly module
-//! drives interface widgets through a small host API, run by WAMR with its
-//! Fast JIT (x86-64; the classic interpreter elsewhere). Wasm is how
-//! Graven's extensions will run; this is the first look at it.
+//! drives interface widgets through a small host API, run by
+//! Wasmtime (Castle's `castle_run`). Wasm is how Graven's extensions run;
+//! this was the first look at it.
 //!
 //! The module is immediate mode, like the GUI itself: Graven calls its
 //! exported `frame()` once a frame while the window is open, and it calls
@@ -21,16 +21,15 @@
 //!   log(text)                     a line in Graven's log
 //!
 //! Strings are (pointer, length) in the module's memory, checked against
-//! its bounds (a bad one is ignored). The functions are registered "raw"
-//! (rawThunk): see there for the Fast JIT bug that avoids. Widget ids come from the order of calls in a
+//! its bounds (a bad one ends the call). Widget ids come from the order of calls in a
 //! frame, so a module's layout is stable as long as it calls in the same
 //! order.
 
 const std = @import("std");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
-const castle_wamr = @import("castle_wamr");
-const c = @import("wamr");
+const wasmtime = @import("castle_run").wasmtime;
+const Store = wasmtime.Store;
 const platform = @import("graven_platform");
 const words = @import("words.zig");
 pub const geometry = @import("zparades_script");
@@ -76,12 +75,10 @@ pub const Ext = struct {
     /// What its extension.toml requires (`[requires]`, read once:
     /// `requirements`).
     reqs: ?[]const Requirement = null,
-    module: c.wasm_module_t = null,
-    inst: c.wasm_module_inst_t = null,
-    env: c.wasm_exec_env_t = null,
-    frame_fn: c.wasm_function_inst_t = null,
-    /// The module's bytes: WAMR keeps pointers into them while loaded.
-    bytes: []u8 = &.{},
+    module: ?wasmtime.Module = null,
+    /// What it runs in: its memory, its instance. There while it is loaded.
+    run: ?*Store = null,
+    frame_fn: ?wasmtime.Function = null,
     /// Its shapes (import module "zparades": zparades' script/host.zig).
     geom: ?geometry.Host = null,
     /// A running mean of frame()'s time, in nanoseconds.
@@ -156,7 +153,7 @@ fn offerAdd(x: *Ext) void {
         const k = indexOf(r.id) orelse continue;
         const y = &exts[k];
         if (!isLoaded(k)) continue;
-        const f = c.wasm_runtime_lookup_function(y.inst, "add_sheets") orelse continue;
+        const f = y.run.?.function("add_sheets", "()") orelse continue;
         var lb: [96]u8 = undefined;
         const label = std.fmt.bufPrint(&lb, "Add {s}", .{y.name}) catch "Add";
         if (dvui.button(@src(), label, .{}, .{ .id_extra = n, .gravity_y = 0.5 })) {
@@ -165,7 +162,7 @@ fn offerAdd(x: *Ext) void {
             calling_ext = y;
             calling = y.id;
             call_seq +%= 1;
-            if (!c.wasm_runtime_call_wasm(y.env, f, 0, null)) fail(y, exception(y));
+            if (!y.run.?.call(f, &.{})) fail(y, y.run.?.why());
         }
     }
 }
@@ -354,8 +351,12 @@ pub fn currentArgs(buf: []u8, index: usize, oi: usize) ?[]const u8 {
 
 var runtime_started = false;
 var runtime_failed: ?[]const u8 = null;
-var mode: c.RunningMode = c.Mode_Interp;
-var err_buf: [256]u8 = undefined;
+/// They are compiled on the event thread as they are loaded: the quick
+/// compiler takes 10 to 17 ms for the largest of ours, the other 65 to 135
+/// (2026-12-30). Their work is mostly Graven's functions.
+const compiler: wasmtime.Compiler = .quick;
+/// What every extension's module may import.
+var linker: *wasmtime.Linker = undefined;
 
 // Per frame: the next id, and the open rows.
 var seq: usize = 0;
@@ -438,37 +439,22 @@ fn hLog(text: []const u8) void {
     if (log_fn) |f| f(text);
 }
 
-/// A host function as WAMR's "raw" native: its arguments arrive as 64-bit
-/// slots, its result goes back in the first. Raw natives go through WAMR's
-/// own call path from the Fast JIT; its direct native calls passed a
-/// wrong i32 beside f32s (swatch's colour arrived as the bits of its
-/// height), so every host function is raw. A []const u8 takes two slots
-/// (offset, length), checked against the module's memory; a bad one traps.
-fn rawThunk(comptime f: anytype) *const anyopaque {
+/// A host function as Castle's runner calls it: its arguments arrive as
+/// 64-bit slots, its result goes back in the first. A []const u8 takes two
+/// slots (offset, length), checked against the module's memory; a bad one
+/// traps.
+fn rawThunk(comptime f: anytype) *const fn (*Store, [*]u64) void {
     const P = @typeInfo(@TypeOf(f)).@"fn".param_types;
     const R = @typeInfo(@TypeOf(f)).@"fn".return_type.?;
     const T = struct {
-        fn call(e: c.wasm_exec_env_t, args: [*]u64) callconv(.c) void {
-            const mi = c.wasm_runtime_get_module_inst(e);
+        fn call(x: *Store, args: [*]u64) void {
             var vals: std.meta.ArgsTuple(@TypeOf(f)) = undefined;
             comptime var slot = 0;
             inline for (P, 0..) |pt, i| {
                 switch (pt.?) {
-                    []u8 => {
-                        const off: u32 = @truncate(args[slot]);
-                        const len: u32 = @truncate(args[slot + 1]);
+                    []u8, []const u8 => {
+                        vals[i] = x.at(@truncate(args[slot]), @truncate(args[slot + 1])) orelse return x.fail("it gave Graven an address outside its memory");
                         slot += 2;
-                        if (!c.wasm_runtime_validate_app_addr(mi, off, len)) return;
-                        const ptr: [*]u8 = @ptrCast(c.wasm_runtime_addr_app_to_native(mi, off) orelse return);
-                        vals[i] = ptr[0..len];
-                    },
-                    []const u8 => {
-                        const off: u32 = @truncate(args[slot]);
-                        const len: u32 = @truncate(args[slot + 1]);
-                        slot += 2;
-                        if (!c.wasm_runtime_validate_app_addr(mi, off, len)) return;
-                        const ptr: [*]const u8 = @ptrCast(c.wasm_runtime_addr_app_to_native(mi, off) orelse return);
-                        vals[i] = ptr[0..len];
                     },
                     i32 => {
                         vals[i] = @bitCast(@as(u32, @truncate(args[slot])));
@@ -494,14 +480,14 @@ fn rawThunk(comptime f: anytype) *const anyopaque {
             }
         }
     };
-    return @ptrCast(&T.call);
+    return &T.call;
 }
 
-pub fn sym(comptime name: [:0]const u8, comptime f: anytype, comptime sig: [:0]const u8) c.NativeSymbol {
-    return .{ .symbol = name.ptr, .func_ptr = @constCast(rawThunk(f)), .signature = sig.ptr, .attachment = null };
+pub fn sym(comptime name: []const u8, comptime f: anytype, comptime sig: []const u8) wasmtime.Native {
+    return .{ .name = name, .f = rawThunk(f), .signature = sig };
 }
 
-var natives = [_]c.NativeSymbol{
+const natives = [_]wasmtime.Native{
     sym("label", hLabel, "(ii)"),
     sym("heading", hHeading, "(ii)"),
     sym("button", hButton, "(ii)i"),
@@ -676,7 +662,7 @@ fn aReply(buf: []u8) i32 {
     return @intCast(r.len);
 }
 
-var app_natives = [_]c.NativeSymbol{
+const app_natives = [_]wasmtime.Native{
     sym("op", aOp, "(iiii)i"),
     sym("read", aRead, "(ii)i"),
     sym("ops", aOps, "()i"),
@@ -690,23 +676,21 @@ var app_natives = [_]c.NativeSymbol{
     sym("import_sheet", aImportSheet, "(iiiiii)i"),
 };
 
-/// WAMR started and the host functions registered: once.
+/// Wasmtime started, with the host functions: once.
 fn startRuntime() void {
     runtime_started = true;
-    // Formulas run on the same WAMR (Castle's castle_wamr).
-    mode = castle_wamr.mode();
-    if (!castle_wamr.start()) {
-        runtime_failed = "WAMR did not start";
-        return;
-    }
     geometry.log = hLog;
-    if (!c.wasm_runtime_register_natives_raw("graven", &natives, natives.len) or
-        !c.wasm_runtime_register_natives_raw("graven_app", &app_natives, app_natives.len) or
-        !ext_tools.register() or
-        !geometry.register() or
+    linker = wasmtime.Linker.init(std.heap.page_allocator, compiler, &.{
+        .{ .module = "graven", .all = &natives },
+        .{ .module = "graven_app", .all = &app_natives },
+        ext_tools.natives,
+        geometry.natives("zparades"),
         // What extensions called it before it was zparades' (2026-12-25).
-        !geometry.registerAs("graven_geom"))
-        runtime_failed = "the host functions were not registered";
+        geometry.natives("graven_geom"),
+    }) catch {
+        runtime_failed = "Wasmtime did not start";
+        return;
+    };
 }
 
 /// The extensions loaded, by index, in the order they were (the ribbon
@@ -736,56 +720,51 @@ fn start(x: *Ext) void {
     defer x.load_ns = @intCast(@max(0, t0.untilNow(dvui.io, .awake).toNanoseconds()));
     if (!runtime_started) startRuntime();
     if (runtime_failed) |m| return fail(x, m);
-    x.bytes = std.heap.page_allocator.dupe(u8, x.wasm) catch return fail(x, "out of memory");
-    x.module = c.wasm_runtime_load(x.bytes.ptr, @intCast(x.bytes.len), &err_buf, err_buf.len);
-    if (x.module == null) return fail(x, std.mem.sliceTo(&err_buf, 0));
+    var eb: wasmtime.Why = .{};
+    x.module = wasmtime.Module.load(x.wasm, compiler, &eb) orelse return fail(x, eb.told());
     var ab: [200]u8 = undefined;
-    if (apiProblem(&ab, x.toml, x.module)) |why| return fail(x, why);
-    x.inst = c.wasm_runtime_instantiate(x.module, 64 * 1024, 0, &err_buf, err_buf.len);
-    if (x.inst == null) return fail(x, std.mem.sliceTo(&err_buf, 0));
-    x.env = c.wasm_runtime_create_exec_env(x.inst, 64 * 1024);
-    if (x.env == null) return fail(x, "no execution environment");
+    if (apiProblem(&ab, x.toml, x.wasm)) |why| return fail(x, why);
+    const run = Store.init(std.heap.page_allocator, linker) catch return fail(x, "out of memory");
+    x.run = run;
+    if (!run.instantiate(x.module.?)) return fail(x, run.why());
     // Every domain the "wasm" interface exposes, until extensions are
     // granted scopes one by one (blueprint, extension permissions).
     x.geom = geometry.Host.init(std.heap.page_allocator, geometry.interface.exposes) catch return fail(x, "out of memory");
-    x.frame_fn = c.wasm_runtime_lookup_function(x.inst, "frame");
+    x.frame_fn = run.function("frame", "()");
     if (schemaOf(x)) |text| {
         x.ops = parseOps(std.heap.page_allocator, text) catch return fail(x, "its operations' schema (schema.json) could not be read");
     }
     for (x.ops) |op| if (op.asked.len > 0) {
-        if (!ext_tools.mayBe(x.module)) return fail(x, "a tool may import nothing but " ++ ext_tools.module_name);
+        if (!ext_tools.mayBe(x.wasm)) return fail(x, "a tool may import nothing but " ++ ext_tools.module_name);
         var why: []const u8 = "";
         x.tools = ext_tools.install(x, &why) orelse return fail(x, why);
         break;
     };
     if (x.frame_fn == null and x.ops.len == 0) return fail(x, "it has neither a frame() to draw its widgets nor operations in a schema.json");
     calling_ext = x;
-    if (c.wasm_runtime_lookup_function(x.inst, "init")) |init_fn| {
+    if (run.function("init", "()")) |init_fn| {
         geometry.current = &x.geom.?;
         defer geometry.current = null;
-        if (!c.wasm_runtime_call_wasm(x.env, init_fn, 0, null)) return fail(x, exception(x));
+        if (!run.call(init_fn, &.{})) return fail(x, run.why());
     }
     // Loaded: in the order (the ribbon's icons); a failed one is not.
     load_order[load_count] = @intCast(x - &store[0]);
     load_count += 1;
 }
 
-/// Why loaded module `x` may not run: a host interface its
+/// Why module `wasm` may not run: a host interface its
 /// extension.toml asks for (`[api]`) at a version Graven does not have,
 /// or one it imports without naming it there. Null: it may.
-fn apiProblem(api_buf: []u8, toml: []const u8, module_: c.wasm_module_t) ?[]const u8 {
+fn apiProblem(api_buf: []u8, toml: []const u8, wasm: []const u8) ?[]const u8 {
     var doc = config.toml.parse(std.heap.page_allocator, toml, null) catch return "its extension.toml could not be read";
     defer doc.deinit();
     for (doc.entries.items) |e| if (std.mem.startsWith(u8, e.key, "api.")) {
         const want = if (e.value == .string) e.value.string else "";
         if (ext_package.apiProblem(api_buf, e.key["api.".len..], want)) |why| return why;
     };
-    const n = c.wasm_runtime_get_import_count(module_);
-    var k: i32 = 0;
-    while (k < n) : (k += 1) {
-        var imp: c.wasm_import_t = undefined;
-        c.wasm_runtime_get_import_type(module_, k, &imp);
-        const module = std.mem.span(imp.module_name);
+    var all: wasmtime.Imports = .of(wasm);
+    while (all.next()) |i| {
+        const module = i.module;
         var kb: [128]u8 = undefined;
         const key = std.fmt.bufPrint(&kb, "api.{s}", .{module}) catch "";
         if (!doc.has(key)) return std.fmt.bufPrint(api_buf, "it calls {s} without naming it under [api] in its extension.toml", .{module}) catch "undeclared interface";
@@ -897,26 +876,26 @@ fn runOp(x: *Ext, oi: usize, made: *const fn (*Solid) void) void {
 /// goes to `made`. (One operation per extension for now: `op_run` takes
 /// no name.)
 fn runArgs(x: *Ext, args: []const u8, made: *const fn (*Solid) void) void {
-    const input_fn = c.wasm_runtime_lookup_function(x.inst, "op_input") orelse return fail(x, "the module exports no op_input()");
-    const run_fn = c.wasm_runtime_lookup_function(x.inst, "op_run") orelse return fail(x, "the module exports no op_run()");
-    var argv: [1]u32 = .{@intCast(args.len)};
-    if (!c.wasm_runtime_call_wasm(x.env, input_fn, 1, &argv)) return fail(x, exception(x));
-    const off = argv[0];
-    if (off == 0 or !c.wasm_runtime_validate_app_addr(x.inst, off, args.len)) {
+    const run = x.run.?;
+    const input_fn = run.function("op_input", "(i)i") orelse return fail(x, "the module exports no op_input()");
+    const run_fn = run.function("op_run", "(i)i") orelse return fail(x, "the module exports no op_run()");
+    var argv: [1]u64 = .{args.len};
+    if (!run.call(input_fn, &argv)) return fail(x, run.why());
+    const off: u32 = @truncate(argv[0]);
+    const room = if (off == 0) null else run.at(off, @intCast(args.len));
+    @memcpy(room orelse {
         x.status = "It gave no room for the arguments.";
         return;
-    }
-    const dst: [*]u8 = @ptrCast(c.wasm_runtime_addr_app_to_native(x.inst, off) orelse return);
-    @memcpy(dst[0..args.len], args);
+    }, args);
     geometry.current = &x.geom.?;
     defer geometry.current = null;
     calling_ext = x;
-    argv = .{@intCast(args.len)};
+    argv = .{args.len};
     const t0: std.Io.Timestamp = .now(dvui.io, .awake);
-    if (!c.wasm_runtime_call_wasm(x.env, run_fn, 1, &argv)) return fail(x, exception(x));
+    if (!run.call(run_fn, &argv)) return fail(x, run.why());
     x.run_ns = (std.Io.Timestamp.now(dvui.io, .awake)).nanoseconds - t0.nanoseconds;
     x.runs += 1;
-    const st: i32 = @bitCast(argv[0]);
+    const st: i32 = @bitCast(@as(u32, @truncate(argv[0])));
     x.status = switch (st) {
         0 => "Made.",
         1 => "The arguments were refused.",
@@ -925,43 +904,24 @@ fn runArgs(x: *Ext, args: []const u8, made: *const fn (*Solid) void) void {
     if (x.geom.?.take()) |s| made(s);
 }
 
-/// Extension `x` failed: why kept (its own copy: WAMR's message buffer is
-/// reused) and logged.
+/// Extension `x` failed: why kept (its own copy) and logged.
 fn fail(x: *Ext, msg: []const u8) void {
     x.failed = std.heap.page_allocator.dupe(u8, msg) catch "out of memory";
     std.log.warn("extension {s} failed: {s}", .{ x.id, x.failed.? });
 }
 
 /// Why package module `wasm` (its extension.toml `toml`) may not be
-/// used, checked when the package is found: WAMR validates the module as
-/// it loads it (nothing of it runs), then its interfaces are checked;
-/// the module is unloaded again. Null: it passes. The reason is the
+/// used, checked when the package is found: Wasmtime validates the module
+/// (nothing of it is compiled or runs), then its interfaces are checked. Null: it passes. The reason is the
 /// caller's to keep.
 fn validate(a: std.mem.Allocator, toml: []const u8, wasm: []const u8) ?[]const u8 {
     if (!runtime_started) startRuntime();
     if (runtime_failed) |m| return m;
-    const bytes = std.heap.page_allocator.dupe(u8, wasm) catch return "out of memory";
-    defer std.heap.page_allocator.free(bytes);
-    var eb: [256]u8 = @splat(0);
-    const m = c.wasm_runtime_load(bytes.ptr, @intCast(bytes.len), &eb, eb.len);
-    if (m == null) return std.fmt.allocPrint(a, "its module is not valid Wasm: {s}", .{std.mem.sliceTo(&eb, 0)}) catch "its module is not valid Wasm";
-    defer c.wasm_runtime_unload(m);
+    var eb: wasmtime.Why = .{};
+    if (!wasmtime.validate(wasm, &eb)) return std.fmt.allocPrint(a, "its module is not valid Wasm: {s}", .{eb.told()}) catch "its module is not valid Wasm";
     var ab: [200]u8 = undefined;
-    if (apiProblem(&ab, toml, m)) |why| return a.dupe(u8, why) catch why;
+    if (apiProblem(&ab, toml, wasm)) |why| return a.dupe(u8, why) catch why;
     return null;
-}
-
-fn exception(x: *Ext) []const u8 {
-    const e = c.wasm_runtime_get_exception(x.inst) orelse return "trapped";
-    return std.mem.span(e);
-}
-
-pub fn modeName() []const u8 {
-    return switch (mode) {
-        c.Mode_Fast_JIT => "Fast JIT",
-        c.Mode_Interp => "classic interpreter",
-        else => "other",
-    };
 }
 
 /// The window's body: the chosen module's frame, then a line about how
@@ -994,21 +954,18 @@ pub fn bodyOf(index: usize, log: *const fn ([]const u8) void, made: *const fn (*
         call_seq +%= 1;
         calling = x.id;
         calling_ext = x;
-        const ok = c.wasm_runtime_call_wasm(x.env, x.frame_fn, 0, null);
+        const ok = x.run.?.call(x.frame_fn.?, &.{});
         const t1: std.Io.Timestamp = .now(dvui.io, .awake);
         // Rows it left open, closed for it.
         while (depth > 0) hRowEnd();
-        if (!ok) {
-            x.failed = exception(x);
-            return;
-        }
+        if (!ok) return fail(x, x.run.?.why());
         if (x.geom.?.take()) |s| made(s);
         x.calls += 1;
         const ns: f64 = @floatFromInt(t1.nanoseconds - t0.nanoseconds);
         x.mean_ns = if (x.calls == 1) ns else x.mean_ns + (ns - x.mean_ns) / @min(@as(f64, @floatFromInt(x.calls)), 60);
     }
     var buf: [160]u8 = undefined;
-    const line = std.fmt.bufPrint(&buf, "WAMR 2.4.6 · {s} · {d} KB module · frame() {d:.0} µs · {d} shapes held", .{ modeName(), x.wasm.len / 1024, x.mean_ns / 1000, x.geom.?.live() }) catch "";
+    const line = std.fmt.bufPrint(&buf, "Wasmtime " ++ wasmtime.version ++ " · {d} KB module · frame() {d:.0} µs · {d} shapes held", .{ x.wasm.len / 1024, x.mean_ns / 1000, x.geom.?.live() }) catch "";
     dvui.labelNoFmt(@src(), line, .{}, .{ .margin = .{ .y = 10 }, .font = words.font(.small), .color_text = .{ .color = words.ink(.quiet) } });
 }
 
@@ -1037,9 +994,9 @@ fn generatedPanel(index: usize, x: *Ext, made: *const fn (*Solid) void, driver: 
     }
     var buf: [200]u8 = undefined;
     const line = if (x.runs > 0)
-        std.fmt.bufPrint(&buf, "{s} Run {d} took {d:.0} ms · WAMR 2.4.6, {s} · {d} KB module", .{ x.status orelse "", x.runs, @as(f64, @floatFromInt(x.run_ns)) / 1e6, modeName(), x.wasm.len / 1024 }) catch ""
+        std.fmt.bufPrint(&buf, "{s} Run {d} took {d:.0} ms · Wasmtime " ++ wasmtime.version ++ " · {d} KB module", .{ x.status orelse "", x.runs, @as(f64, @floatFromInt(x.run_ns)) / 1e6, x.wasm.len / 1024 }) catch ""
     else
-        std.fmt.bufPrint(&buf, "Panel made from the extension's declared operation · WAMR 2.4.6, {s} · {d} KB module", .{ modeName(), x.wasm.len / 1024 }) catch "";
+        std.fmt.bufPrint(&buf, "Panel made from the extension's declared operation · Wasmtime " ++ wasmtime.version ++ " · {d} KB module", .{ x.wasm.len / 1024 }) catch "";
     dvui.labelNoFmt(@src(), line, .{}, .{ .margin = .{ .y = 6 }, .font = words.font(.small), .color_text = .{ .color = muted } });
 }
 
