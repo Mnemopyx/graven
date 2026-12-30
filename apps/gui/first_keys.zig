@@ -10,6 +10,7 @@
 
 const std = @import("std");
 const dvui = @import("dvui");
+const chrome = @import("chrome.zig");
 const app = @import("main.zig");
 const elements = @import("elements.zig");
 const keymap = @import("keymap.zig");
@@ -46,7 +47,7 @@ pub fn draw(f: keymap.FirstKey) void {
     var wd: dvui.WidgetData = undefined;
     // Another key's choice open: faint, as the rest of the ribbon is.
     const other = !f.open() and (keymap.choiceAge() orelse 0) >= ribbon_pane.dwell_ms;
-    const prev_a = dvui.alpha(if (other) 0.35 else 1);
+    const prev_a = dvui.alpha(if (other) chrome.faint() else 1);
     defer dvui.alphaSet(prev_a);
     if (ribbon_pane.ribbonKey(@src(), name, "", .{
         .tag = tag,

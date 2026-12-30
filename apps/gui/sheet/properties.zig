@@ -187,8 +187,8 @@ fn applyToRow() void {
     app.propName("Apply to");
     const all = [_][]const u8{ "cells", "rows", "columns", "sheet", "workbook" };
     const names = if (in_book) all[0..] else all[0..4];
-    var choice: usize = @intFromEnum(apply_to);
-    if (app.tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 9729 })) apply_to = @enumFromInt(choice);
+    var choice: usize = @backingInt(apply_to);
+    if (app.tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 9729 })) apply_to = @fromBackingInt(@intCast(choice));
 }
 
 /// A colour typed as the style keeps it (a CSS name, #rrggbb, rgb()),
@@ -206,6 +206,7 @@ fn colourProp(name: []const u8, value: []const u8, n: usize) ?[]const u8 {
         .gravity_y = 0.5,
         .margin = .{ .w = 6 },
         .border = .all(1),
+        .color_border = .{ .color = app.colors.chrome_muted },
         .background = c != null,
         .color_fill = if (c) |v| .{ .color = style_props.screenColour(v) } else null,
     });

@@ -3,6 +3,7 @@ const accepted = @import("../fields.zig");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const fitted = @import("../fitted.zig");
+const chrome = @import("../chrome.zig");
 const redraw = @import("../redraw.zig");
 const layout = @import("graven_layout");
 const icons = @import("../icons.zig");
@@ -506,9 +507,9 @@ pub fn objectsMenu() void {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
             defer row.deinit();
             const ink = dvui.themeGet().color(.window, .text);
-            dvui.labelNoFmt(@src(), comptime elements.get(id).label, .{}, .{ .padding = .all(0), .margin = .all(0), .expand = .horizontal, .color_text = if (off) .{ .color = ink.opacity(0.4) } else null });
+            dvui.labelNoFmt(@src(), comptime elements.get(id).label, .{}, .{ .padding = .all(0), .margin = .all(0), .expand = .horizontal, .color_text = if (off) .{ .color = ink.opacity(chrome.faint()) } else null });
             var kb: [24]u8 = undefined;
-            if (keymap.shortcut(&kb, kmode("canvas.constrain-objects"), kact(id), 0)) |sc| dvui.labelNoFmt(@src(), sc, .{}, .{ .padding = .{ .x = 16 }, .margin = .all(0), .color_text = .{ .color = ink.opacity(0.55) } });
+            if (keymap.shortcut(&kb, kmode("canvas.constrain-objects"), kact(id), 0)) |sc| dvui.labelNoFmt(@src(), sc, .{}, .{ .padding = .{ .x = 16 }, .margin = .all(0), .color_text = .{ .color = ink.opacity(chrome.quiet()) } });
         }
         if (bw.clicked()) app.pushButtonEvent(tag, 0);
         bw.drawFocus();

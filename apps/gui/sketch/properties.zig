@@ -2,6 +2,7 @@ const std = @import("std");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const fitted = @import("../fitted.zig");
+const chrome = @import("../chrome.zig");
 const layout = @import("graven_layout");
 const words = @import("../words.zig");
 const refId = layout.model.refId;
@@ -581,7 +582,7 @@ fn skConstraintList(it: sketch_session.SkPlace) void {
         }
         app.keyIcon(@src(), "remove-constraint", dvui.entypo.cross, @intCast(ci), .{ .gravity_y = 0.5 });
     }
-    if (shown == 0) words.text(@src(), if (np == 0) "None yet." else "None on the selection.", .{}, .{ .font = words.font(.small), .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.65) } });
+    if (shown == 0) words.text(@src(), if (np == 0) "None yet." else "None on the selection.", .{}, .{ .font = words.font(.small), .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(chrome.quiet()) } });
 }
 
 /// A hash of the selection, to tell when it changed.

@@ -56,6 +56,7 @@ const canvas_theme = @import("canvas/theme.zig");
 const canvas_colours = @import("canvas/colours.zig");
 const sketch_colours = @import("sketch/colours.zig");
 const chrome = @import("chrome.zig");
+const contrast_audit = @import("contrast_audit.zig");
 const contrast_review = @import("contrast_review.zig");
 const construction_style = @import("canvas/construction.zig");
 const spark = @import("cursor.zig");
@@ -1257,12 +1258,12 @@ fn displayWindow() void {
     const ink = dvui.themeGet().color(.window, .text);
     {
         var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .padding = .{ .y = 4, .h = 8 } });
-        tl.addText(i18n.text("For a screen that shows Graven too bright or washed out. The screen's color profile converts every color first; Midtones above 1 then darken grays and deepen color, and Brightest lowers white. Kept for this machine; exports are not affected."), .{ .font = words.font(.note), .color_text = .{ .color = ink.opacity(0.75) } });
+        tl.addText(i18n.text("For a screen that shows Graven too bright or washed out. The screen's color profile converts every color first; Midtones above 1 then darken grays and deepen color, and Brightest lowers white. Kept for this machine; exports are not affected."), .{ .font = words.font(.note), .color_text = .{ .color = ink.opacity(chrome.quiet()) } });
         tl.deinit();
     }
     {
         var buf: [96]u8 = undefined;
-        words.label(@src(), "Drawn through {s}", .{gpu.describe(&buf)}, .{ .font = words.font(.note), .color_text = .{ .color = ink.opacity(0.75) }, .padding = .{ .h = 6 } });
+        words.label(@src(), "Drawn through {s}", .{gpu.describe(&buf)}, .{ .font = words.font(.note), .color_text = .{ .color = ink.opacity(chrome.quiet()) }, .padding = .{ .h = 6 } });
     }
     var close = false;
     for (dvui.events()) |*e| {
@@ -1453,7 +1454,7 @@ fn sizeWindow() void {
     const ink = dvui.themeGet().color(.window, .text);
     {
         var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .padding = .{ .y = 4, .h = 8 } });
-        tl.addText(i18n.text("Hold a bank card (or any card of that size, 85.6 × 54 mm) against the screen, its top left corner on the outline's. Drag the outline, or press Left and Right (Shift for bigger steps), until its right edge meets the card's. Then View › Actual size shows designs at the size they will be made."), .{ .font = words.font(.note), .color_text = .{ .color = ink.opacity(0.75) } });
+        tl.addText(i18n.text("Hold a bank card (or any card of that size, 85.6 × 54 mm) against the screen, its top left corner on the outline's. Drag the outline, or press Left and Right (Shift for bigger steps), until its right edge meets the card's. Then View › Actual size shows designs at the size they will be made."), .{ .font = words.font(.note), .color_text = .{ .color = ink.opacity(chrome.quiet()) } });
         tl.deinit();
     }
     var do_save = false;
@@ -1524,7 +1525,7 @@ fn sizeWindow() void {
             100 * ppm / est,                                                                    ns,
             if (display.measuredPxPerMm() != null) "Measured before." else "Not measured yet.",
         }) catch "";
-        dvui.labelNoFmt(@src(), sub, .{}, .{ .font = words.font(.note), .color_text = .{ .color = ink.opacity(0.7) } });
+        dvui.labelNoFmt(@src(), sub, .{}, .{ .font = words.font(.note), .color_text = .{ .color = ink.opacity(chrome.quiet()) } });
     }
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 1, .margin = .{ .y = 10 } });
@@ -1620,7 +1621,7 @@ fn tagline() void {
     inline for (parts, 0..) |p, i| {
         // A term: underlined faintly with dots, its tooltip on hover.
         var wd: dvui.WidgetData = undefined;
-        dvui.labelNoFmt(@src(), p.text, .{}, .{ .id_extra = i, .padding = .{}, .data_out = &wd, .color_text = .{ .color = ink.opacity(if (p.tip != null) 0.85 else 0.7) } });
+        dvui.labelNoFmt(@src(), p.text, .{}, .{ .id_extra = i, .padding = .{}, .data_out = &wd, .color_text = .{ .color = ink.opacity(if (p.tip != null) 0.9 else chrome.quiet()) } });
         if (p.tip) |tip| {
             const r = wd.borderRectScale().r;
             const ns = dvui.windowNaturalScale();
@@ -1689,10 +1690,10 @@ fn startRow(comptime i: icons.Icon, label: []const u8, sub: []const u8, key: []c
         {
             var col = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal, .gravity_y = 0.5, .padding = .{ .x = 10 } });
             defer col.deinit();
-            dvui.labelNoFmt(@src(), i18n.text(label), .{}, .{ .color_text = .{ .color = text_col.opacity(if (faint) 0.5 else 1) } });
-            if (sub.len > 0) dvui.labelNoFmt(@src(), i18n.text(sub), .{}, .{ .font = words.font(.fine), .color_text = .{ .color = text_col.opacity(0.55) } });
+            dvui.labelNoFmt(@src(), i18n.text(label), .{}, .{ .color_text = .{ .color = text_col.opacity(if (faint) chrome.faint() else 1) } });
+            if (sub.len > 0) dvui.labelNoFmt(@src(), i18n.text(sub), .{}, .{ .font = words.font(.fine), .color_text = .{ .color = text_col.opacity(chrome.quiet()) } });
         }
-        if (key.len > 0) dvui.labelNoFmt(@src(), key, .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.mono), .padding = .{ .x = 6, .w = 6, .y = 1, .h = 1 }, .background = true, .corners = .all(4), .color_fill = .{ .color = text_col.opacity(0.08) }, .color_text = .{ .color = text_col.opacity(0.7) } });
+        if (key.len > 0) dvui.labelNoFmt(@src(), key, .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.mono), .padding = .{ .x = 6, .w = 6, .y = 1, .h = 1 }, .background = true, .corners = .all(4), .color_fill = .{ .color = text_col.opacity(0.08) }, .color_text = .{ .color = text_col.opacity(0.9) } });
     }
     const clicked = bw.clicked();
     if (tip.len > 0) dvui.tooltip(@src(), .{ .active_rect = bw.data().borderRectScale().r }, "{s}", .{tip}, .{ .id_extra = title_bar.nameId(label, @intCast(id)), .max_size_content = .{ .w = 360, .h = dvui.max_float_safe } });
@@ -2440,6 +2441,9 @@ fn shownNow() redraw.Shown {
 }
 
 fn frame() !dvui.App.Result {
+    // GRAVEN_CONTRAST_AUDIT: one frame's drawing measured, then out.
+    if (contrast_audit.beginFrame()) redraw.ask();
+    defer if (contrast_audit.endFrame()) std.process.exit(0);
     // The last of all (a deferred step runs after those below it).
     defer redraw.endFrame(shownNow());
     defer signals.endFrame();
@@ -7783,7 +7787,7 @@ fn dividerGrip(n: u8, area: dvui.Rect) void {
     bw.init(@src(), .{}, .{ .rect = r, .id_extra = n, .tag = tag, .background = true, .padding = .all(0), .margin = .all(0), .color_fill = .{ .color = colors.titlebar }, .border = .all(1), .color_border = .{ .color = colors.edge.opacity(0.5) } });
     bw.processEvents();
     bw.drawBackground();
-    dvui.icon(@src(), "Split options", if (nd.dir == .across) dvui.entypo.dots_three_vertical else dvui.entypo.dots_three_horizontal, .{ .fill_color = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.7) } }, .{ .expand = .both, .gravity_x = 0.5, .gravity_y = 0.5, .padding = .all(2) });
+    dvui.icon(@src(), "Split options", if (nd.dir == .across) dvui.entypo.dots_three_vertical else dvui.entypo.dots_three_horizontal, .{ .fill_color = .{ .color = dvui.themeGet().color(.control, .text).opacity(chrome.quiet()) } }, .{ .expand = .both, .gravity_x = 0.5, .gravity_y = 0.5, .padding = .all(2) });
     if (bw.clicked()) pushButtonEvent(tag, @as(i32, n) + 1);
     const rs = bw.data().borderRectScale().r;
     divider_from[n] = rs.toNatural();
@@ -7888,7 +7892,7 @@ fn tabIcon(v: u8, leaf: u8, faint: bool) void {
     const scheme: iconfile.Scheme = if (dvui.themeGet().dark) .dark else .own;
     const ink = iconfile.schemeInk(c, scheme) orelse colors.chrome_ink;
     const mod = display.fix(dvui.Color.white);
-    _ = iconfile.drawIn(name, ic.data().contentRectScale().r, display.fix(ink), if (faint) mod.opacity(0.6) else mod, scheme);
+    _ = iconfile.drawIn(name, ic.data().contentRectScale().r, display.fix(ink), if (faint) mod.opacity(chrome.quiet()) else mod, scheme);
 }
 
 /// When and which tab was last clicked, for double-clicks.
@@ -7985,6 +7989,16 @@ fn viewLeaf(leaf: u8, shown: u8) void {
         tabs.body[leaf] = .{ .x = whole.x, .y = top, .w = whole.w, .h = @max(0, whole.y + whole.h - top) };
     }
     if (!vl.open[shown]) return;
+    // A drawing's colours are the document's (the contrast audit).
+    if (switch (vl.views[shown].kind) {
+        .canvas => !doc.state.model.isEmptyPart() and !flow_view.galleyShown(),
+        .manufacture, .extension => true,
+        .sheet, .settings => false,
+    }) {
+        const r = col.data().contentRectScale().r;
+        const top = tab_strip_h * dvui.windowNaturalScale();
+        contrast_audit.drawing(.{ .x = r.x, .y = r.y + top, .w = r.w, .h = r.h - top });
+    }
     switch (vl.views[shown].kind) {
         .canvas => {
             following.in(shown);
@@ -8033,7 +8047,7 @@ fn tabClose(v: u8, leaf: u8, faint: bool) void {
     if (icons.button(@src(), .x, full, .{
         .size = 11,
         .id_extra = @as(usize, leaf) * 64 + v,
-        .line = if (faint) text.opacity(0.45) else text.opacity(0.75),
+        .line = if (faint) text.opacity(chrome.quiet()) else text,
         // No tone at this size: the line alone reads as a ×, not a box.
         .tone = text.opacity(0),
         .opts = .{ .gravity_y = 0.5, .padding = .all(2), .margin = .{ .x = 0, .w = 2 }, .color_fill = .{ .color = text.opacity(0) }, .color_fill_hover = .{ .color = text.opacity(0.12) }, .color_fill_press = .{ .color = text.opacity(0.22) }, .border = .all(0), .tag = tag },
@@ -8173,7 +8187,7 @@ fn tabAddPopup(leaf: u8) void {
             const name = viewLabel(&lb, t);
             if (!filterMatches(name, filter)) continue;
             if (!any) {
-                words.text(@src(), "This view", .{}, .{ .id_extra = 2000, .font = words.font(.small), .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.6) }, .margin = .{ .x = 4, .y = 6 } });
+                words.text(@src(), "This view", .{}, .{ .id_extra = 2000, .font = words.font(.small), .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(chrome.quiet()) }, .margin = .{ .x = 4, .y = 6 } });
                 any = true;
             }
             if (first_tab == null and t != cur) first_tab = t;
@@ -8202,7 +8216,7 @@ fn tabAddPopup(leaf: u8) void {
         if (first == null) first = i;
         if (group != c.group) {
             group = c.group;
-            dvui.labelNoFmt(@src(), context_groups[c.group], .{}, .{ .id_extra = 1000 + @as(usize, c.group), .font = words.font(.small), .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.6) }, .margin = .{ .x = 4, .y = 6 } });
+            dvui.labelNoFmt(@src(), context_groups[c.group], .{}, .{ .id_extra = 1000 + @as(usize, c.group), .font = words.font(.small), .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(chrome.quiet()) }, .margin = .{ .x = 4, .y = 6 } });
         }
         var lb: [96]u8 = undefined;
         const label = std.fmt.bufPrint(&lb, "{s}{s}", .{ if (tabShowing(leaf, c) != null) "•  " else "    ", c.name }) catch c.name;
@@ -9203,7 +9217,7 @@ fn keyChoiceHint() void {
         var hb = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
         defer hb.deinit();
         keyCap(@src(), t, 0, true);
-        words.text(@src(), "Esc: cancel", .{}, .{ .font = font, .gravity_x = 1, .gravity_y = 0.5, .expand = .horizontal, .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.6) } });
+        words.text(@src(), "Esc: cancel", .{}, .{ .font = font, .gravity_x = 1, .gravity_y = 0.5, .expand = .horizontal, .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(chrome.quiet()) } });
     }
     var grid = dvui.box(@src(), .{ .dir = .horizontal }, .{});
     defer grid.deinit();
@@ -10169,7 +10183,7 @@ pub fn richTip(src: std.builtin.SourceLocation, r: dvui.Rect.Physical, name: []c
         tl.deinit();
     }
     if (note) |n| {
-        var tl = dvui.textLayout(@src(), .{}, .{ .background = false, .color_text = .{ .color = fg.opacity(0.62) }, .font = body.larger(-1.5), .padding = .{}, .margin = .{ .y = 6 }, .expand = .horizontal });
+        var tl = dvui.textLayout(@src(), .{}, .{ .background = false, .color_text = .{ .color = fg.opacity(chrome.quiet()) }, .font = body.larger(-1.5), .padding = .{}, .margin = .{ .y = 6 }, .expand = .horizontal });
         tl.addText(n, .{});
         tl.deinit();
     }
@@ -10263,7 +10277,7 @@ pub fn keyIcon(src: std.builtin.SourceLocation, name_part: []const u8, tvg: []co
     const drop = if (ribbon_pane.in_ribbon) ribbon_pane.ribbon_next_drop else null;
     ribbon_pane.ribbon_next_drop = null;
     if (ch.own) o.color_fill = .{ .color = dvui.themeGet().focus.opacity(0.35) };
-    const prev_a = if (ch.faint) dvui.alpha(0.35) else dvui.alpha(1);
+    const prev_a = if (ch.faint) dvui.alpha(chrome.faint()) else dvui.alpha(1);
     if (ribbon_pane.in_ribbon) {
         if (ribbon_pane.ribbonKey(src, name, tvg, o, drop, &wd)) pushButtonEvent(tag, arg);
     } else if (dvui.buttonIcon(src, name, tvg, .{}, .{}, o)) pushButtonEvent(tag, arg);
@@ -10387,9 +10401,9 @@ pub fn constrainMenu() void {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
             defer row.deinit();
             const ink = dvui.themeGet().color(.window, .text);
-            dvui.labelNoFmt(@src(), comptime elements.get(id).label, .{}, .{ .padding = .all(0), .margin = .all(0), .expand = .horizontal, .color_text = if (off) .{ .color = ink.opacity(0.4) } else null });
+            dvui.labelNoFmt(@src(), comptime elements.get(id).label, .{}, .{ .padding = .all(0), .margin = .all(0), .expand = .horizontal, .color_text = if (off) .{ .color = ink.opacity(chrome.faint()) } else null });
             var kb: [24]u8 = undefined;
-            if (keymap.shortcut(&kb, kmode("canvas.constrain-menu"), kact(id), 0)) |sc| dvui.labelNoFmt(@src(), sc, .{}, .{ .padding = .{ .x = 16 }, .margin = .all(0), .color_text = .{ .color = ink.opacity(0.55) } });
+            if (keymap.shortcut(&kb, kmode("canvas.constrain-menu"), kact(id), 0)) |sc| dvui.labelNoFmt(@src(), sc, .{}, .{ .padding = .{ .x = 16 }, .margin = .all(0), .color_text = .{ .color = ink.opacity(chrome.quiet()) } });
         }
         if (bw.clicked()) pushButtonEvent(tag, 0);
         bw.drawFocus();
@@ -12091,7 +12105,7 @@ pub fn propLabelOpts() dvui.Options {
 /// A read-only value: its text where a field's text starts (a field's
 /// margin, border and padding), its row as tall as a field's, no box.
 pub fn propValueOpts() dvui.Options {
-    return .{ .expand = .horizontal, .gravity_y = 0.5, .margin = .{ .x = 5, .y = 5, .h = 5 }, .color_text = .{ .color = colors.chrome_ink.opacity(0.7) } };
+    return .{ .expand = .horizontal, .gravity_y = 0.5, .margin = .{ .x = 5, .y = 5, .h = 5 }, .color_text = .{ .color = colors.chrome_ink.opacity(chrome.quiet()) } };
 }
 
 /// The left-hand name of a property row.
@@ -12695,7 +12709,7 @@ fn extensionProperties(i: usize) void {
     if (x.description.len > 0) {
         var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .margin = .{ .y = 6, .h = 6 } });
         defer tl.deinit();
-        tl.addText(x.description, .{ .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.65) } });
+        tl.addText(x.description, .{ .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(chrome.quiet()) } });
     }
 }
 
@@ -14263,19 +14277,20 @@ fn logTabLabel(r: dvui.Rect) void {
     defer b.deinit();
     const ink = dvui.themeGet().color(.window, .text);
     const small = words.font(.fine);
-    words.text(@src(), "Log", .{}, .{ .gravity_y = 0.5, .padding = .{}, .font = small, .color_text = .{ .color = ink.opacity(0.7) } });
+    words.text(@src(), "Log", .{}, .{ .gravity_y = 0.5, .padding = .{}, .font = small, .color_text = .{ .color = ink.opacity(chrome.quiet()) } });
     if (msg_log.unseen > 0 and !log_pane.drawn()) {
         var buf: [32]u8 = undefined;
         const t = std.fmt.bufPrint(&buf, "{d} new {s}{s}", .{ msg_log.unseen, if (msg_log.unseen_level == .@"error") "error" else "warning", if (msg_log.unseen == 1) "" else "s" }) catch "";
-        dvui.labelNoFmt(@src(), t, .{}, .{ .gravity_y = 0.5, .gravity_x = 1, .padding = .{}, .font = small, .color_text = .{ .color = if (msg_log.unseen_level == .@"error") dvui.Color{ .r = 0xa8, .g = 0x00, .b = 0x1c } else dvui.Color{ .r = 0x8a, .g = 0x36, .b = 0x00 } } });
+        dvui.labelNoFmt(@src(), t, .{}, .{ .gravity_y = 0.5, .gravity_x = 1, .padding = .{}, .font = small, .color_text = .{ .color = levelColour(msg_log.unseen_level) } });
     }
 }
 
 fn levelColour(l: messages.Level) dvui.Color {
+    const c = chrome.scheme(dvui.themeGet().dark);
     return switch (l) {
         .info => words.ink(.quiet),
-        .warning => .{ .r = 0xf2, .g = 0xb1, .b = 0x3a },
-        .@"error" => .{ .r = 0xff, .g = 0x6a, .b = 0x4a },
+        .warning => display.fix(c.warning),
+        .@"error" => display.fix(c.wrong),
     };
 }
 
@@ -14295,7 +14310,7 @@ fn logContent() void {
         defer head.deinit();
         words.text(@src(), "Log", .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.heading) });
         const n = msg_log.entries.items.len;
-        words.label(@src(), "{d} message{s}", .{ n, if (n == 1) "" else "s" }, .{ .gravity_y = 0.5, .color_text = .{ .color = ink.opacity(0.55) } });
+        words.label(@src(), "{d} message{s}", .{ n, if (n == 1) "" else "s" }, .{ .gravity_y = 0.5, .color_text = .{ .color = ink.opacity(chrome.quiet()) } });
         keyButton(@src(), "clear", 0, .{ .gravity_x = 1, .gravity_y = 0.5, .padding = .{ .x = 8, .w = 8, .y = 1, .h = 1 }, .tag = uniqueTag("log.clear") });
     }
     _ = dvui.separator(@src(), .{ .expand = .horizontal });
@@ -14304,7 +14319,7 @@ fn logContent() void {
         var scroll = dvui.scrollArea(@src(), .{ .scroll_info = &log_scroll, .horizontal_bar = .hide }, .{ .expand = .both, .background = false });
         defer scroll.deinit();
         if (msg_log.entries.items.len == 0) {
-            words.text(@src(), "Nothing said yet: messages, warnings and the checks' notices collect here.", .{}, .{ .padding = .{ .x = 10, .y = 6 }, .color_text = .{ .color = ink.opacity(0.55) } });
+            words.text(@src(), "Nothing said yet: messages, warnings and the checks' notices collect here.", .{}, .{ .padding = .{ .x = 10, .y = 6 }, .color_text = .{ .color = ink.opacity(chrome.quiet()) } });
         }
         const mono = words.font(.code_note);
         for (msg_log.entries.items, 0..) |e, i| {
@@ -14313,16 +14328,16 @@ fn logContent() void {
             var tb: [32]u8 = undefined;
             // HH:MM:SS, UTC as the autosave's message has it.
             const ds = (std.time.epoch.EpochSeconds{ .secs = @intCast(@max(0, e.time)) }).getDaySeconds();
-            tl.addText(std.fmt.bufPrint(&tb, "{d:0>2}:{d:0>2}:{d:0>2}  ", .{ ds.getHoursIntoDay(), ds.getMinutesIntoHour(), ds.getSecondsIntoMinute() }) catch "", .{ .font = mono, .color_text = .{ .color = ink.opacity(0.45) } });
+            tl.addText(std.fmt.bufPrint(&tb, "{d:0>2}:{d:0>2}:{d:0>2}  ", .{ ds.getHoursIntoDay(), ds.getMinutesIntoHour(), ds.getSecondsIntoMinute() }) catch "", .{ .font = mono, .color_text = .{ .color = ink.opacity(chrome.quiet()) } });
             if (e.level != .info) tl.addText(i18n.text(if (e.level == .warning) "Warning  " else "Error  "), .{ .color_text = .{ .color = levelColour(e.level) } });
             tl.addText(e.text, .{ .color_text = .{ .color = if (e.level == .info) ink.opacity(0.85) else ink } });
             if (e.count > 1) {
                 var nb: [16]u8 = undefined;
-                tl.addText(std.fmt.bufPrint(&nb, "  ×{d}", .{e.count}) catch "", .{ .color_text = .{ .color = ink.opacity(0.5) } });
+                tl.addText(std.fmt.bufPrint(&nb, "  ×{d}", .{e.count}) catch "", .{ .color_text = .{ .color = ink.opacity(chrome.quiet()) } });
             }
             // A problem still there: a right-click offers its fixes.
             if (e.problem != 0 and problemByKey(e.problem) != null) {
-                tl.addText(i18n.text("  · right-click to fix"), .{ .color_text = .{ .color = ink.opacity(0.45) } });
+                tl.addText(i18n.text("  · right-click to fix"), .{ .color_text = .{ .color = ink.opacity(chrome.quiet()) } });
                 const r = tl.data().borderRectScale().r;
                 for (dvui.events()) |*ev| {
                     if (ev.evt != .mouse or ev.handled) continue;
@@ -15366,7 +15381,7 @@ fn useCaseGuide() void {
         dvui.labelNoFmt(@src(), i18n.text("Next steps"), .{}, .{ .font = words.font(.fine), .padding = .{}, .color_text = .{ .color = colors.accent } });
         dvui.labelNoFmt(@src(), i18n.text(uc.title), .{}, .{ .font = words.font(.card), .padding = .{} });
         col.deinit();
-        if (dvui.button(@src(), "\u{00d7}", .{}, .{ .gravity_y = 0, .padding = .{ .x = 7, .w = 7, .y = 1, .h = 3 }, .corners = .all(6), .background = false, .border = .{}, .color_text = .{ .color = ink.opacity(0.6) } })) guide = null;
+        if (dvui.button(@src(), "\u{00d7}", .{}, .{ .gravity_y = 0, .padding = .{ .x = 7, .w = 7, .y = 1, .h = 3 }, .corners = .all(6), .background = false, .border = .{}, .color_text = .{ .color = ink.opacity(chrome.quiet()) } })) guide = null;
     }
     for (uc.steps, 0..) |s, i| {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .id_extra = i, .expand = .horizontal, .margin = .{ .y = 3 } });
@@ -15374,8 +15389,8 @@ fn useCaseGuide() void {
         _ = dvui.checkbox(@src(), &guide_done[i], null, .{ .gravity_y = 0, .padding = .{ .x = 0, .w = 4, .y = 2 } });
         var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .padding = .{ .y = 1 } });
         var nb: [8]u8 = undefined;
-        tl.addText(std.fmt.bufPrint(&nb, "{d}. ", .{i + 1}) catch "", .{ .font = words.font(.note), .color_text = .{ .color = ink.opacity(0.55) } });
-        tl.addText(i18n.text(s), .{ .font = words.font(.note), .color_text = .{ .color = ink.opacity(if (guide_done[i]) 0.45 else 0.95) } });
+        tl.addText(std.fmt.bufPrint(&nb, "{d}. ", .{i + 1}) catch "", .{ .font = words.font(.note), .color_text = .{ .color = ink.opacity(chrome.quiet()) } });
+        tl.addText(i18n.text(s), .{ .font = words.font(.note), .color_text = .{ .color = ink.opacity(if (guide_done[i]) chrome.quiet() else 0.95) } });
         tl.deinit();
     }
 }
@@ -16001,9 +16016,9 @@ fn guidePane(h: f32) void {
         var col = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal });
         dvui.labelNoFmt(@src(), i18n.text("Guide"), .{}, .{ .font = words.font(.fine), .padding = .{}, .color_text = .{ .color = colors.accent } });
         dvui.labelNoFmt(@src(), i18n.text(g.title), .{}, .{ .font = dvui.Font.theme(.heading), .padding = .{} });
-        dvui.labelNoFmt(@src(), i18n.text(g.project), .{}, .{ .font = words.font(.small), .padding = .{}, .color_text = .{ .color = ink.opacity(0.6) } });
+        dvui.labelNoFmt(@src(), i18n.text(g.project), .{}, .{ .font = words.font(.small), .padding = .{}, .color_text = .{ .color = ink.opacity(chrome.quiet()) } });
         col.deinit();
-        if (dvui.button(@src(), "\u{00d7}", .{}, .{ .tag = "guide.close", .gravity_y = 0, .padding = .{ .x = 7, .w = 7, .y = 1, .h = 3 }, .corners = .all(6), .background = false, .border = .{}, .color_text = .{ .color = ink.opacity(0.6) } }) or pressedByScript("guide.close")) guide_open = false;
+        if (dvui.button(@src(), "\u{00d7}", .{}, .{ .tag = "guide.close", .gravity_y = 0, .padding = .{ .x = 7, .w = 7, .y = 1, .h = 3 }, .corners = .all(6), .background = false, .border = .{}, .color_text = .{ .color = ink.opacity(chrome.quiet()) } }) or pressedByScript("guide.close")) guide_open = false;
     }
     // Guided motions on or off (plan 13).
     if (dvui.checkbox(@src(), &guide_motions, i18n.text("Guided motions"), .{ .tag = "guide.motions", .margin = .{ .x = 14, .h = 4 }, .font = words.font(.small) }) or pressedByScript("guide.motions")) {
@@ -16051,12 +16066,12 @@ fn guidePane(h: f32) void {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
             defer row.deinit();
             var nb: [8]u8 = undefined;
-            dvui.labelNoFmt(@src(), std.fmt.bufPrint(&nb, "{d}", .{ci + 1}) catch "", .{}, .{ .font = dvui.Font.theme(.heading), .padding = .{ .w = 10 }, .color_text = .{ .color = if (done == c.steps.len) colors.accent else ink.opacity(0.45) } });
+            dvui.labelNoFmt(@src(), std.fmt.bufPrint(&nb, "{d}", .{ci + 1}) catch "", .{}, .{ .font = dvui.Font.theme(.heading), .padding = .{ .w = 10 }, .color_text = .{ .color = if (done == c.steps.len) colors.accent else ink.opacity(chrome.quiet()) } });
             var col = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal });
             dvui.labelNoFmt(@src(), i18n.text(c.title), .{}, .{ .font = words.font(.group), .padding = .{} });
             var pb: [48]u8 = undefined;
             const prog = if (known) std.fmt.bufPrint(&pb, "{d} of {d} done", .{ done, c.steps.len }) catch "" else if (guidePartOpen(ci) != null) std.fmt.bufPrint(&pb, "{d} of {d} ticked; open it to see the rest", .{ done, c.steps.len }) catch "" else "not started";
-            dvui.labelNoFmt(@src(), prog, .{}, .{ .font = words.font(.fine), .padding = .{}, .color_text = .{ .color = ink.opacity(0.55) } });
+            dvui.labelNoFmt(@src(), prog, .{}, .{ .font = words.font(.fine), .padding = .{}, .color_text = .{ .color = ink.opacity(chrome.quiet()) } });
             col.deinit();
         }
         const clicked = bw.clicked() or pressedByScript(ctag);
@@ -16066,7 +16081,7 @@ fn guidePane(h: f32) void {
         if (!open) continue;
         // The chapter open: its line, then its steps or a way into it.
         var tl = dvui.textLayout(@src(), .{}, .{ .id_extra = ci, .expand = .horizontal, .background = false, .padding = .{ .x = 4, .y = 4, .h = 4 } });
-        tl.addText(i18n.text(c.line), .{ .font = words.font(.note), .color_text = .{ .color = ink.opacity(0.75) } });
+        tl.addText(i18n.text(c.line), .{ .font = words.font(.note), .color_text = .{ .color = ink.opacity(chrome.quiet()) } });
         tl.deinit();
         if (!here) {
             const exists = guidePartOpen(ci) != null;
@@ -16087,7 +16102,7 @@ fn guidePane(h: f32) void {
             if (!on) all_done = false;
             if (seen != null) {
                 // Ticked by the document: shown, not clickable.
-                dvui.labelNoFmt(@src(), if (on) "\u{2713}" else "\u{25cb}", .{}, .{ .tag = stag, .gravity_y = 0, .min_size_content = .{ .w = 18 }, .padding = .{ .x = 2, .w = 4, .y = 1 }, .color_text = .{ .color = if (on) colors.accent else ink.opacity(0.45) } });
+                dvui.labelNoFmt(@src(), if (on) "\u{2713}" else "\u{25cb}", .{}, .{ .tag = stag, .gravity_y = 0, .min_size_content = .{ .w = 18 }, .padding = .{ .x = 2, .w = 4, .y = 1 }, .color_text = .{ .color = if (on) colors.accent else ink.opacity(chrome.quiet()) } });
             } else if (dvui.checkbox(@src(), &on, null, .{ .tag = stag, .gravity_y = 0, .padding = .{ .x = 0, .w = 4, .y = 2 } }) or pressedByScript(stag)) {
                 if (project_open) {
                     setGuideTicked(key, !guideTicked(key));
@@ -16097,13 +16112,13 @@ fn guidePane(h: f32) void {
             defer col.deinit();
             var st = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .padding = .{ .y = 1 } });
             var nb: [8]u8 = undefined;
-            st.addText(std.fmt.bufPrint(&nb, "{d}. ", .{si + 1}) catch "", .{ .font = words.font(.note), .color_text = .{ .color = ink.opacity(0.55) } });
-            st.addText(guideText(ar, i18n.text(s.text)), .{ .font = words.font(.note), .color_text = .{ .color = ink.opacity(if (on) 0.5 else 0.95) } });
+            st.addText(std.fmt.bufPrint(&nb, "{d}. ", .{si + 1}) catch "", .{ .font = words.font(.note), .color_text = .{ .color = ink.opacity(chrome.quiet()) } });
+            st.addText(guideText(ar, i18n.text(s.text)), .{ .font = words.font(.note), .color_text = .{ .color = ink.opacity(if (on) chrome.quiet() else 0.95) } });
             st.deinit();
             // The motion to make now, underlined in the accent.
             if (beat_now) |bn| if (bn.ci == ci and bn.si == si) if (currentBeat(s)) |bi| {
                 var bl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .padding = .{ .y = 1 } });
-                bl.addText(words.fmt("{d} of {d}  ", .{ bi + 1, s.beats.len }), .{ .font = words.font(.small), .color_text = .{ .color = ink.opacity(0.55) } });
+                bl.addText(words.fmt("{d} of {d}  ", .{ bi + 1, s.beats.len }), .{ .font = words.font(.small), .color_text = .{ .color = ink.opacity(chrome.quiet()) } });
                 bl.addText(guideText(ar, i18n.text(s.beats[bi].say)), .{ .font = words.font(.note), .color_text = .{ .color = colors.accent } });
                 bl.deinit();
                 const lr = bl.data().contentRectScale().r;

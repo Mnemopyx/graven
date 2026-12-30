@@ -1,5 +1,6 @@
 const std = @import("std");
 const dvui = @import("dvui");
+const chrome = @import("../chrome.zig");
 const layout = @import("graven_layout");
 const icons = @import("../icons.zig");
 const accepted = @import("../fields.zig");
@@ -548,7 +549,7 @@ pub fn constraintProperties() void {
             return;
         }
     }
-    if (!any) words.text(@src(), "None. Constrain (in the tools) picks a feature, then another.", .{}, .{ .font = words.font(.small), .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.65) } });
+    if (!any) words.text(@src(), "None. Constrain (in the tools) picks a feature, then another.", .{}, .{ .font = words.font(.small), .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(chrome.quiet()) } });
     for (canvas_select.constraintIssues()) |i| {
         for (m.constraints.items) |c| if (c.id == i.constraint and c.names(id)) {
             app.propText("Issue", "{s}", .{switch (i.kind) {

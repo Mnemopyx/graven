@@ -2,6 +2,7 @@ const std = @import("std");
 const pointer_menu = @import("pointer_menu.zig");
 const dvui = @import("dvui");
 const fitted = @import("fitted.zig");
+const chrome = @import("chrome.zig");
 const redraw = @import("redraw.zig");
 const layout = @import("graven_layout");
 const inspector = @import("inspector.zig");
@@ -45,7 +46,7 @@ pub fn browserModes() void {
             .id_extra = i,
             .tag = if (insp) "tree.mode-inspector" else "tree.mode-document",
             .padding = .{ .x = 8, .w = 8, .y = 2, .h = 3 },
-            .color_text = .{ .color = if (on) ink else ink.opacity(0.55) },
+            .color_text = .{ .color = if (on) ink else ink.opacity(chrome.quiet()) },
             .font = if (on) dvui.Font.theme(.heading) else dvui.Font.theme(.body),
         })) inspector.open = insp;
     }
@@ -175,7 +176,7 @@ fn groupToggle() void {
         .tag = "tree.group-by-type",
         .gravity_y = 0.5,
         .padding = .{ .x = 8, .w = 4, .y = 2, .h = 3 },
-        .color_text = .{ .color = if (group_by_type) ink else ink.opacity(0.55) },
+        .color_text = .{ .color = if (group_by_type) ink else ink.opacity(chrome.quiet()) },
         .font = if (group_by_type) dvui.Font.theme(.heading) else dvui.Font.theme(.body),
     }) or app.pressedByScript("tree.group-by-type")) group_by_type = !group_by_type;
 }
@@ -746,7 +747,7 @@ fn treeNodeSalted(ctx: app.Context, text: []const u8, depth: usize, has_children
         .data_out = &label_wd,
         .tag = node_tag,
         // While filtering, the rows shown only for what is inside them dimmed.
-        .color_text = if (flagged) .{ .color = app.colors.overflow } else if (filtering and !matches) .{ .color = dvui.themeGet().color(.control, .text).opacity(0.55) } else null,
+        .color_text = if (flagged) .{ .color = app.colors.overflow } else if (filtering and !matches) .{ .color = dvui.themeGet().color(.control, .text).opacity(chrome.quiet()) } else null,
         .padding = treerow.name_padding,
         .gravity_y = 0.5,
         .font = app.styled(if (depth == 0) .theme(.heading) else .theme(.body), default),

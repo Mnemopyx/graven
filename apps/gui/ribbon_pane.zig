@@ -2,6 +2,7 @@ const std = @import("std");
 const verbs = @import("verbs.zig");
 const title_bar = @import("title_bar.zig");
 const dvui = @import("dvui");
+const chrome = @import("chrome.zig");
 const redraw = @import("redraw.zig");
 const layout = @import("graven_layout");
 const ghost_pane = @import("ghost.zig");
@@ -192,6 +193,10 @@ pub fn keyFade(r: dvui.Rect.Physical, text: []const u8) void {
     // on the accent's tint in its ink.
     const s = dvui.windowNaturalScale();
     const held = dvui.currentWindow().modifiers.alt();
+    // The title bar's smaller keys have no room for it: it covered half the
+    // icon (Mnemopyx, 2026-12-30). Shown while Alt is held; the tooltip
+    // says it always.
+    if (pitch_override != null and !held) return;
     var font = dvui.Font.theme(.body).withSize(9 * ribbonScale()).withWeight(.bold);
     var ascent: f32 = 0;
     var size = font.textSizeEx(text, .{ .ascent_out = &ascent });
@@ -206,7 +211,10 @@ pub fn keyFade(r: dvui.Rect.Physical, text: []const u8) void {
     const x = r.x + r.w - size.w * s - pad;
     const y = r.y + r.h - (ribbonKeyMargin() + ascent) * s;
     // A chip under it, so it reads over the icon's corner.
-    const chip: dvui.Rect.Physical = .{ .x = x - pad / 2, .y = y - pad / 2, .w = size.w * s + pad, .h = ascent * s + pad };
+    // No taller than its capitals: the icon behind keeps the rest.
+    const caps = 0.74 * font.size * s;
+    const foot = y + ascent * s;
+    const chip: dvui.Rect.Physical = .{ .x = x - pad / 2, .y = foot - caps - pad / 2, .w = size.w * s + pad, .h = caps + pad };
     chip.fill(.all(2 * s), .{ .color = .{ .color = if (held) app.colors.accent_tint else dvui.themeGet().color(.window, .fill).opacity(0.85) } });
     dvui.renderText(.{ .font = font, .text = text, .rs = .{ .r = r, .s = s }, .p = .{ .x = x, .y = y }, .color = if (held) app.colors.accent else app.colors.chrome_muted }) catch {};
 }
@@ -1085,7 +1093,7 @@ pub fn keyBadge(r: dvui.Rect.Physical, text: []const u8) void {
     defer dvui.clipSet(prev_clip);
     const ink = dvui.themeGet().color(.window, .text);
     box.fill(.all(2 * s), .{ .color = .{ .color = if (held) ghost_pane.oklch(0.28, 0.08, ghost_pane.pane_hue, 1) else app.colors.titlebar.lighten(-6) } });
-    dvui.renderText(.{ .font = font, .text = text, .rs = .{ .r = box, .s = s }, .p = .{ .x = box.x + pad, .y = box.y }, .color = if (held) dvui.Color.white else ink.opacity(0.6) }) catch {};
+    dvui.renderText(.{ .font = font, .text = text, .rs = .{ .r = box, .s = s }, .p = .{ .x = box.x + pad, .y = box.y }, .color = if (held) dvui.Color.white else ink.opacity(chrome.quiet()) }) catch {};
 }
 
 /// The ribbon: under the menu bar, the window's width, the active view's

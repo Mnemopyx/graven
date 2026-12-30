@@ -13,6 +13,7 @@
 
 const std = @import("std");
 const dvui = @import("dvui");
+const chrome = @import("chrome.zig");
 const app = @import("main.zig");
 const doc = @import("doc.zig");
 const keymap = @import("keymap.zig");
@@ -160,7 +161,7 @@ fn actionRows(fm: *dvui.FloatingMenuWidget, rows: []const EditRow, ink: dvui.Col
 /// A row: its label, its key at the right; faint when it cannot act.
 /// Whether it was chosen.
 fn row(tag_id: []const u8, label: []const u8, key: ?[]const u8, can: bool, on: ?bool, arg: i32, ink: dvui.Color) bool {
-    const prev_a = dvui.alpha(if (can) 1 else 0.4);
+    const prev_a = dvui.alpha(if (can) 1 else chrome.faint());
     defer dvui.alphaSet(prev_a);
     var mi = dvui.menuItem(@src(), .{}, .{ .expand = .horizontal, .id_extra = title_bar.nameId(tag_id, arg), .tag = app.uniqueTag(tag_id) });
     defer mi.deinit();
@@ -171,7 +172,7 @@ fn row(tag_id: []const u8, label: []const u8, key: ?[]const u8, can: bool, on: ?
     // A switch: a check while it is on, room for one while off.
     if (on) |o| dvui.labelNoFmt(@src(), if (o) "\u{2713}" else "", .{}, base.override(.{ .min_size_content = .{ .w = 18 } }));
     dvui.labelNoFmt(@src(), label, .{}, base.override(.{ .expand = .horizontal }));
-    if (key) |k| dvui.labelNoFmt(@src(), k, .{}, mi.style().strip().override(.{ .padding = .{ .x = 28, .y = 0, .w = 0, .h = 0 }, .color_text = .{ .color = ink.opacity(0.55) } }));
+    if (key) |k| dvui.labelNoFmt(@src(), k, .{}, mi.style().strip().override(.{ .padding = .{ .x = 28, .y = 0, .w = 0, .h = 0 }, .color_text = .{ .color = ink.opacity(chrome.quiet()) } }));
     return chosen and can;
 }
 

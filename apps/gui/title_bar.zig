@@ -2,6 +2,7 @@ const std = @import("std");
 const redraw = @import("redraw.zig");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
+const chrome = @import("chrome.zig");
 const desktop = @import("desktop.zig");
 const fontwin = @import("fontwin.zig");
 const inspector = @import("inspector.zig");
@@ -59,7 +60,7 @@ pub fn drawFrameTime(ms: f64) void {
     const font = dvui.Font.theme(.body);
     const size = font.textSize(text).scale(slot.s, dvui.Size.Physical);
     const at: dvui.Point.Physical = .{ .x = slot.r.x + slot.r.w - size.w, .y = slot.r.y + (slot.r.h - size.h) / 2 };
-    dvui.renderText(.{ .font = font, .text = text, .rs = slot, .p = at, .color = app.colors.chrome_ink.opacity(0.6) }) catch {};
+    dvui.renderText(.{ .font = font, .text = text, .rs = slot, .p = at, .color = app.colors.chrome_ink.opacity(chrome.quiet()) }) catch {};
 }
 
 const title_height = 34;
@@ -311,10 +312,10 @@ fn menuAction(comptime label_id: []const u8, mark: ?bool, comptime mode_name: []
     defer row.deinit();
     const ink = dvui.themeGet().color(.window, .text);
     const base = mi.style().strip().override(.{ .label = .{ .for_id = mi.data().id } });
-    dvui.labelNoFmt(@src(), label, .{}, base.override(.{ .expand = .horizontal, .color_text = if (faint) .{ .color = ink.opacity(0.4) } else null }));
+    dvui.labelNoFmt(@src(), label, .{}, base.override(.{ .expand = .horizontal, .color_text = if (faint) .{ .color = ink.opacity(chrome.faint()) } else null }));
     var kb: [48]u8 = undefined;
     if (keymap.shortcut(&kb, kmode(mode_name), a, arg)) |sc| {
-        dvui.labelNoFmt(@src(), sc, .{}, mi.style().strip().override(.{ .padding = .{ .x = 28, .y = 0, .w = 0, .h = 0 }, .color_text = .{ .color = ink.opacity(0.55) } }));
+        dvui.labelNoFmt(@src(), sc, .{}, mi.style().strip().override(.{ .padding = .{ .x = 28, .y = 0, .w = 0, .h = 0 }, .color_text = .{ .color = ink.opacity(chrome.quiet()) } }));
     }
     if (chosen) _ = app.runAction(.{ .action = a, .arg = arg });
     return chosen;

@@ -24,6 +24,7 @@
 
 const std = @import("std");
 const dvui = @import("dvui");
+const chrome = @import("chrome.zig");
 const core = @import("graven_core");
 const ui = @import("graven_ui");
 const app = @import("main.zig");
@@ -396,7 +397,7 @@ fn drawKey(tile: *const ui.Tile, r: *const Resolved, st: State, first: ?keymap.F
     const last = if (std.mem.lastIndexOfScalar(u8, id, '.')) |i| id[i + 1 ..] else id;
     const own_icon: ?icons.GIcon = if (k < r.variant_icons.len) r.variant_icons[k] orelse r.icon else r.icon;
     const tvg = st.icon orelse (if (own_icon) |g| icons.gravenAny(g) else null) orelse r.entypo orelse dvui.entypo.squared_plus;
-    const prev_a = dvui.alpha(if (st.applies) 1 else 0.4);
+    const prev_a = dvui.alpha(if (st.applies) 1 else chrome.faint());
     defer dvui.alphaSet(prev_a);
     // A panel's key: tinted with its panel's colour while it is open.
     const panel_open = r.panel != null and ribbon_pane.drop_open == r.panel;

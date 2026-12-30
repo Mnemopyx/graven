@@ -5,6 +5,7 @@ const title_bar = @import("../title_bar.zig");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const fitted = @import("../fitted.zig");
+const chrome = @import("../chrome.zig");
 const layout = @import("graven_layout");
 const refId = layout.model.refId;
 const ghost_pane = @import("../ghost.zig");
@@ -258,7 +259,7 @@ fn contextMenu(v: u8) void {
         const a = kact(it.action);
         var kb: [48]u8 = undefined;
         if (keymap.shortcut(&kb, kmode("sheet"), a, it.arg)) |sc| {
-            dvui.labelNoFmt(@src(), sc, .{}, mi.style().strip().override(.{ .padding = .{ .x = 28, .y = 0, .w = 0, .h = 0 }, .color_text = .{ .color = ink.opacity(0.55) } }));
+            dvui.labelNoFmt(@src(), sc, .{}, mi.style().strip().override(.{ .padding = .{ .x = 28, .y = 0, .w = 0, .h = 0 }, .color_text = .{ .color = ink.opacity(chrome.quiet()) } }));
         }
         if (chosen) {
             _ = runSheet(.{ .action = a, .arg = it.arg });
@@ -1021,7 +1022,7 @@ pub fn sheetView(v: u8) void {
         const head_fill = app.colors.titlebar;
         const lit_fill = head_fill.lerp(focus, 0.3);
         // Light guides; those of the selection in the ink.
-        const ink = app.colors.chrome_muted.opacity(0.7);
+        const ink = app.colors.chrome_muted;
         const lit_ink = dvui.themeGet().color(.window, .text);
         const top: dvui.Rect.Physical = .{ .x = rs.r.x, .y = rs.r.y, .w = rs.r.w, .h = head_h * s };
         top.fill(.{}, .{ .color = .{ .color = head_fill } });
@@ -1178,7 +1179,7 @@ fn hasMath(text: []const u8) bool {
 
 /// Whether `text` holds a markup command: a backslash and a letter.
 fn hasCommand(text: []const u8) bool {
-    for (text[0 .. text.len -| 1], 0..) |ch, i| if (ch == '\\' and std.ascii.isAlphabetic(text[i + 1])) return true;
+    for (text[0..text.len -| 1], 0..) |ch, i| if (ch == '\\' and std.ascii.isAlphabetic(text[i + 1])) return true;
     return false;
 }
 

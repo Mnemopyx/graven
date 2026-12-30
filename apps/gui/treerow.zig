@@ -6,6 +6,7 @@
 //! look, so both draw their rows from here and cannot drift apart.
 
 const dvui = @import("dvui");
+const chrome = @import("chrome.zig");
 
 /// Each level's indent, logical pixels.
 pub const indent: f32 = 14;
@@ -43,14 +44,14 @@ pub const name_padding: dvui.Rect = .{ .x = 6, .w = 6, .y = 2, .h = 2 };
 pub fn kind(text: []const u8) void {
     if (text.len == 0) return;
     const ink = dvui.themeGet().color(.control, .text);
-    dvui.labelNoFmt(@src(), text, .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.mono), .color_text = .{ .color = ink.opacity(0.5) }, .padding = .{ .x = 4, .w = 4 } });
+    dvui.labelNoFmt(@src(), text, .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.mono), .color_text = .{ .color = ink.opacity(chrome.quiet()) }, .padding = .{ .x = 4, .w = 4 } });
 }
 
 /// The row's figure (a count, a size), muted, at the right.
 pub fn figure(text: []const u8) void {
     if (text.len == 0) return;
     const ink = dvui.themeGet().color(.control, .text);
-    dvui.labelNoFmt(@src(), text, .{}, .{ .gravity_x = 1, .gravity_y = 0.5, .font = dvui.Font.theme(.mono), .color_text = .{ .color = ink.opacity(0.45) }, .padding = .{ .x = 4, .w = 6 } });
+    dvui.labelNoFmt(@src(), text, .{}, .{ .gravity_x = 1, .gravity_y = 0.5, .font = dvui.Font.theme(.mono), .color_text = .{ .color = ink.opacity(chrome.quiet()) }, .padding = .{ .x = 4, .w = 6 } });
 }
 
 /// The chosen row's bar, at the left of its name (`name`: the name's

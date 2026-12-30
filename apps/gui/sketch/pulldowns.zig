@@ -13,6 +13,7 @@
 const std = @import("std");
 const dvui = @import("dvui");
 const fitted = @import("../fitted.zig");
+const chrome = @import("../chrome.zig");
 const redraw = @import("../redraw.zig");
 const app = @import("../main.zig");
 const icons = @import("../icons.zig");
@@ -264,7 +265,7 @@ fn drawItem(it: Item, i: usize) void {
     defer cell.deinit();
     const id = it.id();
     const allowed = it != .tool or sketch_tools.skToolAllowed(it.tool);
-    const prev_a = dvui.alpha(if (allowed) 1 else 0.4);
+    const prev_a = dvui.alpha(if (allowed) 1 else chrome.faint());
     defer dvui.alphaSet(prev_a);
     const on = switch (it) {
         .tool => |t| sketch_tools.skAsDrawnOn(t) orelse (sketch_tools.sk_tool == t),

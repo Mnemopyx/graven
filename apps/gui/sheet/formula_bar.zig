@@ -1,6 +1,7 @@
 const std = @import("std");
 const dvui = @import("dvui");
 const fitted = @import("../fitted.zig");
+const chrome = @import("../chrome.zig");
 const layout = @import("graven_layout");
 const app = @import("../main.zig");
 const tabs = @import("../tabs.zig");
@@ -54,7 +55,7 @@ pub fn formulaBar(id: layout.model.ObjectId, sh: *const layout.model.LegendSheet
             } else app.tell("Type a cell's address: a column's letters and a row's number (C7). ");
         }
     }
-    dvui.labelNoFmt(@src(), "fx", .{}, .{ .font = cell_font.withWeight(.bold), .gravity_y = 0.5, .padding = .{ .x = 8, .w = 8 }, .color_text = .{ .color = app.colors.ink.opacity(0.5) } });
+    dvui.labelNoFmt(@src(), "fx", .{}, .{ .font = cell_font.withWeight(.bold), .gravity_y = 0.5, .padding = .{ .x = 8, .w = 8 }, .color_text = .{ .color = app.colors.chrome_ink.opacity(chrome.quiet()) } });
     const shown = if (entry.now()) |e| e.text() else edit.selText(sh);
     var te = fitted.entry(@src(), .{}, .{ .expand = .horizontal, .font = cell_font, .id_extra = v });
     defer te.deinit();
