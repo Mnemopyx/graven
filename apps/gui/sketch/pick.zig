@@ -9,6 +9,7 @@ const i18n = @import("../i18n.zig");
 const camera3d = @import("../view3d/camera3d.zig");
 const style_props = @import("../style_props.zig");
 const doc = @import("../doc.zig");
+const curves = @import("../curves.zig");
 const geom = layout.geom;
 const Boundary = geom.path.Path;
 const Parent = layout.model.Parent;
@@ -85,10 +86,11 @@ fn skNearestDrawn(s: *const skl.Sketch, g: skl.Geometry, q: geom.Point) ?geom.Po
     var best: ?geom.Point = null;
     var bd = std.math.inf(f64);
     for (segs.items) |seg| {
-        var pts: std.ArrayList(geom.Point) = .empty;
-        pts.append(a, seg.start()) catch return null;
-        app.flatten(a, &pts, seg, 0.1 / doc.state.view.ppm) catch return null;
-        for (pts.items[0 .. pts.items.len - 1], pts.items[1..]) |p0, p1| {
+        const tol = curves.at(doc.state.view.ppm);
+        // (Refined near `q` only: what is far from it is not nearest.)
+        const near = 1e4 * tol;
+        const pts = curves.run(a, &.{seg}, .{ .tol = tol, .box = .{ .x0 = q.x - near, .y0 = q.y - near, .x1 = q.x + near, .y1 = q.y + near } }) catch return null;
+        for (pts[0 .. pts.len - 1], pts[1..]) |p0, p1| {
             const vx = p1.x - p0.x;
             const vy = p1.y - p0.y;
             const l2 = vx * vx + vy * vy;
@@ -162,7 +164,7 @@ pub fn skNearestOn(s: *const skl.Sketch, g: skl.Geometry, gi: skl.GeomId, q: geo
 /// Only what is drawn is hit: nothing of a kind `hidden` hides.
 pub fn skFindHits(s: *const skl.Sketch, q: geom.Point, radius: f64, hidden: Tags) void {
     sk_nhits = 0;
-    var curves: [24]SkHit = undefined;
+    var on_curve: [24]SkHit = undefined;
     var ncurves: usize = 0;
     var pdist: [24]f64 = undefined;
     var cdist: [24]f64 = undefined;
@@ -191,21 +193,21 @@ pub fn skFindHits(s: *const skl.Sketch, q: geom.Point, radius: f64, hidden: Tags
         }
         if (skNearestOn(s, g, @intCast(gi), q)) |p| {
             const d0 = skDist(p, q);
-            if (d0 > radius or ncurves >= curves.len) continue;
-            // The sketch's axes after its own curves (an edge's middle is
+            if (d0 > radius or ncurves >= on_curve.len) continue;
+            // The sketch's axes after its own on_curve (an edge's middle is
             // often on one).
             const d = if (g.reference) d0 + radius else d0;
             var k = ncurves;
             while (k > 0 and cdist[k - 1] > d) : (k -= 1) {
-                curves[k] = curves[k - 1];
+                on_curve[k] = on_curve[k - 1];
                 cdist[k] = cdist[k - 1];
             }
-            curves[k] = .{ .pick = .{ .curve = @intCast(gi) }, .at = p };
+            on_curve[k] = .{ .pick = .{ .curve = @intCast(gi) }, .at = p };
             cdist[k] = d;
             ncurves += 1;
         }
     }
-    // Where curves cross (no point there yet), among the points: a
+    // Where on_curve cross (no point there yet), among the points: a
     // constraint's target, made a point when one names it.
     var xs: [8]skl.pieces.Crossing = undefined;
     for (xs[0..skl.pieces.crossingsNear(s, q, radius, &xs)]) |x| {
@@ -225,7 +227,7 @@ pub fn skFindHits(s: *const skl.Sketch, q: geom.Point, radius: f64, hidden: Tags
         sk_nhits += 1;
     }
     // Dimensions, by their value or their line (after points, before
-    // curves): pressed and dragged, they are placed.
+    // on_curve): pressed and dragged, they are placed.
     const px = dvui.windowNaturalScale();
     for (s.constraints.items, 0..) |c, ci| {
         if (sk_nhits >= sk_hits.len) break;
@@ -248,7 +250,7 @@ pub fn skFindHits(s: *const skl.Sketch, q: geom.Point, radius: f64, hidden: Tags
     }
     // Constraint marks (a coincidence's ring; the sigils and the values in
     // their rows, where `sigils.zig` puts them), as drawn:
-    // one under the pointer before the curves; one only near it after
+    // one under the pointer before the on_curve; one only near it after
     // them (a mark sits beside its curve, which a click there means).
     var near_marks: [8]SkHit = undefined;
     var nnear: usize = 0;
@@ -262,7 +264,7 @@ pub fn skFindHits(s: *const skl.Sketch, q: geom.Point, radius: f64, hidden: Tags
         skMarkHit(.{ .at = g.at, .hw = g.hw + more, .hh = g.hh + more }, .{ .constraint = g.c }, q, radius, &near_marks, &nnear);
     }
     // A divided path's marks (after points and dimensions, before
-    // curves): a click on one chooses the path's marks; Tab locks on.
+    // on_curve): a click on one chooses the path's marks; Tab locks on.
     if (hidden.showsTag(.constraints)) {
         const ar = dvui.currentWindow().arena();
         for (s.wires.items, 0..) |w, wi| {
@@ -275,7 +277,7 @@ pub fn skFindHits(s: *const skl.Sketch, q: geom.Point, radius: f64, hidden: Tags
             }
         }
     }
-    for (curves[0..ncurves]) |c| {
+    for (on_curve[0..ncurves]) |c| {
         if (sk_nhits >= sk_hits.len) break;
         sk_hits[sk_nhits] = c;
         sk_nhits += 1;

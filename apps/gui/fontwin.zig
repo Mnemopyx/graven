@@ -16,6 +16,7 @@ const glyphic = @import("graven_glyphic");
 const display = @import("display.zig");
 const keymap = @import("keymap.zig");
 const dvui = @import("dvui");
+const curves = @import("curves.zig");
 const fitted = @import("fitted.zig");
 const redraw = @import("redraw.zig");
 const menus = @import("menus.zig");
@@ -571,7 +572,7 @@ fn styleIcon(id: usize, rec: ?usize, name: []const u8, visible: bool) void {
     const cap: f32 = icon_cap * rs.s;
     const cx = rs.r.x + rs.r.w / 2;
     const place: Place = .{ .x = cx - @as(f32, @floatCast((g.x0 + g.x1) / 2)) * cap, .baseline = rs.r.y + rs.r.h * 0.78, .cap = cap };
-    fillGlyphs(dvui.currentWindow().arena(), g.lines, place, compare_colors[0], 0.4 / @as(f64, cap));
+    fillGlyphs(dvui.currentWindow().arena(), g.lines, place, compare_colors[0], curves.at(cap));
 }
 
 /// A weight box: the weight's number (VF for a variable font); a click
@@ -1269,44 +1270,12 @@ fn sampleLines(a: Allocator, i: usize, tol: f64) ?struct { glyphs: []const []con
     for (outlines, glyphs) |o, *g| {
         const polys = a.alloc([]const geom.Point, o.wires.len) catch return null;
         for (o.wires, polys) |c, *poly| {
-            var pts: std.ArrayList(geom.Point) = .empty;
-            for (c.segments) |s| flatten(a, &pts, s, tol) catch return null;
-            poly.* = pts.items;
-            for (pts.items) |p| width = @max(width, p.x);
+            poly.* = curves.ring(a, c.segments, .{ .tol = tol }) catch return null;
+            for (poly.*) |p| width = @max(width, p.x);
         }
         g.* = polys;
     }
     return .{ .glyphs = glyphs, .width = width };
-}
-
-/// Appends a segment's points after its start, within `tol`.
-fn flatten(a: Allocator, pts: *std.ArrayList(geom.Point), s: geom.Segment, tol: f64) !void {
-    switch (s) {
-        .line => |p| try pts.append(a, p[1]),
-        .arc => |ar| {
-            const n = @max(2, ar.steps(tol));
-            for (1..n + 1) |k| try pts.append(a, ar.at(@as(f64, @floatFromInt(k)) / @as(f64, @floatFromInt(n))));
-        },
-        .conic => |c| {
-            for (1..33) |k| try pts.append(a, c.at(@as(f64, @floatFromInt(k)) / 32));
-        },
-        inline .quad, .cubic => |p| {
-            var len: f64 = 0;
-            for (1..p.len) |k| len += @sqrt((p[k].x - p[k - 1].x) * (p[k].x - p[k - 1].x) + (p[k].y - p[k - 1].y) * (p[k].y - p[k - 1].y));
-            const n: usize = @intFromFloat(@min(64, @max(2, @ceil(@sqrt(len / @max(tol, 1e-9))))));
-            for (1..n + 1) |k| {
-                const t = @as(f64, @floatFromInt(k)) / @as(f64, @floatFromInt(n));
-                const u = 1 - t;
-                try pts.append(a, if (p.len == 3) .{
-                    .x = u * u * p[0].x + 2 * u * t * p[1].x + t * t * p[2].x,
-                    .y = u * u * p[0].y + 2 * u * t * p[1].y + t * t * p[2].y,
-                } else .{
-                    .x = u * u * u * p[0].x + 3 * u * u * t * p[1].x + 3 * u * t * t * p[2].x + t * t * t * p[3].x,
-                    .y = u * u * u * p[0].y + 3 * u * u * t * p[1].y + 3 * u * t * t * p[2].y + t * t * t * p[3].y,
-                });
-            }
-        },
-    }
 }
 
 const Place = struct {
@@ -1367,7 +1336,7 @@ fn drawRow(a: Allocator, i: usize, k: usize, cap: f32) void {
     defer box.deinit();
     const rect = box.data().contentRectScale().r;
     const place: Place = .{ .x = rect.x + 8, .baseline = rect.y + rect.h * 0.72, .cap = cap * box.data().contentRectScale().s };
-    const tol = 0.4 / @as(f64, place.cap);
+    const tol = curves.at(place.cap);
     guides(rect, place, i, .{ .r = 0x2f, .g = 0x8a, .b = 0x4e, .a = 0x60 });
     const s = sampleLines(a, i, tol) orelse {
         words.text(@src(), "This font could not be loaded.", .{}, .{ .id_extra = k });
@@ -1407,7 +1376,7 @@ fn drawOverlay(a: Allocator, shown: []const usize, width: f32) void {
     const rs = box.data().contentRectScale();
     const s = rs.s;
     const cap = cap_lp * s;
-    const tol = 0.4 / @as(f64, cap);
+    const tol = curves.at(cap);
     const guide: dvui.Color = .{ .r = 0x2f, .g = 0x8a, .b = 0x4e, .a = 0x50 };
     const x_ratio: f32 = records[shown[0]].measures.x orelse 0;
     for (chars[0..n_chars], 0..) |cp, ci| {
@@ -1451,10 +1420,8 @@ fn glyphLines(a: Allocator, i: usize, ch: []const u8, tol: f64) ?struct { lines:
     for (outlines, glyphs) |o, *g| {
         const polys = a.alloc([]const geom.Point, o.wires.len) catch return null;
         for (o.wires, polys) |c, *poly| {
-            var pts: std.ArrayList(geom.Point) = .empty;
-            for (c.segments) |seg| flatten(a, &pts, seg, tol) catch return null;
-            poly.* = pts.items;
-            for (pts.items) |p| {
+            poly.* = curves.ring(a, c.segments, .{ .tol = tol }) catch return null;
+            for (poly.*) |p| {
                 x0 = @min(x0, p.x);
                 x1 = @max(x1, p.x);
             }

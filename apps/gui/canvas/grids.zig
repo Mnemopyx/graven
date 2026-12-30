@@ -12,6 +12,7 @@ const sheet_view = @import("../sheet/root.zig");
 const manufacture_view = @import("../manufacture_view.zig");
 const style_props = @import("../style_props.zig");
 const doc = @import("../doc.zig");
+const curves = @import("../curves.zig");
 const geom = layout.geom;
 const Boundary = geom.path.Path;
 const Parent = layout.model.Parent;
@@ -197,11 +198,9 @@ fn drawArrayConstruction(area: dvui.Rect.Physical, pi: Parent, s: *const skl.Ske
                 var segs: std.ArrayList(geom.Segment) = .empty;
                 s.appendSegments(a, g, &segs) catch return;
                 for (segs.items) |seg| {
-                    var pts: std.ArrayList(geom.Point) = .empty;
-                    pts.append(a, seg.start()) catch return;
-                    app.flatten(a, &pts, seg, app.curve_px / doc.state.view.ppm) catch return;
-                    const phys = a.alloc(dvui.Point.Physical, pts.items.len) catch return;
-                    for (pts.items, phys) |p, *o| o.* = toPx(area, pi, at, p);
+                    const pts = curves.run(a, &.{seg}, .{ .tol = curves.at(doc.state.view.ppm) }) catch return;
+                    const phys = a.alloc(dvui.Point.Physical, pts.len) catch return;
+                    for (pts, phys) |p, *o| o.* = toPx(area, pi, at, p);
                     dvui.Path.stroke(.{ .points = phys }, .{ .thickness = px, .color = .{ .color = colour } });
                 }
             },

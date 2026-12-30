@@ -186,7 +186,7 @@ pub const testing_api = struct {
     }
     /// The bounds of plan `id`'s mesh, as built; null: not yet.
     pub fn planBox(id: layout.model.ObjectId) ?[2][3]f32 {
-        const sl = @import("view3d/mesh_jobs.zig").sourceMesh(.{ .plan = id }, 0.05) orelse return null;
+        const sl = @import("view3d/mesh_jobs.zig").sourceMesh(.{ .plan = id }, 0.05, null) orelse return null;
         if (sl.failed != null or sl.mesh.pos.len == 0) return null;
         const b = (geom.TriMesh{ .pos = sl.mesh.pos }).bounds();
         return .{ b.lo, b.hi };

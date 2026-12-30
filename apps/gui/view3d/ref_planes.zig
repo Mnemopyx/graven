@@ -416,7 +416,7 @@ pub fn sectionCurves(a: std.mem.Allocator, id: ObjectId) []const []const geom.Po
             }
         }
     }.f;
-    if (mesh_jobs.sourceMesh(.{ .space = app.spaceId(si) }, mesh_jobs.depth_tolerance)) |sl| if (sl.failed == null) {
+    if (mesh_jobs.sourceMesh(.{ .space = app.spaceId(si) }, mesh_jobs.depth_tolerance, null)) |sl| if (sl.failed == null) {
         for (sl.mesh.solids) |k| one(a, &out, k.solid, .{ k.at[0], k.at[1], 0 }, p, n);
     };
     for (doc.state.model.spaces.items[si].generated.items) |g| {

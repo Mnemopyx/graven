@@ -13,6 +13,8 @@ const plan_files = @import("../plan_files.zig");
 const manufacture_view = @import("../manufacture_view.zig");
 const placed_models = @import("../placed_models.zig");
 const doc = @import("../doc.zig");
+const curves = @import("../curves.zig");
+const gpu = @import("../gpu.zig");
 const faces = @import("faces.zig");
 const beds_ = @import("../beds.zig");
 const slots3d = @import("slots3d.zig");
@@ -60,6 +62,9 @@ const MeshSlot = struct {
     lifted: []const [2]usize = &.{},
     /// How high each of a plan's parts and objects stands on its bed, mm.
     heights: []const Height = &.{},
+    /// How close it is to what it is of, mm, and how close was last asked.
+    tolerance: f64 = 0,
+    asked: f64 = 0,
     /// When it was last asked for (`mesh_tick`): the oldest goes first.
     used: u64 = 0,
 
@@ -239,7 +244,7 @@ pub fn watchHangs() void {
         } else false;
         if (!flagged) continue;
         const k = m.planIndex(src.plan) orelse continue;
-        _ = sourceMesh(src, m.plans.items[k].tolerance);
+        _ = sourceMesh(src, m.plans.items[k].tolerance, null);
         return;
     }
 }
@@ -276,12 +281,16 @@ pub fn planPart(a: std.mem.Allocator, m: *const layout.model.Model, placed: *con
     }
     const own = if (others) try fab.body(a, try stands.steps(a, try fab.madeBy(a, m, plan, ops, pi, placed, face_table)), try stands.rounds(a, try fab.madeRounds(a, m, plan, ops, pi))) else null;
     const finish: manufacture.PrintFinish = if (plan.part(id)) |pt| pt.finish else .{};
-    return .{ .body = body, .stands = stands, .printed = .{
-        .body = own,
-        .limits = limits orelse .{},
-        // (As its file has it, `produce.printOf`.)
-        .found = if (finish.spots.len > 0) (try layout.print_finish.ofPart(a, m, pi, finish, (own orelse body).slabs, placed.map, stands)).found else &.{},
-    } };
+    return .{
+        .body = body,
+        .stands = stands,
+        .printed = .{
+            .body = own,
+            .limits = limits orelse .{},
+            // (As its file has it, `produce.printOf`.)
+            .found = if (finish.spots.len > 0) (try layout.print_finish.ofPart(a, m, pi, finish, (own orelse body).slabs, placed.map, stands)).found else &.{},
+        },
+    };
 }
 
 /// The settings of filament printing `op` that say what holds.
@@ -351,6 +360,7 @@ const Build = struct {
         piece_hangs: std.ArrayList(PieceHang) = .empty,
         lifted: std.ArrayList([2]usize) = .empty,
         heights: []const Height = &.{},
+        tolerance: f64,
         failed: ?[]const u8 = null,
         ms: f64 = 0,
 
@@ -361,7 +371,7 @@ const Build = struct {
     };
 
     pub fn run(w: *Build, t: *jobs.Task) !Result {
-        var r: Result = .{ .arena = .init(std.heap.c_allocator), .src = w.src, .rev = w.rev, .gen = w.gen };
+        var r: Result = .{ .arena = .init(std.heap.c_allocator), .src = w.src, .rev = w.rev, .gen = w.gen, .tolerance = w.tolerance };
         errdefer drop(&r);
         var clock = Clock.start();
         w.build(t, &r) catch |err| switch (err) {
@@ -740,7 +750,7 @@ const Gather = struct {
             const so = proto.solidFor(tile.w, tile.h) orelse continue;
             const ri = g.m.reference3dIndex(layout.model.refId(so.reference)) orelse continue;
             const b = pt.body;
-            const decals = slots3d.tileDecals(g.s, g.m, pl, pt, proto, so, g.face_table) catch &.{};
+            const decals = slots3d.tileDecals(g.s, g.m, pl, pt, proto, so, g.face_table, @min(0.01, g.tolerance)) catch &.{};
             try g.instance(ri, .{ .reference = .{ .reference = g.m.references3d.items[ri].id, .tile = tile.id } }, .{ o.x + (b.x0 + b.x1) / 2, o.y + (b.y0 + b.y1) / 2, top }, so.turn + pt.turned(), decals);
         }
     }
@@ -765,7 +775,7 @@ const Gather = struct {
 
 var lane: ?jobs.Lane(Build) = null;
 /// The one under way: one at a time, a newer one starts when it is done.
-var building: ?struct { src: MeshSource, gen: u64 } = null;
+var building: ?struct { src: MeshSource, gen: u64, rev: u64, finer: bool } = null;
 
 /// Where a 3D reference stands in a view: its own frame (its footprint's
 /// centre, its foot) at `at`, turned `turn` degrees about the vertical.
@@ -1052,8 +1062,9 @@ fn collect() void {
         break :blk old;
     };
     const used = if (sl.src != null and sl.src.?.eql(r.src)) sl.used else mesh_tick;
+    const asked = if (sl.src != null and sl.src.?.eql(r.src)) sl.asked else r.tolerance;
     sl.clear();
-    sl.* = .{ .arena = r.arena, .src = r.src, .mesh = r.mesh, .rev = r.rev, .gen = r.gen, .ms = r.ms, .failed = r.failed, .used = used, .owners = r.owners.items, .frames = r.frames.items, .hangs = r.hangs.items, .plates = r.plates.items, .piece_hangs = r.piece_hangs.items, .lifted = r.lifted.items, .heights = r.heights };
+    sl.* = .{ .arena = r.arena, .src = r.src, .mesh = r.mesh, .rev = r.rev, .gen = r.gen, .tolerance = r.tolerance, .asked = asked, .ms = r.ms, .failed = r.failed, .used = used, .owners = r.owners.items, .frames = r.frames.items, .hangs = r.hangs.items, .plates = r.plates.items, .piece_hangs = r.piece_hangs.items, .lifted = r.lifted.items, .heights = r.heights };
     if (r.src == .plan) app.refreshProblems();
 }
 
@@ -1061,24 +1072,59 @@ fn collect() void {
 /// built again, in the background, when the document has changed since:
 /// the last one stands meanwhile, so the view does not blink as the
 /// document is edited. Null before the first is built (see
-/// `meshBuilding`). `tolerance`: OCCT's mesh deflection, mm.
-pub fn sourceMesh(src: MeshSource, tolerance: f64) ?*const MeshSlot {
+/// `meshBuilding`). `tolerance`: how far it may be from the exact surface,
+/// mm; nearer where `ppm`, the pixels a millimetre is drawn as, shows more
+/// than that (null: no view asks, and what it was last drawn at holds). Seen
+/// from nearer it is made finer, in the background too.
+pub fn sourceMesh(src: MeshSource, tolerance: f64, ppm: ?f64) ?*const MeshSlot {
     const m = &doc.state.model;
     collect();
     mesh_tick += 1;
     const slot = meshSlotOf(src);
+    var want = if (ppm) |p| stepFor(tolerance, p) else tolerance;
+    var finer = false;
     if (slot) |sl| {
         sl.used = mesh_tick;
-        if (sl.gen == doc.doc_generation and sl.rev == m.revision) return sl;
+        if (ppm != null) sl.asked = want else want = @min(want, if (sl.asked > 0) sl.asked else want);
+        if (sl.gen == doc.doc_generation and sl.rev == m.revision) {
+            // As close as its size allows, a step at a time.
+            var tris = sl.mesh.tris.len;
+            var got = sl.tolerance;
+            while (got > want * 1.001 and tris <= mostTris() / 4) : (tris *= 4) got /= 4;
+            if (sl.failed != null or got >= sl.tolerance) return sl;
+            want = got;
+            finer = true;
+        }
     }
-    // One build at a time: a newer one starts when it is done.
-    if (building == null and laying.current()) start(src, tolerance) catch |err| std.log.warn("3D view not built: {s}", .{@errorName(err)});
+    // One build at a time: a newer one starts when it is done. One only to
+    // look closer gives way to an edit.
+    if (building) |b| if (b.finer and b.rev != m.revision) {
+        if (lane) |*l| l.cancel();
+        building = null;
+    };
+    if (building == null and laying.current()) start(src, want, finer) catch |err| std.log.warn("3D view not built: {s}", .{@errorName(err)});
     const got = meshSlotOf(src) orelse return null;
     return if (got.gen == doc.doc_generation) got else null;
 }
 
+/// A mesh is not made finer past this many triangles: curved both ways it
+/// has four times as many each time its error is quartered. (Fewer without
+/// the GPU, where each frame sorts them.)
+fn mostTris() usize {
+    return if (gpu.meshesOnGpu()) 1_000_000 else 250_000;
+}
+
+/// The largest of `tolerance`, a quarter of it, a quarter of that … that no
+/// one can tell from the exact surface at `ppm` pixels a millimetre.
+fn stepFor(tolerance: f64, ppm: f64) f64 {
+    const need = curves.at(ppm);
+    var t = tolerance;
+    while (t > need and t > 1e-5) t /= 4;
+    return t;
+}
+
 /// Starts building source `src`'s mesh in the background.
-fn start(src: MeshSource, tolerance: f64) !void {
+fn start(src: MeshSource, tolerance: f64, finer: bool) !void {
     const m = &doc.state.model;
     var arena: std.heap.ArenaAllocator = .init(std.heap.c_allocator);
     errdefer arena.deinit();
@@ -1135,7 +1181,7 @@ fn start(src: MeshSource, tolerance: f64) !void {
     const work: Build = .{ .arena = arena, .src = src, .rev = m.revision, .gen = doc.doc_generation, .tolerance = tolerance, .laid = doc.state.laid.?.hold(), .refs = refs, .extras = extras.items, .around = around, .beds = beds, .plates_at = plates_at.items, .sheets = sheets };
     arena = .init(std.heap.c_allocator);
     _ = try lane.?.post(work);
-    building = .{ .src = src, .gen = doc.doc_generation };
+    building = .{ .src = src, .gen = doc.doc_generation, .rev = m.revision, .finer = finer };
 }
 
 /// Mesh `ms` moved by `at` (x, y) and appended to `into`, in `a`.

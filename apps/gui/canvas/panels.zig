@@ -68,6 +68,7 @@ const browser_pane = @import("../browser_pane.zig");
 const ribbon_pane = @import("../ribbon_pane.zig");
 const title_bar = @import("../title_bar.zig");
 const doc = @import("../doc.zig");
+const curves = @import("../curves.zig");
 const writing = @import("../writing.zig");
 const canvas_dims = @import("dims.zig");
 const canvas_grids = @import("grids.zig");
@@ -286,7 +287,7 @@ pub fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.pla
             if (role == .hole) {
                 // A hole: marked as one; its outline is the panel body's
                 // unless it is in context (or there is no body).
-                const pieces = app.flatTile(&doc.state.flat, t.shapes) catch &.{};
+                const pieces = app.flatTile(&doc.state.flat, t.shapes, curves.view(area, o)) catch &.{};
                 var style = canvas_paint.InfoFill.cutout();
                 if (!in_context and placed.body != null) style.edge = 0;
                 if (in_context) style.colour = canvas_colours.now.selected;
@@ -309,7 +310,7 @@ pub fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.pla
         const body = doc.state.view.rect(area, sheet_view.onSheet(pi, t.body));
         const face = doc.state.view.rect(area, sheet_view.onSheet(pi, t.face));
         // The tile's art, as placement stretched it: fills, then edges.
-        const pieces = app.flatTile(&doc.state.flat, t.shapes) catch &.{};
+        const pieces = app.flatTile(&doc.state.flat, t.shapes, curves.view(area, o)) catch &.{};
         for (pieces) |piece| {
             if (piece.shape.paint.fill != .none) canvas_paint.fillRegion(area, piece.region, o, .of(piece.shape.paint));
             const edge = piece.shape.paint.edge orelse continue;
@@ -335,7 +336,7 @@ pub fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.pla
     drawHoles(area, pi, o);
     // Line art, over the tracks; the selected piece outlined.
     for (placed.art) |pa| {
-        const pieces = app.flatTile(&doc.state.flat, pa.shapes) catch &.{};
+        const pieces = app.flatTile(&doc.state.flat, pa.shapes, curves.view(area, o)) catch &.{};
         if (pa.cutout) {
             // A hole: marked as one (an informational fill, in screen
             // units); its edge is the panel body's, which draws it, or on a
@@ -361,7 +362,7 @@ pub fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.pla
     }
     // Paragraph rules, in their pens' ink.
     for (placed.rules) |r| {
-        const pieces = app.flatTile(&doc.state.flat, r.shapes) catch &.{};
+        const pieces = app.flatTile(&doc.state.flat, r.shapes, curves.view(area, o)) catch &.{};
         for (pieces) |piece| if (piece.shape.paint.fill != .none) canvas_paint.fillRegion(area, piece.region, o, .of(piece.shape.paint));
     }
     drawLabels(area, pi, placed, .all);
@@ -397,7 +398,7 @@ pub fn drawLabels(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.pl
         const turned = l.mapped();
         const fr = canvas_paint.PxFrame.ofView(area, at).mapped(l.lin);
         const from_atlas = !turned and !canvas_paint.show_construction and !app.exact_text and canvas_paint.drawLabelGlyphs(area, l.render, at, ink);
-        const pieces = doc.state.flat.getWith(l.render, app.faceTable(), from_atlas) catch continue;
+        const pieces = doc.state.flat.getWith(l.render, app.faceTable(), from_atlas, curves.through(area, fr)) catch continue;
         for (pieces) |piece| {
             const color: dvui.Color = switch (piece.kind) {
                 .ink => ink,
@@ -510,17 +511,12 @@ fn drawHoles(area: dvui.Rect.Physical, parent: Parent, o: geom.Point) void {
 fn drawHole(area: dvui.Rect.Physical, p: geom.Point, h: layout.model.FabHoles, o: geom.Point) void {
     const ar = dvui.currentWindow().arena();
     const mmOf = layout.model.measure.mmOf;
-    canvas_paint.infoFill(area, &.{circle(ar, p, mmOf(h.diameter) / 2) catch return}, o, .cutout());
-    if (h.cut != .none) app.strokeLoop(area, circle(ar, p, mmOf(h.cut_diameter) / 2) catch return, o, dvui.windowNaturalScale(), canvas_colours.now.cutout);
+    canvas_paint.infoFill(area, &.{circle(ar, area, o, p, mmOf(h.diameter) / 2) catch return}, o, .cutout());
+    if (h.cut != .none) app.strokeLoop(area, circle(ar, area, o, p, mmOf(h.cut_diameter) / 2) catch return, o, dvui.windowNaturalScale(), canvas_colours.now.cutout);
 }
 
-fn circle(ar: std.mem.Allocator, c: geom.Point, r: f64) ![]const geom.Point {
-    const pts = try ar.alloc(geom.Point, 48);
-    for (pts, 0..) |*p, k| {
-        const t = 2 * std.math.pi * @as(f64, @floatFromInt(k)) / 48;
-        p.* = .{ .x = c.x + r * @cos(t), .y = c.y + r * @sin(t) };
-    }
-    return pts;
+fn circle(ar: std.mem.Allocator, area: dvui.Rect.Physical, o: geom.Point, c: geom.Point, r: f64) ![]const geom.Point {
+    return curves.ring(ar, &.{.{ .arc = .circle(c, r, 0, 2 * std.math.pi) }}, curves.view(area, o));
 }
 
 /// Holes' own part of a layer: where they are, how wide and deep, and what

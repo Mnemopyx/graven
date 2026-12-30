@@ -10,6 +10,7 @@ const kact = keymap.act;
 const kmode = keymap.mode;
 const ribbon_pane = @import("../ribbon_pane.zig");
 const doc = @import("../doc.zig");
+const curves = @import("../curves.zig");
 const geom = layout.geom;
 const app = @import("../main.zig");
 const canvas_tracks = @import("../canvas/tracks.zig");
@@ -423,10 +424,11 @@ pub fn drawAngle(area: dvui.Rect.Physical, at: geom.Point, d: cdim.Angled, text:
     for (d.ext) |e| if (e) |pts| {
         dvui.Path.stroke(.{ .points = &.{ sketch_session.skPx(area, it, pts[0]), sketch_session.skPx(area, it, pts[1]) } }, .{ .thickness = px, .color = thin });
     };
-    var arc: [97]dvui.Point.Physical = undefined;
-    const n: usize = @intFromFloat(std.math.clamp(@ceil(d.sweep * @sqrt(d.r * doc.state.view.ppm / px)), 8, 96));
-    for (arc[0 .. n + 1], 0..) |*p, i| p.* = sketch_session.skPx(area, it, d.at(@as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(n))));
-    dvui.Path.stroke(.{ .points = arc[0 .. n + 1] }, .{ .thickness = if (hot) 2 * px else px, .color = thin });
+    const ar = dvui.currentWindow().arena();
+    const round = curves.run(ar, &.{.{ .arc = .circle(d.centre, d.r, d.from, d.sweep) }}, curves.view(area, at)) catch return;
+    const arc = ar.alloc(dvui.Point.Physical, round.len) catch return;
+    for (round, arc) |q, *p| p.* = sketch_session.skPx(area, it, q);
+    dvui.Path.stroke(.{ .points = arc }, .{ .thickness = if (hot) 2 * px else px, .color = thin });
     for (d.arrows) |a| {
         const pts = [_]dvui.Point.Physical{ sketch_session.skPx(area, it, a.tip), sketch_session.skPx(area, it, a.wings[0]), sketch_session.skPx(area, it, a.wings[1]) };
         dvui.Path.fillConvex(.{ .points = &pts }, .{ .color = .{ .color = colour } });

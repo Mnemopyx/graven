@@ -13,6 +13,7 @@ const camera3d = @import("view3d/camera3d.zig");
 const canvas_colours = @import("canvas/colours.zig");
 const canvas_grids = @import("canvas/grids.zig");
 const doc = @import("doc.zig");
+const curves = @import("curves.zig");
 const faces3d = @import("view3d/faces.zig");
 const i18n = @import("i18n.zig");
 const manufacture_view = @import("manufacture_view.zig");
@@ -572,10 +573,9 @@ pub fn drawAreas(area: dvui.Rect.Physical, cam: camera3d.Cam3d, p: manufacture.P
         // (Seen from its other side, the part hides it.)
         if (((ax[2][2] < 0) == sk.support.face.top) == h.stands.over) continue;
         for (o.wires) |w| for (w.segments) |g| {
-            const n: usize = if (g == .line) 1 else 24;
             var from: ?[3]f64 = null;
-            for (0..n + 1) |i| {
-                var q = g.at(@as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(n)));
+            for (curves.run(dvui.currentWindow().arena(), &.{g}, .{ .tol = curves.at(cam.ppm) }) catch continue) |at| {
+                var q = at;
                 if (map) |mx| q = mx.apply(q);
                 q = h.stands.map().apply(q);
                 const to = [3]f64{ q.x + h.at[0], q.y + h.at[1], z };

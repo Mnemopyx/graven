@@ -305,7 +305,7 @@ fn centreOnParts(i: usize, pb: [2][3]f32) void {
     var mp = m.machine_programs.items[i].*;
     const plan_id = refId(mp.plan);
     const pi = m.planIndex(plan_id) orelse return;
-    const slot = mesh_jobs.sourceMesh(.{ .plan = plan_id }, m.plans.items[pi].tolerance) orelse {
+    const slot = mesh_jobs.sourceMesh(.{ .plan = plan_id }, m.plans.items[pi].tolerance, null) orelse {
         centre_pending = mp.id;
         return;
     };

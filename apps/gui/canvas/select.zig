@@ -6,6 +6,7 @@ const words = @import("../words.zig");
 const kact = keymap.act;
 const sheet_view = @import("../sheet/root.zig");
 const doc = @import("../doc.zig");
+const curves = @import("../curves.zig");
 const writing = @import("../writing.zig");
 const geom = layout.geom;
 const Parent = layout.model.Parent;
@@ -294,14 +295,22 @@ pub fn drawThreads(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.p
             .{ .at = onSheetPoint(nt.parent, p1), .angle = angle1, .lead = lead },
             radius,
         );
-        var mm_buf: [256]geom.Point = undefined;
-        const tol = 0.3 / @max(doc.state.view.ppm, 1e-6);
-        const mm_pts = rt.flatten(tol, &mm_buf);
+        var segs: [8]geom.Segment = undefined;
+        var n_segs: usize = 0;
+        for (rt.items()) |p| if (n_segs < segs.len) {
+            segs[n_segs] = switch (p) {
+                .line => .{ .line = .{ p.at(0), p.at(1) } },
+                .arc => |c| .{ .arc = .circle(c.c, c.r, c.start, c.sweep) },
+            };
+            n_segs += 1;
+        };
+        const ar = dvui.currentWindow().arena();
+        const mm_pts = curves.run(ar, segs[0..n_segs], curves.view(area, .{ .x = 0, .y = 0 })) catch continue;
         if (mm_pts.len < 2) continue;
-        var px_buf: [256]dvui.Point.Physical = undefined;
+        const px_buf = ar.alloc(dvui.Point.Physical, mm_pts.len) catch continue;
         for (mm_pts, 0..) |q, k| px_buf[k] = doc.state.view.toPx(area, q);
         const b = px_buf[mm_pts.len - 1];
-        dvui.Path.stroke(.{ .points = px_buf[0..mm_pts.len] }, .{ .thickness = 1.25 * px, .color = ink });
+        dvui.Path.stroke(.{ .points = px_buf }, .{ .thickness = 1.25 * px, .color = ink });
         // An arrowhead where it enters, along the track (y down on screen).
         const ux: f32 = @floatCast(@cos(rt.end_angle));
         const uy: f32 = @floatCast(-@sin(rt.end_angle));

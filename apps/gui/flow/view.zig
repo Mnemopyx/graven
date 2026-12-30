@@ -17,6 +17,7 @@ const canvas_colours = @import("../canvas/colours.zig");
 const style_props = @import("../style_props.zig");
 const browser_pane = @import("../browser_pane.zig");
 const doc = @import("../doc.zig");
+const curves = @import("../curves.zig");
 const writing = @import("../writing.zig");
 const canvas_select = @import("../canvas/select.zig");
 const canvas_paint = @import("../canvas/paint.zig");
@@ -588,15 +589,9 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
     // breaks as lines. Each byte shown keeps where it is in the flow.
     var spans: std.ArrayList(GalleySpan) = .empty;
     defer spans.deinit(a);
-    var level: u8 = if (doc.state.model.trackFlow(g, 0)) |f| @intFromEnum(f.first_kind) else 0;
+    var level: u8 = if (doc.state.model.trackFlow(g, 0)) |f| @backingInt(f.first_kind) else 0;
     galley_font = dvui.themeGet().font_body.withFamily(app.editor_face_family).withSize(galleyFontSize());
     galley_syntax = doc.state.model.markupOf(g, 0);
-    // Math is flattened at the galley's scale (0.2 px), as the canvas
-    // flattens at its zoom; the shared cache starts over when it moves 2x.
-    if (doc.state.labels) |*l| if (l.context(layout.Labels.plain_style)) |st| if (st.cap_height > 0) {
-        const tol = 0.2 * st.cap_height / (galley_font.size * dvui.windowNaturalScale());
-        if (doc.state.flat.tol == 0 or tol < doc.state.flat.tol / 2 or tol > doc.state.flat.tol * 2) doc.state.flat.reset(tol);
-    };
     // Markup shows where the cursor is, only for the groups it is in
     // (a tag's opening to its closing, an escape it is at), the rest
     // formatted (Mnemopyx, 2026-12-17: as recent Joplin does).
@@ -612,7 +607,7 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
         // Its spans take its paragraph's level; a separator's (shown as
         // a line's end) is the paragraph it ends, the next takes its kind.
         defer if (it.what == .paragraph) {
-            level = @intFromEnum(it.what.paragraph.kind);
+            level = @backingInt(it.what.paragraph.kind);
         };
         defer for (spans.items[spans_before..]) |*sp| {
             sp.level = level;
@@ -779,7 +774,7 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
                 const fr: canvas_paint.PxFrame = .{ .ox = at.r.x - mr.r.design.x0 * gs, .oy = at.r.y, .s = gs };
                 if (wash) |tint| (dvui.Rect.Physical{ .x = at.r.x, .y = at.r.y - @as(f32, @floatCast(mr.r.design.y1 * gs)), .w = at.r.w, .h = @floatCast(mr.r.design.height() * gs) }).fill(.{}, .{ .color = tint });
                 const from_atlas = canvas_paint.drawRenderGlyphs(area, mr.r, fr, ink);
-                const flat = doc.state.flat.getWith(mr.r, app.faceTable(), from_atlas) catch &.{};
+                const flat = doc.state.flat.getWith(mr.r, app.faceTable(), from_atlas, curves.through(area, fr)) catch &.{};
                 for (flat) |piece| {
                     const color: dvui.Color = switch (piece.kind) {
                         .ink => ink,

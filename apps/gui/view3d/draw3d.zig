@@ -333,7 +333,7 @@ pub fn canvasDepth(v: u8) void {
     defer dvui.clipSet(prev_clip);
     const sid: ObjectId = if (app.openCanvas() and doc.shown_space < doc.state.model.spaces.items.len) app.spaceId(doc.shown_space) else .none;
     const src: mesh_jobs.MeshSource = .{ .space = sid };
-    const slot = mesh_jobs.sourceMesh(src, mesh_jobs.depth_tolerance);
+    const slot = mesh_jobs.sourceMesh(src, mesh_jobs.depth_tolerance, if (cam.set) cam.ppm else null);
     const got: ?occt3d.Mesh = if (slot) |sl| (if (sl.failed == null) sl.mesh else null) else null;
     if (got) |ms| {
         if (refit) cam.set = false;

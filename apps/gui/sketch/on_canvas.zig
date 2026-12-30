@@ -10,6 +10,7 @@ const kact = keymap.act;
 const kmode = keymap.mode;
 const ribbon_pane = @import("../ribbon_pane.zig");
 const doc = @import("../doc.zig");
+const curves = @import("../curves.zig");
 const geom = layout.geom;
 const app = @import("../main.zig");
 const canvas_colours = @import("../canvas/colours.zig");
@@ -61,11 +62,8 @@ pub fn sketchBoundary(a: std.mem.Allocator, it: sketch_session.SkPlace) ?Boundar
         segs.clearRetainingCapacity();
         it.sketch.appendSegments(a, g, &segs) catch continue;
         for (segs.items) |seg| {
-            const n: usize = if (seg == .line) 1 else 24;
-            const pts = a.alloc(geom.Point, n + 1) catch return null;
-            for (pts, 0..) |*q, k| {
-                q.* = to.apply(seg.at(@as(f64, @floatFromInt(k)) / @as(f64, @floatFromInt(n))));
-            }
+            const pts = @constCast(curves.run(a, &.{seg}, .{ .tol = curves.at(doc.state.view.ppm) }) catch return null);
+            for (pts) |*q| q.* = to.apply(q.*);
             rings.append(a, .{ .pts = pts, .closed = false }) catch return null;
         }
     }

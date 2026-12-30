@@ -106,6 +106,7 @@ const browser_pane = @import("browser_pane.zig");
 const ribbon_pane = @import("ribbon_pane.zig");
 pub const title_bar = @import("title_bar.zig");
 const doc = @import("doc.zig");
+const curves = @import("curves.zig");
 const writing = @import("writing.zig");
 const settings_work_folder = @import("settings/work_folder.zig");
 const recovery_log = @import("recovery_log.zig");
@@ -554,106 +555,98 @@ const PieceKind = enum { ink, faint, placeholder };
 /// simple loops and the triangles that fill them.
 const Piece = struct { region: geom.fill.Region, kind: PieceKind };
 
-/// Label outlines flattened to polylines in mm and triangulated, per
-/// render, at a tolerance matched to the zoom. Rebuilt when the zoom
-/// changes a lot or the panel is re-solved (renders may be freed then).
+/// Outlines as they are drawn (`curves.Shown`), kept per render and per
+/// tile's art, each made again when it is seen from nearer; all of them
+/// dropped when the panel is re-solved (renders may be freed then).
+const Flat = struct {
+    arena: std.heap.ArenaAllocator,
+    map: std.AutoHashMapUnmanaged(*const layout.Render, []Item) = .empty,
+    /// Tile art, by its placed shapes (owned by the placement, which resets
+    /// this cache when it changes).
+    tiles: std.AutoHashMapUnmanaged([*]const layout.art.Shape, []curves.Shown) = .empty,
+
+    /// (A glyph's outline is read when it is first drawn from it.)
+    const Item = struct { shown: ?curves.Shown, kind: PieceKind };
+
+    pub fn reset(f: *Flat) void {
+        f.map = .empty;
+        f.tiles = .empty;
+        _ = f.arena.reset(.retain_capacity);
+    }
+
+    /// Moving about very near leaves what was made before behind it.
+    fn trim(f: *Flat) void {
+        if (f.arena.queryCapacity() > 128 << 20) {
+            f.map = .empty;
+            f.tiles = .empty;
+            _ = f.arena.reset(.free_all);
+        }
+    }
+
+    /// Item for item; with `paths_only`, glyphs' pieces empty (they come
+    /// from the atlas).
+    pub fn getWith(f: *Flat, r: *const layout.Render, faces: []const *layout.Face, paths_only: bool, seen: curves.Seen) ![]const Piece {
+        f.trim();
+        const a = f.arena.allocator();
+        const items = f.map.get(r) orelse blk: {
+            const items = try a.alloc(Item, r.items.len);
+            for (r.items, items) |item, *it| it.* = switch (item) {
+                .glyph => |g| .{ .shown = null, .kind = if (g.faint) .faint else .ink },
+                .path => |p| .{ .shown = .of(p.outline), .kind = if (p.role == .placeholder) .placeholder else .ink },
+            };
+            try f.map.put(a, r, items);
+            break :blk items;
+        };
+        const out = try dvui.currentWindow().arena().alloc(Piece, items.len);
+        for (r.items, items, out) |item, *it, *piece| {
+            piece.* = .{ .region = .{ .loops = &.{}, .triangles = &.{} }, .kind = it.kind };
+            if (item == .glyph) {
+                if (paths_only) continue;
+                if (it.shown == null) it.shown = .of(try layout.render.glyphOutline(a, faces[item.glyph.face], item.glyph));
+            }
+            piece.region = it.shown.?.get(a, seen).region;
+        }
+        return out;
+    }
+};
+
+/// A tile's art shapes as `seen`, their overlaps resolved.
+pub fn flatTile(f: *Flat, shapes: []const layout.art.Shape, seen: curves.Seen) ![]const TilePiece {
+    if (shapes.len == 0) return &.{};
+    f.trim();
+    const a = f.arena.allocator();
+    const kept = f.tiles.get(shapes.ptr) orelse blk: {
+        const kept = try a.alloc(curves.Shown, shapes.len);
+        for (shapes, kept) |s, *k| k.* = .of(s.outline);
+        try f.tiles.put(a, shapes.ptr, kept);
+        break :blk kept;
+    };
+    return tilePieces(a, shapes, kept, seen);
+}
+
+/// `shapes` as `kept` of them shows them, made again in `a` as needed.
+pub fn tilePieces(a: std.mem.Allocator, shapes: []const layout.art.Shape, kept: []curves.Shown, seen: curves.Seen) ![]const TilePiece {
+    const out = try dvui.currentWindow().arena().alloc(TilePiece, shapes.len);
+    for (shapes, kept, out) |*s, *k, *piece| {
+        const got = k.get(a, seen);
+        piece.* = .{ .shape = s, .region = got.region, .lines = got.lines };
+    }
+    return out;
+}
+
 /// One shape of a tile's art, flattened: its region for the fill and its
 /// contours as drawn for the edge.
-const TilePiece = struct {
+pub const TilePiece = struct {
     shape: *const layout.art.Shape,
     region: geom.fill.Region,
     lines: []const []const geom.Point,
 };
 
-const Flat = struct {
-    arena: std.heap.ArenaAllocator,
-    map: std.AutoHashMapUnmanaged(*const layout.Render, []const Piece) = .empty,
-    /// As `map`, with glyphs left empty: what is drawn from outlines when
-    /// glyphs come from the atlas.
-    paths: std.AutoHashMapUnmanaged(*const layout.Render, []const Piece) = .empty,
-    /// Tile art, by its placed shapes (owned by the placement, which resets
-    /// this cache when it changes).
-    tiles: std.AutoHashMapUnmanaged([*]const layout.art.Shape, []const TilePiece) = .empty,
-    tol: f64 = 0,
-
-    pub fn reset(f: *Flat, tol: f64) void {
-        f.map = .empty;
-        f.paths = .empty;
-        f.tiles = .empty;
-        _ = f.arena.reset(.retain_capacity);
-        f.tol = tol;
-    }
-
-    fn get(f: *Flat, r: *const layout.Render, faces: []const *layout.Face) ![]const Piece {
-        return f.getWith(r, faces, false);
-    }
-
-    /// Item for item; with `paths_only`, glyphs' pieces empty.
-    pub fn getWith(f: *Flat, r: *const layout.Render, faces: []const *layout.Face, paths_only: bool) ![]const Piece {
-        const cache = if (paths_only) &f.paths else &f.map;
-        if (cache.get(r)) |c| return c;
-        const a = f.arena.allocator();
-        var contours: std.ArrayList(Piece) = .empty;
-        for (r.items) |item| {
-            if (paths_only and item == .glyph) {
-                try contours.append(a, .{ .region = .{ .loops = &.{}, .triangles = &.{} }, .kind = .ink });
-                continue;
-            }
-            const o = switch (item) {
-                .glyph => |g| try layout.render.glyphOutline(a, faces[g.face], g),
-                .path => |p| p.outline,
-            };
-            const kind: PieceKind = switch (item) {
-                .glyph => |g| if (g.faint) .faint else .ink,
-                .path => |p| if (p.role == .placeholder) .placeholder else .ink,
-            };
-            // Overlaps resolved here, once: glyphs from variable fonts keep
-            // overlapping and self-crossing contours, which DVUI's
-            // triangulator fills wrongly. The triangles are drawn as they are.
-            const polys = try a.alloc([]const geom.Point, o.wires.len);
-            for (o.wires, polys) |c, *poly| {
-                var pts: std.ArrayList(geom.Point) = .empty;
-                for (c.segments) |s| try flatten(a, &pts, s, f.tol);
-                poly.* = pts.items;
-            }
-            try contours.append(a, .{ .region = try geom.fill.nonzero(a, polys, f.tol * 0.1), .kind = kind });
-        }
-        const out = contours.items;
-        try cache.put(a, r, out);
-        return out;
-    }
-};
-
-/// A tile's art shapes flattened and resolved, made once per placement and
-/// zoom.
-pub fn flatTile(f: *Flat, shapes: []const layout.art.Shape) ![]const TilePiece {
-    if (shapes.len == 0) return &.{};
-    if (f.tiles.get(shapes.ptr)) |c| return c;
-    const a = f.arena.allocator();
-    const out = try a.alloc(TilePiece, shapes.len);
-    for (shapes, out) |*s, *piece| {
-        const lines = try a.alloc([]const geom.Point, s.outline.wires.len);
-        for (s.outline.wires, lines) |c, *line| {
-            var pts: std.ArrayList(geom.Point) = .empty;
-            for (c.segments) |seg| try flatten(a, &pts, seg, f.tol);
-            line.* = pts.items;
-        }
-        piece.* = .{ .shape = s, .region = try geom.fill.nonzero(a, lines, f.tol * 0.1), .lines = lines };
-    }
-    try f.tiles.put(a, shapes.ptr, out);
-    return out;
-}
-
 /// Strokes an outline's contours placed at worksheet point `at`.
 pub fn strokeOutline(area: dvui.Rect.Physical, o: geom.Region, at: geom.Point, width: f32, color: dvui.Color) void {
     const arena = dvui.currentWindow().arena();
-    for (o.wires) |c| {
-        var pts: std.ArrayList(geom.Point) = .empty;
-        // Each segment adds the points after its start: the loop closes on
-        // the last one, so the first point is not repeated.
-        for (c.segments) |seg| flatten(arena, &pts, seg, doc.state.flat.tol) catch return;
-        strokeLoop(area, pts.items, at, width, color);
-    }
+    const seen = curves.view(area, at);
+    for (o.wires) |c| strokeLoop(area, curves.ring(arena, c.segments, seen) catch return, at, width, color);
 }
 
 /// Strokes a closed polyline placed at worksheet point `at`.
@@ -665,56 +658,6 @@ pub fn strokeLoop(area: dvui.Rect.Physical, line: []const geom.Point, at: geom.P
     for (line, pts) |q, *out| out.* = doc.state.view.toPx(area, .{ .x = q.x + at.x, .y = q.y + at.y });
     glowUnder(pts, true, width, color);
     dvui.Path.stroke(.{ .points = pts }, .{ .thickness = width, .color = .{ .color = color }, .closed = true });
-}
-
-/// How far a curve's drawn chords may stray from it, pixels: at half of one
-/// a large circle's corners show.
-pub const curve_px = 0.1;
-
-/// Appends a segment's points after its start, within `tol` of the curve.
-pub fn flatten(a: std.mem.Allocator, pts: *std.ArrayList(geom.Point), s: geom.Segment, tol: f64) !void {
-    switch (s) {
-        .line => |p| try pts.append(a, p[1]),
-        .arc => |ar| {
-            const n = @max(2, ar.steps(tol));
-            for (1..n + 1) |i| try pts.append(a, ar.at(@as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(n))));
-        },
-        .conic => |c| {
-            // Sampled by angle: enough pieces that each chord stays within
-            // `tol` of the curve.
-            const e = c.ellipse();
-            const r = @max(@sqrt(e.a.x * e.a.x + e.a.y * e.a.y), @sqrt(e.b.x * e.b.x + e.b.y * e.b.y));
-            const step = 2 * std.math.acos(@max(0, 1 - tol / @max(r, 1e-12)));
-            const n: usize = @max(2, @min(256, @as(usize, @intFromFloat(@ceil(2 * e.half / @max(step, 1e-6))))));
-            for (1..n + 1) |i| try pts.append(a, c.at(@as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(n))));
-        },
-        .quad => |p| {
-            const dev = 0.25 * @sqrt(sq(p[0].x - 2 * p[1].x + p[2].x) + sq(p[0].y - 2 * p[1].y + p[2].y));
-            const n: usize = @max(1, @as(usize, @intFromFloat(@ceil(@sqrt(dev / tol)))));
-            for (1..n + 1) |i| {
-                const t: f64 = @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(n));
-                const u = 1 - t;
-                try pts.append(a, .{
-                    .x = u * u * p[0].x + 2 * u * t * p[1].x + t * t * p[2].x,
-                    .y = u * u * p[0].y + 2 * u * t * p[1].y + t * t * p[2].y,
-                });
-            }
-        },
-        .cubic => |p| {
-            const d1 = @sqrt(sq(p[0].x - 2 * p[1].x + p[2].x) + sq(p[0].y - 2 * p[1].y + p[2].y));
-            const d2 = @sqrt(sq(p[1].x - 2 * p[2].x + p[3].x) + sq(p[1].y - 2 * p[2].y + p[3].y));
-            const dev = 0.75 * @max(d1, d2);
-            const n: usize = @max(1, @as(usize, @intFromFloat(@ceil(@sqrt(dev / tol)))));
-            for (1..n + 1) |i| {
-                const t: f64 = @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(n));
-                const u = 1 - t;
-                try pts.append(a, .{
-                    .x = u * u * u * p[0].x + 3 * u * u * t * p[1].x + 3 * u * t * t * p[2].x + t * t * t * p[3].x,
-                    .y = u * u * u * p[0].y + 3 * u * u * t * p[1].y + 3 * u * t * t * p[2].y + t * t * t * p[3].y,
-                });
-            }
-        },
-    }
 }
 
 fn sq(x: f64) f64 {
@@ -2140,8 +2083,8 @@ fn update() !void {
 
 /// What is kept of renders, in every view.
 pub fn forgetFlat() void {
-    doc.state.flat.reset(doc.state.flat.tol);
-    for (&view_slots) |*sl| if (sl.flat) |*f| f.reset(f.tol);
+    doc.state.flat.reset();
+    for (&view_slots) |*sl| if (sl.flat) |*f| f.reset();
 }
 
 /// The document as it is has been laid out.
@@ -8587,8 +8530,8 @@ pub fn bedEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) void {
 /// (`through`: a cut right through; `edge`: the part's own outline.)
 /// (`hidden`: the part lies turned over on its bed and it is on the side
 /// under it.)
-const MfgLayer = struct { name: []const u8, cut: bool, through: bool, edge: bool, hidden: bool, own: ?layout.model.FabColour, region: geom.fill.Region };
-pub const MfgPart = struct { panel: usize, layers: []const MfgLayer };
+const MfgLayer = struct { name: []const u8, cut: bool, through: bool, edge: bool, hidden: bool, own: ?layout.model.FabColour, shown: curves.Shown };
+pub const MfgPart = struct { panel: usize, layers: []MfgLayer };
 pub fn mfgGeometry(plan: manufacture.Plan) []const MfgPart {
     const m = &doc.state.model;
     if (doc.mfg_rev == m.revision and doc.mfg_gen == doc.doc_generation and doc.mfg_plan == plan.id) return doc.mfg_parts;
@@ -8610,21 +8553,19 @@ pub fn mfgGeometry(plan: manufacture.Plan) []const MfgPart {
         };
         for (fp.steps) |st| {
             const l = m.panels.items[pi].part.fab.layers[st.layer];
-            var loops: std.ArrayList([]const geom.Point) = .empty;
+            var wires: std.ArrayList(geom.Wire) = .empty;
             for (st.pieces) |pc| for (pc.wires) |cn| {
-                const pts = geom.grow.flatten(a, cn, plan.tolerance) catch continue;
+                const segs = a.dupe(geom.Segment, cn.segments) catch continue;
                 if (stands.over) {
-                    const turned = a.dupe(geom.Point, pts) catch continue;
-                    for (turned) |*q| q.* = stands.map().apply(q.*);
-                    std.mem.reverse(geom.Point, turned);
-                    if (turned.len >= 3) loops.append(a, turned) catch continue;
-                } else if (pts.len >= 3) loops.append(a, pts) catch continue;
+                    for (segs) |*s| s.* = s.transformed(stands.map()).reversed();
+                    std.mem.reverse(geom.Segment, segs);
+                }
+                wires.append(a, .{ .segments = segs }) catch continue;
             };
-            const region = geom.fill.nonzero(a, loops.items, 1e-5) catch continue;
             layers.append(a, .{ .name = l.name, .cut = st.op == .subtract, .through = st.op == .subtract and st.z0 <= 1e-6, .edge = l.source == .edge and st.op != .subtract, .hidden = stands.over and st.z0 > low + 1e-6, .own = switch (l.op) {
                 .add, .inlay => |c| c,
                 .subtract => null,
-            }, .region = region }) catch continue;
+            }, .shown = .of(.{ .wires = wires.items }) }) catch continue;
         }
         parts.append(a, .{ .panel = pi, .layers = layers.items }) catch continue;
     }
@@ -8677,7 +8618,7 @@ pub const Checked = struct {
     panel: usize,
     report: layout.check.Report,
     /// Each finding's area, triangulated for drawing (null: none).
-    areas: []const ?geom.fill.Region,
+    areas: []?curves.Shown,
 };
 
 pub fn checksCurrent() bool {
@@ -8749,16 +8690,11 @@ pub fn runChecks(only: ?usize) void {
             tell("The checks could not be run. ");
             return;
         };
-        const areas = a.alloc(?geom.fill.Region, report.findings.len) catch return;
+        const areas = a.alloc(?curves.Shown, report.findings.len) catch return;
         for (report.findings, areas) |f, *r| {
             r.* = null;
             const o = f.area orelse continue;
-            var loops: std.ArrayList([]const geom.Point) = .empty;
-            for (o.wires) |cn| {
-                const pts = geom.grow.flatten(a, cn, report.tolerance) catch continue;
-                loops.append(a, pts) catch continue;
-            }
-            r.* = geom.fill.nonzero(a, loops.items, report.tolerance * 1e-3) catch null;
+            r.* = .of(o);
         }
         list.append(a, .{ .panel = pi, .report = report, .areas = areas }) catch return;
     }
@@ -8811,7 +8747,7 @@ pub fn drawChecks(area: dvui.Rect.Physical, space: ?usize, only: ?CheckLayer) vo
                 dvui.Path.stroke(.{ .points = pts }, .{ .thickness = w, .color = .{ .color = display.fix(dvui.Color{ .r = c.r, .g = c.g, .b = c.b }).opacity(0.75) }, .closed = true });
             }
         }
-        for (ck.report.findings, ck.areas) |f, region| {
+        for (ck.report.findings, ck.areas) |f, *region| {
             const layer: CheckLayer = switch (f.kind) {
                 .stroke => .strokes,
                 .gap => .gaps,
@@ -8820,8 +8756,8 @@ pub fn drawChecks(area: dvui.Rect.Physical, space: ?usize, only: ?CheckLayer) vo
             if (!canvas_layers.checkShown(doc.state.model.spaceOf(pi), layer)) continue;
             if (only) |o| if (o != layer) continue;
             const colour = if (f.verdict == .fail) failing else marginal;
-            if (region) |r| {
-                canvas_paint.fillRegion(area, r, at, .{ .flat = colour.opacity(0.8) });
+            if (region.*) |*r| {
+                canvas_paint.fillRegion(area, r.get(doc.checks_arena.?.allocator(), curves.view(area, at)).region, at, .{ .flat = colour.opacity(0.8) });
             } else {
                 doc.state.view.rect(area, sheet_view.onSheet(.{ .panel = pi }, f.box)).stroke(.square, .{ .thickness = 2 * px, .color = .{ .color = colour } });
             }

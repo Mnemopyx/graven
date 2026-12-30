@@ -13,6 +13,7 @@ const i18n = @import("../i18n.zig");
 const camera3d = @import("../view3d/camera3d.zig");
 const style_props = @import("../style_props.zig");
 const doc = @import("../doc.zig");
+const curves = @import("../curves.zig");
 const writing = @import("../writing.zig");
 const geom = layout.geom;
 const Boundary = geom.path.Path;
@@ -212,13 +213,17 @@ pub fn skAnalysis() ?skl.solver.Analysis {
 }
 
 /// The areas of `s` closed for certain (their curves' joins held), each
-/// resolved to fill.
-pub fn skClosed(s: *const skl.Sketch, a: std.mem.Allocator) []const geom.fill.Region {
+/// by its curves, to fill.
+pub fn skClosed(s: *const skl.Sketch, a: std.mem.Allocator) []curves.Shown {
     const bounds = skl.enclosed.curves(s, a) catch return &.{};
     const areas = skl.pieces.closedAreas(s, a, bounds) catch return &.{};
-    var out: std.ArrayList(geom.fill.Region) = .empty;
-    for (areas) |loop| out.append(a, geom.fill.nonzero(a, &.{loop}, 1e-3) catch continue) catch break;
-    return out.items;
+    const out = a.alloc(curves.Shown, areas.len) catch return &.{};
+    for (areas, out) |f, *o| {
+        const w = a.alloc(geom.Wire, 1) catch return &.{};
+        w[0] = .{ .segments = f.segments };
+        o.* = .of(.{ .wires = w });
+    }
+    return out;
 }
 
 /// Edits the sketch view `ref` shows, in the sketch's own space (the

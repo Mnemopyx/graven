@@ -69,6 +69,7 @@ const browser_pane = @import("../browser_pane.zig");
 const ribbon_pane = @import("../ribbon_pane.zig");
 const title_bar = @import("../title_bar.zig");
 const doc = @import("../doc.zig");
+const curves = @import("../curves.zig");
 const writing = @import("../writing.zig");
 const canvas_dims = @import("dims.zig");
 const canvas_grids = @import("grids.zig");
@@ -248,10 +249,6 @@ fn canvas(active: bool, view: u8) void {
         doc.state.view.cx = std.math.clamp(doc.state.view.cx, 0, sheet.w);
         doc.state.view.cy = std.math.clamp(doc.state.view.cy, 0, sheet.h);
     }
-
-    // Re-flatten label outlines when the zoom has moved more than 2x.
-    const tol = 0.2 / doc.state.view.ppm;
-    if (doc.state.flat.tol == 0 or tol < doc.state.flat.tol / 2 or tol > doc.state.flat.tol * 2) doc.state.flat.reset(tol);
 
     // The quick zoom, over everything but the rulers (deferred after them,
     // so it runs first, while the canvas's clip still holds).
@@ -493,17 +490,8 @@ fn drawUnhandled(area: dvui.Rect.Physical, space: usize, li: usize) void {
             var pts: std.ArrayList(dvui.Point.Physical) = .empty;
             for (path.pieces) |piece| switch (piece) {
                 .line => |l| for (l) |q| pts.append(arena, doc.state.view.toPx(area, .{ .x = q.x + d.x, .y = q.y + d.y })) catch {},
-                .arc => |c| for (0..33) |k| {
-                    const t = c.a0 + (c.a1 - c.a0) * @as(f64, @floatFromInt(k)) / 32.0;
-                    pts.append(arena, doc.state.view.toPx(area, .{ .x = c.centre.x + c.r * @cos(t) + d.x, .y = c.centre.y + c.r * @sin(t) + d.y })) catch {};
-                },
-                .cubic => |c| for (0..17) |k| {
-                    const t = @as(f64, @floatFromInt(k)) / 16.0;
-                    const u = 1 - t;
-                    const x = u * u * u * c[0].x + 3 * u * u * t * c[1].x + 3 * u * t * t * c[2].x + t * t * t * c[3].x;
-                    const y = u * u * u * c[0].y + 3 * u * u * t * c[1].y + 3 * u * t * t * c[2].y + t * t * t * c[3].y;
-                    pts.append(arena, doc.state.view.toPx(area, .{ .x = x + d.x, .y = y + d.y })) catch {};
-                },
+                .arc => |c| piecePx(arena, area, &pts, .{ .arc = .circle(c.centre, c.r, c.a0, c.a1 - c.a0) }, d),
+                .cubic => |c| piecePx(arena, area, &pts, .{ .cubic = c }, d),
             };
             if (path.closed and pts.items.len > 0) pts.append(arena, pts.items[0]) catch {};
             if (pts.items.len < 2) continue;
@@ -553,4 +541,9 @@ fn drawUnhandled(area: dvui.Rect.Physical, space: usize, li: usize) void {
             .font = font,
         });
     }
+}
+
+/// A curve of an object's cached drawing, moved by `d`, on the screen.
+fn piecePx(a: std.mem.Allocator, area: dvui.Rect.Physical, out: *std.ArrayList(dvui.Point.Physical), seg: geom.Segment, d: geom.Point) void {
+    for (curves.run(a, &.{seg}, curves.view(area, d)) catch return) |q| out.append(a, doc.state.view.toPx(area, .{ .x = q.x + d.x, .y = q.y + d.y })) catch return;
 }

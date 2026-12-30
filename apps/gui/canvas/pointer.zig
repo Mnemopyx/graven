@@ -16,6 +16,7 @@ const kmode = keymap.mode;
 const elements = @import("../elements.zig");
 const i18n = @import("../i18n.zig");
 const doc = @import("../doc.zig");
+const curves = @import("../curves.zig");
 const writing = @import("../writing.zig");
 const geom = layout.geom;
 const Boundary = geom.path.Path;
@@ -293,16 +294,12 @@ pub fn drawPointer(area: dvui.Rect.Physical) void {
 pub fn pickRing(q: dvui.Point.Physical) void {
     const ns = dvui.windowNaturalScale();
     const r = pick_radius * ns;
-    var pts: [48]dvui.Point.Physical = undefined;
-    for (&pts, 0..) |*p, k| {
-        const t: f32 = @as(f32, @floatFromInt(k)) / pts.len * 2 * std.math.pi;
-        p.* = .{ .x = q.x + (r - 0.5 * ns) * @cos(t), .y = q.y + (r - 0.5 * ns) * @sin(t) };
-    }
-    dvui.Path.fillConvex(.{ .points = &pts }, .{ .color = .{ .color = canvas_colours.now.hover.opacity(0.06) } });
+    const pts = curves.circle(q, r - 0.5 * ns);
+    dvui.Path.fillConvex(.{ .points = pts }, .{ .color = .{ .color = canvas_colours.now.hover.opacity(0.06) } });
     // A thin white outline round the dark ring, as the other pointer
     // sprites have (the owner, 2026-12-01), so it shows on dark ink too.
-    dvui.Path.stroke(.{ .points = &pts }, .{ .thickness = 2.6 * ns, .color = .{ .color = canvas_colours.now.pointer_halo }, .closed = true });
-    dvui.Path.stroke(.{ .points = &pts }, .{ .thickness = 1.2 * ns, .color = .{ .color = canvas_colours.now.pointer.opacity(0.9) }, .closed = true });
+    dvui.Path.stroke(.{ .points = pts }, .{ .thickness = 2.6 * ns, .color = .{ .color = canvas_colours.now.pointer_halo }, .closed = true });
+    dvui.Path.stroke(.{ .points = pts }, .{ .thickness = 1.2 * ns, .color = .{ .color = canvas_colours.now.pointer.opacity(0.9) }, .closed = true });
     const lo = 2.5 * ns;
     const hi = r - 2 * ns;
     const c = canvas_colours.now.pointer.opacity(0.4);

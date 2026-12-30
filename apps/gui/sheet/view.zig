@@ -25,6 +25,7 @@ const style_props = @import("../style_props.zig");
 const ribbon_pane = @import("../ribbon_pane.zig");
 const browser_pane = @import("../browser_pane.zig");
 const doc = @import("../doc.zig");
+const curves = @import("../curves.zig");
 const edit = @import("edit.zig");
 const entry = @import("entry.zig");
 const formula_bar = @import("formula_bar.zig");
@@ -1301,7 +1302,7 @@ fn drawCellMixed(font: dvui.Font, rect: dvui.Rect.Physical, s: f32, cap_px: f32,
             continue;
         }
         const from_atlas = canvas_paint.drawRenderGlyphs(rect, r, fr, ink);
-        const flat = doc.state.flat.getWith(r, app.faceTable(), from_atlas) catch &.{};
+        const flat = doc.state.flat.getWith(r, app.faceTable(), from_atlas, curves.through(rect, fr)) catch &.{};
         for (flat) |piece| {
             const color: dvui.Color = switch (piece.kind) {
                 .ink => ink,
@@ -1404,7 +1405,7 @@ fn drawCellMarkup(rect: dvui.Rect.Physical, pad: f32, cap_px: f32, style: layout
     const prev_clip = dvui.clip(rect);
     defer dvui.clipSet(prev_clip);
     const from_atlas = canvas_paint.drawRenderGlyphs(rect, r, fr, ink);
-    const pieces = doc.state.flat.getWith(r, app.faceTable(), from_atlas) catch return from_atlas;
+    const pieces = doc.state.flat.getWith(r, app.faceTable(), from_atlas, curves.through(rect, fr)) catch return from_atlas;
     for (pieces) |piece| {
         const color: dvui.Color = switch (piece.kind) {
             .ink => ink,

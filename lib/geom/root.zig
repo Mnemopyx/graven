@@ -19,6 +19,8 @@ pub const earcut = topo.earcut;
 /// Outlines grown outward: a heavier weight.
 pub const grow = topo.grow;
 pub const simplify = topo.simplify;
+/// Curves as straight pieces for a screen (`apps/gui/curves.zig`).
+pub const flat = topo.flat;
 /// Multi-channel signed distance fields: glyphs drawn at any size, grown.
 pub const msdf = @import("msdf.zig");
 /// A stroke font: text as polylines, turned and sized freely (annotations).

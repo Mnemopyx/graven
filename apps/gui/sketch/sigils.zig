@@ -52,6 +52,9 @@ const ring: f32 = 10;
 const stand_off: f32 = 6;
 const spacing: f32 = 6;
 
+/// The most points a stroke has.
+const most_points = 33;
+
 /// An arc about `c` from `from` to `to` degrees, as a stroke.
 fn arc(comptime c: [2]f32, comptime r: f32, comptime from: f32, comptime to: f32, comptime n: usize) Stroke {
     const pts = comptime blk: {
@@ -59,6 +62,7 @@ fn arc(comptime c: [2]f32, comptime r: f32, comptime from: f32, comptime to: f32
         var out: [n + 1][2]f32 = undefined;
         for (&out, 0..) |*p, i| {
             const t = (from + (to - from) * @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(n))) * std.math.pi / 180.0;
+            // (Enough of them at its size: not drawn larger.)
             p.* = .{ c[0] + r * @cos(t), c[1] + r * @sin(t) };
         }
         break :blk out;
@@ -78,11 +82,11 @@ fn strokes(k: Kind) []const Stroke {
         // One line standing square on another.
         .perpendicular => &.{ &.{ .{ -1, -0.85 }, .{ 1, -0.85 } }, &.{ .{ 0, -0.85 }, .{ 0, 0.95 } } },
         // A line touching a circle.
-        .tangent => &.{ &.{ .{ -1, 0.5 }, .{ 1, 0.5 } }, comptime arc(.{ 0, -0.2 }, 0.7, 0, 360, 20) },
+        .tangent => &.{ &.{ .{ -1, 0.5 }, .{ 1, 0.5 } }, comptime arc(.{ 0, -0.2 }, 0.7, 0, 360, 32) },
         // A curve met squarely: its normal, the right angle marked.
         .normal => &.{ comptime arc(.{ 0, -2.45 }, 1.7, 58, 122, 10), &.{ .{ 0, -0.75 }, .{ 0, 1 } }, &.{ .{ 0, 0 }, .{ 0.65, 0 }, .{ 0.65, -0.85 } } },
         // A point (a small ring) on a curve.
-        .point_on => &.{ comptime arc(.{ 0, 0 }, 0.4, 0, 360, 14), comptime arc(.{ 0, -1.4 }, 1.4, 107, 138, 6), comptime arc(.{ 0, -1.4 }, 1.4, 73, 42, 6) },
+        .point_on => &.{ comptime arc(.{ 0, 0 }, 0.4, 0, 360, 24), comptime arc(.{ 0, -1.4 }, 1.4, 107, 138, 6), comptime arc(.{ 0, -1.4 }, 1.4, 73, 42, 6) },
         // Two shapes mirrored about an axis.
         .symmetric => &.{ &.{ .{ 0, -1 }, .{ 0, 1 } }, &.{ .{ -1, -0.6 }, .{ -0.4, 0 }, .{ -1, 0.6 } }, &.{ .{ 1, -0.6 }, .{ 0.4, 0 }, .{ 1, 0.6 } } },
         // Two strokes of one length.
@@ -598,12 +602,12 @@ pub fn drawOffers(area: dvui.Rect.Physical, q: dvui.Point.Physical) void {
 }
 
 /// A join offered: a point in its ring (made, it is the ring on the point).
-const joined = [_]Stroke{ arc(.{ 0, 0 }, 0.9, 0, 360, 20), arc(.{ 0, 0 }, 0.25, 0, 360, 10) };
+const joined = [_]Stroke{ arc(.{ 0, 0 }, 0.9, 0, 360, 32), arc(.{ 0, 0 }, 0.25, 0, 360, 16) };
 
 fn strokeSigil(drawn: []const Stroke, m: dvui.Point.Physical, thick: f32, colour: dvui.Color) void {
     const px = dvui.windowNaturalScale();
     for (drawn) |line| {
-        var pts: [24]dvui.Point.Physical = undefined;
+        var pts: [most_points]dvui.Point.Physical = undefined;
         for (line, pts[0..line.len]) |p, *o| o.* = .{ .x = m.x + p[0] * size / 2 * px, .y = m.y - p[1] * size / 2 * px };
         dvui.Path.stroke(.{ .points = pts[0..line.len] }, .{ .thickness = thick, .color = .{ .color = colour } });
     }
@@ -685,7 +689,7 @@ test "a sigil for every binding, inside its box; an order for every kind" {
         const shown = strokes(k).len > 0;
         try std.testing.expectEqual(order(k) <= 12, shown);
         for (strokes(k)) |line| {
-            try std.testing.expect(line.len >= 2 and line.len <= 24);
+            try std.testing.expect(line.len >= 2 and line.len <= most_points);
             for (line) |p| try std.testing.expect(@abs(p[0]) <= 1.05 and @abs(p[1]) <= 1.05);
         }
     }

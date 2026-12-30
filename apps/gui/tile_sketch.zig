@@ -18,6 +18,7 @@ const ref_planes = @import("view3d/ref_planes.zig");
 const ribbon_pane = @import("ribbon_pane.zig");
 const title_bar = @import("title_bar.zig");
 const doc = @import("doc.zig");
+const curves = @import("curves.zig");
 const geom = layout.geom;
 const TileId = layout.TileId;
 const occt3d = @import("graven_occt3d");
@@ -157,14 +158,9 @@ fn sketchPreview(id: layout.model.PrototypeId, ps: layout.model.PrototypeSketch)
     dvui.Path.stroke(.{ .points = &cp }, .{ .thickness = px, .color = .{ .color = canvas_colours.now.name.opacity(0.5) }, .closed = true });
     const a = dvui.currentWindow().arena();
     for (shapes) |sh| for (sh.outline.wires) |c| {
-        var pts: std.ArrayList(geom.Point) = .empty;
-        if (c.segments.len == 0) continue;
-        pts.append(a, c.segments[0].start()) catch return;
-        for (c.segments) |seg| app.flatten(a, &pts, seg, 0.5 / @as(f64, k)) catch return;
-        // Closed: the last point is the first again.
-        if (pts.items.len > 1) _ = pts.pop();
-        const phys = a.alloc(dvui.Point.Physical, pts.items.len) catch return;
-        for (pts.items, phys) |p, *o| o.* = toPx(p, k, ox, oy);
+        const pts = curves.ring(a, c.segments, .{ .tol = curves.at(k) }) catch return;
+        const phys = a.alloc(dvui.Point.Physical, pts.len) catch return;
+        for (pts, phys) |p, *o| o.* = toPx(p, k, ox, oy);
         dvui.Path.stroke(.{ .points = phys }, .{ .thickness = 1.5 * px, .color = .{ .color = canvas_colours.now.ink }, .closed = true });
     };
 }

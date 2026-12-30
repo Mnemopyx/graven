@@ -294,6 +294,7 @@ fn drawPolygon(r: dvui.Rect.Physical, n: u8) void {
     var pts: [8]dvui.Point.Physical = undefined;
     for (pts[0..n], 0..) |*p, i| {
         const a = std.math.pi * (0.5 + (2 * @as(f32, @floatFromInt(i)) + 1) / @as(f32, @floatFromInt(n)));
+        // A polygon's corners, not drawn round.
         p.* = .{ .x = c.x + radius * @cos(a), .y = c.y + radius * @sin(a) };
     }
     dvui.Path.stroke(.{ .points = pts[0..n] }, .{ .thickness = 1.5 * dvui.windowNaturalScale(), .closed = true, .color = .{ .color = dvui.themeGet().color(.control, .text) } });

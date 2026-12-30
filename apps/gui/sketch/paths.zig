@@ -9,6 +9,7 @@ const kact = keymap.act;
 const kmode = keymap.mode;
 const ribbon_pane = @import("../ribbon_pane.zig");
 const doc = @import("../doc.zig");
+const sketch_draw = @import("draw.zig");
 const geom = layout.geom;
 const app = @import("../main.zig");
 const canvas_tracks = @import("../canvas/tracks.zig");
@@ -164,11 +165,7 @@ pub fn skDrawWires(area: dvui.Rect.Physical, it: sketch_session.SkPlace) void {
             var segs: std.ArrayList(geom.Segment) = .empty;
             skl.pieces.appendSegments(s, ar, p, &segs) catch continue;
             for (segs.items) |sg| {
-                var pts: std.ArrayList(geom.Point) = .empty;
-                pts.append(ar, sg.start()) catch continue;
-                app.flatten(ar, &pts, sg, app.curve_px / doc.state.view.ppm) catch continue;
-                const phys = ar.alloc(dvui.Point.Physical, pts.items.len) catch continue;
-                for (pts.items, phys) |q, *o| o.* = sketch_session.skPx(area, it, q);
+                const phys = sketch_draw.skCurve(area, it, &.{sg});
                 dvui.Path.stroke(.{ .points = phys }, .{ .thickness = 5 * px, .color = .{ .color = colours.now.selected.opacity(0.25) } });
             }
         };

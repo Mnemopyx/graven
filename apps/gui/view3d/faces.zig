@@ -359,7 +359,7 @@ pub fn faceAt(s: Shown, ti: usize) ?FaceRef {
 /// owners: what a face of it is looked up in.
 pub fn shownFor(si: usize) ?Shown {
     if (si >= doc.state.model.spaces.items.len) return null;
-    const sl = mesh_jobs.sourceMesh(.{ .space = app.spaceId(si) }, mesh_jobs.depth_tolerance) orelse return null;
+    const sl = mesh_jobs.sourceMesh(.{ .space = app.spaceId(si) }, mesh_jobs.depth_tolerance, null) orelse return null;
     if (sl.failed != null) return null;
     return .{ .mesh = sl.mesh, .owners = sl.owners, .frames = sl.frames };
 }

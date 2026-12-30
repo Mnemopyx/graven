@@ -1048,8 +1048,9 @@ fn inward(s: *const skl.Sketch, ms: cdim.Measure, off: f64) bool {
     const ar = dvui.currentWindow().arena();
     const areas = skl.pieces.closedAreas(s, ar, skl.enclosed.curves(s, ar) catch return false) catch return false;
     const at = struct {
-        fn f(loops: []const []const geom.Point, p: geom.Point) bool {
-            for (loops) |l| {
+        fn f(loops: []const skl.pieces.ClosedArea, p: geom.Point) bool {
+            for (loops) |c| {
+                const l = c.poly;
                 var in = false;
                 for (l, 0..) |a, i| {
                     const b = l[(i + 1) % l.len];

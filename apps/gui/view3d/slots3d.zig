@@ -51,7 +51,7 @@ const stand_off = 0.03;
 /// the face's centre at the plane's origin.
 /// `turn`: the reference's turn on the tile, degrees (the text keeps its
 /// way up as on the 2D face).
-pub fn tileDecals(a: std.mem.Allocator, m: *const model.Model, placed: *const layout.place.Placed, pt: layout.place.PlacedTile, proto: model.TilePrototype, so: model.TileSolid, faces: anytype) ![]const Decal {
+pub fn tileDecals(a: std.mem.Allocator, m: *const model.Model, placed: *const layout.place.Placed, pt: layout.place.PlacedTile, proto: model.TilePrototype, so: model.TileSolid, faces: anytype, tol: f64) ![]const Decal {
     if (so.slots.len == 0) return &.{};
     const ri = m.reference3dIndex(layout.model.refId(so.reference)) orelse return &.{};
     const ref = m.references3d.items[ri].*;
@@ -84,7 +84,7 @@ pub fn tileDecals(a: std.mem.Allocator, m: *const model.Model, placed: *const la
         const ct = @cos(t);
         const st = @sin(t);
         var tris: std.ArrayList([3][2]f32) = .empty;
-        for (regions.items) |r| try regionTris(a, r, centre, ct, st, &tris);
+        for (regions.items) |r| try regionTris(a, r, centre, ct, st, &tris, tol);
         const c = colour orelse layout.art.Color{ .r = 0x1c, .g = 0x1d, .b = 0x21 };
         try out.append(a, .{ .plane = plane.*, .tris = tris.items, .colour = .{ .name = decal_name, .color = c, .look = .{ .gloss = 0.15 } } });
     }
@@ -94,12 +94,13 @@ pub fn tileDecals(a: std.mem.Allocator, m: *const model.Model, placed: *const la
 /// Region `r` (panel frame) triangulated into `out` in plane (u, v):
 /// moved so `centre` is at 0, turned by (`ct`, `st`), each triangle split
 /// until no edge is longer than `max_edge`.
-fn regionTris(a: std.mem.Allocator, r: geom.Region, centre: geom.Point, ct: f64, st: f64, out: *std.ArrayList([3][2]f32)) !void {
+fn regionTris(a: std.mem.Allocator, r: geom.Region, centre: geom.Point, ct: f64, st: f64, out: *std.ArrayList([3][2]f32), tol: f64) !void {
     var rings: std.ArrayList([]const geom.Point) = .empty;
     var areas: std.ArrayList(f64) = .empty;
     for (r.wires) |w| {
         if (w.segments.len == 0) continue;
-        const pts = try geom.grow.flatten(a, w, 0.01);
+        // (As fine as the mesh it is part of: not drawn by itself.)
+        const pts = try geom.grow.flatten(a, w, tol);
         var ring: std.ArrayList(geom.Point) = .empty;
         for (pts) |p| {
             const q: geom.Point = .{ .x = p.x - centre.x, .y = p.y - centre.y };

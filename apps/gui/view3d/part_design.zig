@@ -320,6 +320,7 @@ fn faceSketchMade(pi: usize, face: layout.model.FabFace) ?usize {
         for (placed.art) |pa| if (pa.cutout) for (pa.shapes) |sh| outlines.append(ar, sh.outline) catch {};
         for (placed.tiles) |t| if (t.grid == .hole) for (t.shapes) |sh| outlines.append(ar, sh.outline) catch {};
         for (outlines.items) |o| for (o.wires) |c| {
+            // What the sketch keeps: not drawn here.
             const pts = geom.grow.flatten(ar, c, 0.02) catch continue;
             if (pts.len < 2) continue;
             // What is placed is as shown: back into the panel's own frame.

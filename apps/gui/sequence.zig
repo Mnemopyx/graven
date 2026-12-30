@@ -12,6 +12,7 @@ const platform = @import("graven_platform");
 const app = @import("main.zig");
 const beds = @import("beds.zig");
 const doc = @import("doc.zig");
+const camera3d = @import("view3d/camera3d.zig");
 const docviews = @import("graven_ui").views;
 const i18n = @import("i18n.zig");
 const mesh_jobs = @import("view3d/mesh_jobs.zig");
@@ -138,15 +139,16 @@ pub fn sheetsShown(v: u8, plan: manufacture.Plan) []const struct { Sheet, bool }
 
 /// The mesh view `v` shows `plan` by: as it is after the step it is at. What
 /// it showed before stays until that is built.
-pub fn mesh(v: u8, plan: manufacture.Plan) @TypeOf(mesh_jobs.sourceMesh(undefined, 0)) {
+pub fn mesh(v: u8, plan: manufacture.Plan) @TypeOf(mesh_jobs.sourceMesh(undefined, 0, null)) {
     const at = of(v, plan);
+    const ppm: ?f64 = if (camera3d.cams[v].set) camera3d.cams[v].ppm else null;
     const want: mesh_jobs.MeshSource = if (at.done) |d| .{ .stage = .{ .plan = plan.id, .done = @intCast(d) } } else .{ .plan = plan.id };
-    if (mesh_jobs.sourceMesh(want, plan.tolerance)) |sl| {
+    if (mesh_jobs.sourceMesh(want, plan.tolerance, ppm)) |sl| {
         if (at.since == 0) at.since = platform.monotonicNs();
         at.last = want;
         return sl;
     }
-    return mesh_jobs.sourceMesh(at.last orelse return null, plan.tolerance);
+    return mesh_jobs.sourceMesh(at.last orelse return null, plan.tolerance, ppm);
 }
 
 /// How long parts take to come away, ns.

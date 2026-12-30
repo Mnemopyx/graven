@@ -19,6 +19,7 @@ const ref_planes = @import("view3d/ref_planes.zig");
 const ribbon_pane = @import("ribbon_pane.zig");
 const title_bar = @import("title_bar.zig");
 const doc = @import("doc.zig");
+const curves = @import("curves.zig");
 const geom = layout.geom;
 const TileId = layout.TileId;
 const occt3d = @import("graven_occt3d");
@@ -124,7 +125,7 @@ var figure_ink: struct {
     of: layout.model.ObjectId = .none,
     turn: u64 = 0,
     shapes: []const layout.art.Shape = &.{},
-    regions: []const geom.fill.Region = &.{},
+    shown: []curves.Shown = &.{},
 } = .{};
 
 pub fn figureInk(index: usize) ?[]const layout.art.Shape {
@@ -138,17 +139,10 @@ pub fn figureInk(index: usize) ?[]const layout.art.Shape {
     fi.of = id;
     fi.turn = signals.turn();
     fi.shapes = layout.figure.ink(a, doc.state.model.figures.items[index].*, figure_tol) catch &.{};
-    const regions = a.alloc(geom.fill.Region, fi.shapes.len) catch return fi.shapes;
-    for (fi.shapes, regions) |sh, *r| {
-        const lines = a.alloc([]const geom.Point, sh.outline.wires.len) catch return fi.shapes;
-        for (sh.outline.wires, lines) |c, *l| {
-            var pts: std.ArrayList(geom.Point) = .empty;
-            for (c.segments) |seg| app.flatten(a, &pts, seg, figure_tol) catch {};
-            l.* = pts.items;
-        }
-        r.* = geom.fill.nonzero(a, lines, figure_tol * 0.1) catch .{ .loops = &.{}, .triangles = &.{} };
-    }
-    fi.regions = regions;
+    fi.shown = &.{};
+    const shown = a.alloc(curves.Shown, fi.shapes.len) catch return fi.shapes;
+    for (fi.shapes, shown) |sh, *o| o.* = .of(sh.outline);
+    fi.shown = shown;
     return fi.shapes;
 }
 
@@ -175,13 +169,13 @@ fn drawInk(r: dvui.Rect.Physical, index: usize, shapes: []const layout.art.Shape
     const lifo = dvui.currentWindow().lifo();
     const Index = dvui.Vertex.Index;
     for (shapes, 0..) |sh, k| {
-        if (k >= figure_ink.regions.len) break;
+        if (k >= figure_ink.shown.len) break;
         const col = switch (sh.paint.fill) {
             .solid => |c| c,
             else => continue,
         };
         const pma: dvui.Color.PMA = .fromColor(.{ .r = col.r, .g = col.g, .b = col.b, .a = col.a });
-        const tris = figure_ink.regions[k].triangles;
+        const tris = figure_ink.shown[k].get(figure_ink.arena.?.allocator(), .{ .tol = curves.at(s) }).region.triangles;
         const batch = 20000;
         var from: usize = 0;
         while (from < tris.len) : (from += batch) {

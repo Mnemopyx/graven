@@ -1204,6 +1204,7 @@ fn dropBridge(key: dvui.Rect.Physical, panel_top: f32, colour: dvui.Color) void 
         var arc: [n_arc + 1]dvui.Point.Physical = undefined;
         for (0..n_arc + 1) |i| {
             const t = @as(f32, @floatFromInt(i)) / n_arc * (std.math.pi / 2.0);
+            // (4 pixels round: not drawn larger.)
             arc[i] = .{ .x = c.x - side * f * @cos(t), .y = c.y + f * @sin(t) };
             b.appendVertex(.{ .pos = arc[i], .col = at(arc[i].y, top, bottom, foot, colour) });
             vi += 1;

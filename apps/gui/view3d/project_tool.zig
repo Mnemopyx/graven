@@ -9,6 +9,7 @@ const app = @import("../main.zig");
 const camera3d = @import("camera3d.zig");
 const shade3d = @import("shade3d.zig");
 const doc = @import("../doc.zig");
+const curves = @import("../curves.zig");
 const faces = @import("faces.zig");
 const face_tool = @import("face_tool.zig");
 const tools = @import("graven_tools");
@@ -46,7 +47,7 @@ pub fn projPreview(v: u8, si: usize, area: dvui.Rect.Physical, cam: camera3d.Cam
     if (!tools.canvas.projectTakes(face_tool.faceOf(si, h))) return;
     for (fs) |f| for (0..1 + f.holes.len) |wi| {
         const w = if (wi == 0) f.outer else f.holes[wi - 1];
-        const pts = geom.grow.flatten(ar, w, 0.05) catch continue;
+        const pts = curves.ring(ar, w.segments, .{ .tol = curves.at(cam.ppm) }) catch continue;
         var line = ar.alloc(dvui.Point.Physical, pts.len) catch continue;
         for (pts, 0..) |q, i| {
             var r: [3]f64 = undefined;

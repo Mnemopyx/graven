@@ -6,6 +6,7 @@ const icons = @import("../icons.zig");
 const accepted = @import("../fields.zig");
 const ui_labels = @import("../labels.zig");
 const doc = @import("../doc.zig");
+const curves = @import("../curves.zig");
 const writing = @import("../writing.zig");
 const words = @import("../words.zig");
 const geom = layout.geom;
@@ -388,13 +389,8 @@ pub fn drawConstraintMarks(area: dvui.Rect.Physical) void {
     if (!canvas_tracks.quietText()) if (canvas_select.contextObject()) |id| if (constrain.parentOf(m, id)) |parent| if (constrain.originOf(m, id)) |o| {
         const q = doc.state.view.toPx(area, canvas_select.inSpace(parent, o));
         const r: f32 = 5 * px;
-        var ring: [17]dvui.Point.Physical = undefined;
-        for (&ring, 0..) |*p, k| {
-            const t = @as(f32, @floatFromInt(k)) / 16.0 * 2 * std.math.pi;
-            p.* = .{ .x = q.x + r * @cos(t), .y = q.y + r * @sin(t) };
-        }
         const ink: dvui.ColorOrGradient = .{ .color = canvas_colours.now.constraint };
-        dvui.Path.stroke(.{ .points = &ring }, .{ .thickness = 1.5 * px, .color = ink });
+        dvui.Path.stroke(.{ .points = curves.circle(q, r) }, .{ .thickness = 1.5 * px, .color = ink, .closed = true });
         dvui.Path.stroke(.{ .points = &.{ .{ .x = q.x - 2 * r, .y = q.y }, .{ .x = q.x + 2 * r, .y = q.y } } }, .{ .thickness = px, .color = ink });
         dvui.Path.stroke(.{ .points = &.{ .{ .x = q.x, .y = q.y - 2 * r }, .{ .x = q.x, .y = q.y + 2 * r } } }, .{ .thickness = px, .color = ink });
     };

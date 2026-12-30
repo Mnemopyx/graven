@@ -12,6 +12,7 @@ const sheet_view = @import("../sheet/root.zig");
 const manufacture_view = @import("../manufacture_view.zig");
 const style_props = @import("../style_props.zig");
 const doc = @import("../doc.zig");
+const curves = @import("../curves.zig");
 const geom = layout.geom;
 const Boundary = geom.path.Path;
 const Parent = layout.model.Parent;
@@ -130,16 +131,16 @@ fn figurePlaceOf(id: layout.model.ObjectId) ?layout.model.FigurePlace {
     return null;
 }
 
-/// A figure's ink as triangles in its own coordinates, worked out once
-/// per figure (its paths' identity) and kept.
+/// A figure's ink in its own coordinates, worked out once per figure (its
+/// paths' identity) and kept; its outlines as a view needs them.
 pub const FigureTris = struct {
     paths: [*]const layout.figure.Path,
     bounds: geom.Box,
     fills: []layout.art.Fill,
-    tris: [][]const [3]geom.Point,
-    /// Its cutout fills' areas as closed polylines, marked with an
-    /// informational fill (screen units) instead of drawn as ink.
-    cutouts: []const []const geom.Point = &.{},
+    shown: []curves.Shown,
+    /// Its cutout fills' areas, marked with an informational fill (screen
+    /// units) instead of drawn as ink.
+    cutouts: []curves.Shown = &.{},
     /// Made of the figure as this shows it (`inkAs`).
     map: geom.Affine = .identity,
 };
@@ -166,14 +167,10 @@ fn trisOfFigure(f: layout.figure.Figure) ?FigureTris {
     const a = doc.figure_tris_arena.?.allocator();
     // Cutout fills are marks, not ink: their areas kept apart.
     var inked: std.ArrayList(layout.figure.Path) = .empty;
-    var cut: std.ArrayList([]const geom.Point) = .empty;
+    var cut: std.ArrayList(geom.Wire) = .empty;
     for (f.paths) |p| {
         if (p.cutout) |cs| {
-            for (cs) |ct| {
-                var pts: std.ArrayList(geom.Point) = .empty;
-                for (ct.segments) |seg| app.flatten(a, &pts, seg, layout.model.figure_tolerance) catch {};
-                cut.append(a, pts.items) catch return null;
-            }
+            cut.appendSlice(a, cs) catch return null;
             if (p.stroke == null) continue;
             var q = p;
             q.fill = null;
@@ -184,27 +181,19 @@ fn trisOfFigure(f: layout.figure.Figure) ?FigureTris {
     g.paths = inked.items;
     const shapes = layout.figure.ink(a, g, layout.model.figure_tolerance) catch return null;
     const fills = a.alloc(layout.art.Fill, shapes.len) catch return null;
-    const tris = a.alloc([]const [3]geom.Point, shapes.len) catch return null;
-    for (shapes, fills, tris) |sh, *c, *t| {
+    const shown = a.alloc(curves.Shown, shapes.len) catch return null;
+    for (shapes, fills, shown) |sh, *c, *o| {
         c.* = switch (sh.paint.fill) {
             .solid, .image => sh.paint.fill,
             else => .{ .solid = .{ .r = 0, .g = 0, .b = 0, .a = 255 } },
         };
-        const lines = a.alloc([]const geom.Point, sh.outline.wires.len) catch return null;
-        for (sh.outline.wires, lines) |ct, *l| {
-            var pts: std.ArrayList(geom.Point) = .empty;
-            for (ct.segments) |seg| app.flatten(a, &pts, seg, layout.model.figure_tolerance) catch {};
-            l.* = pts.items;
-        }
-        const region = geom.fill.nonzero(a, lines, layout.model.figure_tolerance * 0.1) catch {
-            t.* = &.{};
-            continue;
-        };
-        t.* = region.triangles;
+        o.* = .of(sh.outline);
     }
+    const cutouts = a.alloc(curves.Shown, @min(1, cut.items.len)) catch return null;
+    for (cutouts) |*o| o.* = .of(.{ .wires = cut.items });
     // Its bounds are its whole ink's, as placement measures them.
     const bounds = if (cut.items.len == 0) layout.figure.inkBounds(shapes) else layout.figure.inkBounds(layout.figure.ink(a, f, layout.model.figure_tolerance) catch return null);
-    return .{ .paths = f.paths.ptr, .bounds = bounds, .fills = fills, .tris = tris, .cutouts = cut.items };
+    return .{ .paths = f.paths.ptr, .bounds = bounds, .fills = fills, .shown = shown, .cutouts = cutouts };
 }
 
 /// Figure `fi`'s ink (`draft`: as it is being edited) drawn as `map` takes
@@ -237,7 +226,10 @@ pub fn drawFigure(area: dvui.Rect.Physical, of: ObjectId, fi: usize, draft: bool
 fn drawFigureTris(area: dvui.Rect.Physical, ft: FigureTris, to: geom.Affine, alpha: f32) void {
     const lifo = dvui.currentWindow().lifo();
     const Index = dvui.Vertex.Index;
-    for (ft.tris, ft.fills) |tris, fill| {
+    const arena = if (doc.figure_tris_arena) |*ar| ar.allocator() else return;
+    const seen = curves.mapped(area, to);
+    for (ft.shown, ft.fills) |*sh, fill| {
+        const tris = sh.get(arena, seen).region.triangles;
         const tex: ?dvui.Texture = if (fill == .image) canvas_paint.imageFileTexture(fill.image.image) else null;
         const col = if (tex != null) layout.art.Color{ .r = 255, .g = 255, .b = 255 } else fill.at(.{ .x = 0, .y = 0 }) orelse continue;
         const pma: dvui.Color.PMA = .fromColor((if (tex != null) app.pictureColor() else app.lineColor(.{ .r = col.r, .g = col.g, .b = col.b, .a = col.a })).opacity(alpha * dvui.currentWindow().alpha));
@@ -258,11 +250,12 @@ fn drawFigureTris(area: dvui.Rect.Physical, ft: FigureTris, to: geom.Affine, alp
         }
     }
     // Its cutouts, marked.
-    if (ft.cutouts.len > 0) {
-        const arena = dvui.currentWindow().arena();
-        const loops = arena.alloc([]const geom.Point, ft.cutouts.len) catch return;
-        for (ft.cutouts, loops) |l, *o| {
-            const pts = arena.alloc(geom.Point, l.len) catch return;
+    for (ft.cutouts) |*c| {
+        const frame = dvui.currentWindow().arena();
+        const lines = c.get(arena, seen).lines;
+        const loops = frame.alloc([]const geom.Point, lines.len) catch return;
+        for (lines, loops) |l, *o| {
+            const pts = frame.alloc(geom.Point, l.len) catch return;
             for (l, pts) |q, *p| {
                 const v = doc.state.view.toPx(area, to.apply(q));
                 p.* = .{ .x = v.x, .y = v.y };

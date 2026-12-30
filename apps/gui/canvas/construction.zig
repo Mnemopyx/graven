@@ -11,6 +11,7 @@
 
 const std = @import("std");
 const dvui = @import("dvui");
+const curves = @import("../curves.zig");
 
 pub const Pattern = enum {
     dashed,
@@ -242,20 +243,10 @@ pub fn point(at: dvui.Point.Physical, c: dvui.Color, size: f32) void {
             dvui.Path.stroke(.{ .points = &.{ .{ .x = at.x, .y = at.y - r }, .{ .x = at.x, .y = at.y + r } } }, .{ .thickness = th, .color = .{ .color = c } });
         },
         .ring => {
-            var pts: [16]dvui.Point.Physical = undefined;
-            for (&pts, 0..) |*p, i| {
-                const t: f32 = @as(f32, @floatFromInt(i)) / 16 * 2 * std.math.pi;
-                p.* = .{ .x = at.x + r * 0.8 * @cos(t), .y = at.y + r * 0.8 * @sin(t) };
-            }
-            dvui.Path.stroke(.{ .points = &pts }, .{ .thickness = th, .color = .{ .color = c }, .closed = true });
+            dvui.Path.stroke(.{ .points = curves.circle(at, r * 0.8) }, .{ .thickness = th, .color = .{ .color = c }, .closed = true });
         },
         .dot => {
-            var pts: [12]dvui.Point.Physical = undefined;
-            for (&pts, 0..) |*p, i| {
-                const t: f32 = @as(f32, @floatFromInt(i)) / 12 * 2 * std.math.pi;
-                p.* = .{ .x = at.x + r * 0.6 * @cos(t), .y = at.y + r * 0.6 * @sin(t) };
-            }
-            dvui.Path.fillConvex(.{ .points = &pts }, .{ .color = .{ .color = c } });
+            dvui.Path.fillConvex(.{ .points = curves.circle(at, r * 0.6) }, .{ .color = .{ .color = c } });
         },
         .square => {
             const h = r * 0.7;

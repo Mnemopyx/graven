@@ -15,6 +15,7 @@ const camera3d = @import("camera3d.zig");
 const mesh_jobs = @import("mesh_jobs.zig");
 const gen_objects = @import("../gen_objects.zig");
 const doc = @import("../doc.zig");
+const curves = @import("../curves.zig");
 
 /// Each view's cut plane (`section3d`), in a 3D view.
 pub var view_cuts: [docviews.max_views]section3d.Cut = @splat(.{});
@@ -29,13 +30,16 @@ var exact_cuts: [docviews.max_views]?struct { key: u64, arena: std.heap.ArenaAll
 /// The exact section (OCCT) by `cut` of the solids a 3D view shows: the
 /// mesh's own (`ms.solids`, panels as made) and space `si`'s generated
 /// objects, as segments in the section's coordinates (each face's wires
-/// flattened within 0.005 mm), kept for view `view` until the cut or the
+/// flattened as `ppm` pixels a millimetre need), kept for view `view` until the cut or the
 /// solids change; with how many solids it cut.
-fn exactCut(view: usize, si: ?usize, ms: occt3d.Mesh, cut: section3d.Cut) ?struct { segs: []const section3d.Seg, n: usize } {
+fn exactCut(view: usize, si: ?usize, ms: occt3d.Mesh, cut: section3d.Cut, ppm: f64) ?struct { segs: []const section3d.Seg, n: usize } {
     const axis = cut.axis orelse return null;
     const gens = if (si) |i| doc.state.model.spaces.items[i].generated.items else &.{};
     if (gens.len == 0 and ms.solids.len == 0) return null;
+    // Made again when it is seen from twice as near.
+    const tol = curves.at(std.math.exp2(@ceil(@log2(@max(ppm, 1e-6)))));
     var h = std.hash.Wyhash.init(@backingInt(axis));
+    h.update(std.mem.asBytes(&tol));
     h.update(std.mem.asBytes(&cut.at));
     h.update(std.mem.asBytes(&@intFromPtr(ms.solids.ptr)));
     h.update(std.mem.asBytes(&ms.solids.len));
@@ -57,7 +61,7 @@ fn exactCut(view: usize, si: ?usize, ms: occt3d.Mesh, cut: section3d.Cut) ?struc
     const uv = axis.plane();
     const one = struct {
         /// Solid `s`, standing at `off`, cut; its section appended.
-        fn f(al: std.mem.Allocator, out: *std.ArrayList(section3d.Seg), s: *occt3d.Solid, off: [3]f64, ax: section3d.Axis, at: f64, plane: [2]usize) bool {
+        fn f(al: std.mem.Allocator, out: *std.ArrayList(section3d.Seg), s: *occt3d.Solid, off: [3]f64, ax: section3d.Axis, at: f64, plane: [2]usize, near: f64) bool {
             // The plane in the solid's own frame, its u and v as the
             // section's (`Axis.plane`), and the shift back.
             const pl: occt3d.Plane = switch (ax) {
@@ -65,7 +69,7 @@ fn exactCut(view: usize, si: ?usize, ms: occt3d.Mesh, cut: section3d.Cut) ?struc
                 .y => .{ .o = .{ 0, at - off[1], 0 }, .x = .{ 1, 0, 0 }, .n = .{ 0, -1, 0 } },
                 .z => .{ .o = .{ 0, 0, at - off[2] }, .x = .{ 1, 0, 0 }, .n = .{ 0, 0, 1 } },
             };
-            const outlines = occt3d.section(al, s, pl, 0.005) catch return false;
+            const outlines = occt3d.section(al, s, pl, near) catch return false;
             for (outlines) |pts| {
                 for (pts, 0..) |p, i| {
                     const q = pts[(i + 1) % pts.len];
@@ -76,12 +80,12 @@ fn exactCut(view: usize, si: ?usize, ms: occt3d.Mesh, cut: section3d.Cut) ?struc
         }
     }.f;
     for (ms.solids) |k| {
-        if (one(a, &segs, k.solid, .{ k.at[0], k.at[1], 0 }, axis, cut.at, uv)) n += 1;
+        if (one(a, &segs, k.solid, .{ k.at[0], k.at[1], 0 }, axis, cut.at, uv, tol)) n += 1;
     }
     for (gens) |g| {
         const gc = gen_objects.genCache(g.*) orelse continue;
         const s = gc.solid orelse continue;
-        if (one(a, &segs, s, .{ g.at.x, g.at.y, 0 }, axis, cut.at, uv)) n += 1;
+        if (one(a, &segs, s, .{ g.at.x, g.at.y, 0 }, axis, cut.at, uv, tol)) n += 1;
     }
     exact_cuts[view] = .{ .key = key, .arena = arena, .segs = segs.items, .n = n };
     return .{ .segs = segs.items, .n = n };
@@ -128,7 +132,7 @@ pub fn drawCut(view: usize, area: dvui.Rect.Physical, c: camera3d.Cam3d, ms: occ
     }
     // Generated objects' solids are at hand: cut exactly (OCCT), their
     // mesh left out of the slice; the rest sliced from the mesh.
-    const exact = exactCut(view, cut_space, ms, cut.*);
+    const exact = exactCut(view, cut_space, ms, cut.*, c.ppm);
     if (exact != null) {
         for (ms.colour, 0..) |col, i| if (app.isGenerated(col)) {
             skip[i] = true;

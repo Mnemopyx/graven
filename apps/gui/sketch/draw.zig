@@ -13,6 +13,7 @@ const kact = keymap.act;
 const kmode = keymap.mode;
 const ribbon_pane = @import("../ribbon_pane.zig");
 const doc = @import("../doc.zig");
+const curves = @import("../curves.zig");
 const geom = layout.geom;
 const app = @import("../main.zig");
 const canvas_paint = @import("../canvas/paint.zig");
@@ -91,11 +92,7 @@ pub fn skDrawGeometry(area: dvui.Rect.Physical, it: sketch_session.SkPlace, g: s
             var segs: std.ArrayList(geom.Segment) = .empty;
             s.appendSegments(a, g, &segs) catch return;
             for (segs.items) |seg| {
-                var pts: std.ArrayList(geom.Point) = .empty;
-                pts.append(a, seg.start()) catch return;
-                app.flatten(a, &pts, seg, app.curve_px / doc.state.view.ppm) catch return;
-                const phys = a.alloc(dvui.Point.Physical, pts.items.len) catch return;
-                for (pts.items, phys) |p, *o| o.* = sketch_session.skPx(area, it, p);
+                const phys = skCurve(area, it, &.{seg});
                 if (dashed) {
                     skDashed(phys, colour, thick);
                 } else stroke(phys, thick, colour);
@@ -104,12 +101,7 @@ pub fn skDrawGeometry(area: dvui.Rect.Physical, it: sketch_session.SkPlace, g: s
         .segment, .circle, .arc, .ellipse, .bezier => {
             var segs: std.ArrayList(geom.Segment) = .empty;
             s.appendSegments(a, g, &segs) catch return;
-            var pts: std.ArrayList(geom.Point) = .empty;
-            if (segs.items.len == 0) return;
-            pts.append(a, segs.items[0].start()) catch return;
-            for (segs.items) |seg| app.flatten(a, &pts, seg, app.curve_px / doc.state.view.ppm) catch return;
-            const phys = a.alloc(dvui.Point.Physical, pts.items.len) catch return;
-            for (pts.items, phys) |p, *o| o.* = sketch_session.skPx(area, it, p);
+            const phys = skCurve(area, it, segs.items);
             if (dashed) {
                 skDashed(phys, colour, thick);
             } else stroke(phys, thick, colour);
@@ -261,7 +253,7 @@ fn skDrawAreaPreview(area: dvui.Rect.Physical, it: sketch_session.SkPlace) void 
     const all = sketch_ink.skAreas(it.sketch, q);
     if (all.len == 0) return;
     const k = @min(sketch_ink.sk_area_level, @as(u32, @intCast(all.len - 1)));
-    if (sketch_tools.sk_tool == .tessellate) if (skRegionOf(it.sketch, all[k].found)) |r| canvas_paint.fillRegion(area, r, it.at, .{ .flat = colours.now.hover.opacity(0.18) });
+    if (sketch_tools.sk_tool == .tessellate) if (skRegionOf(it.sketch, curves.mapped(area, it.to()), all[k].found)) |r| canvas_paint.fillRegion(area, r, it.at, .{ .flat = colours.now.hover.opacity(0.18) });
     for (all[k].found) |f| {
         skDrawFound(area, it, f, colours.now.hover.opacity(0.3), 9 * px);
         skDrawFound(area, it, f, colours.now.hover.opacity(0.9), 2 * px);
@@ -272,7 +264,7 @@ fn skDrawAreaPreview(area: dvui.Rect.Physical, it: sketch_session.SkPlace) void 
 }
 
 /// The area pieces `found` go round, even-odd, to fill.
-fn skRegionOf(s: *const skl.Sketch, found: []const skl.pieces.Found) ?geom.fill.Region {
+fn skRegionOf(s: *const skl.Sketch, seen: curves.Seen, found: []const skl.pieces.Found) ?geom.fill.Region {
     const a = dvui.currentWindow().arena();
     var segs: std.ArrayList(geom.Segment) = .empty;
     for (found) |f| skl.pieces.foundSegments(s, a, f, &segs) catch return null;
@@ -280,11 +272,8 @@ fn skRegionOf(s: *const skl.Sketch, found: []const skl.pieces.Found) ?geom.fill.
     if (ch.wires.len == 0 or ch.open > 0) return null;
     const loops = a.alloc([]geom.Point, ch.wires.len) catch return null;
     for (ch.wires, loops) |w, *l| {
-        var pts: std.ArrayList(geom.Point) = .empty;
         if (w.segments.len == 0) return null;
-        pts.append(a, w.segments[0].start()) catch return null;
-        for (w.segments) |g| app.flatten(a, &pts, g, app.curve_px / doc.state.view.ppm) catch return null;
-        l.* = pts.items;
+        l.* = @constCast(curves.ring(a, w.segments, seen) catch return null);
     }
     // Every second loop in turned the other way, so its inside is not filled.
     for (loops, 0..) |l, i| {
@@ -294,7 +283,7 @@ fn skRegionOf(s: *const skl.Sketch, found: []const skl.pieces.Found) ?geom.fill.
         };
         if ((ch.wires[i].signedArea() < 0) != within) std.mem.reverse(geom.Point, l);
     }
-    return geom.fill.nonzero(a, loops, 1e-3) catch null;
+    return geom.fill.nonzero(a, loops, seen.tol * 0.1) catch null;
 }
 
 /// The area tools' note beside the pointer: above it, the values being below.
@@ -308,18 +297,22 @@ fn skAreaLabel(area: dvui.Rect.Physical, it: sketch_session.SkPlace, q: geom.Poi
     dvui.renderText(.{ .font = font, .text = text, .rs = .{ .r = r, .s = px }, .p = .{ .x = r.x + 4 * px, .y = r.y + 2 * px }, .color = colours.now.readout_text }) catch {};
 }
 
+/// `segs`, end to end, as points on the screen.
+pub fn skCurve(area: dvui.Rect.Physical, it: sketch_session.SkPlace, segs: []const geom.Segment) []const dvui.Point.Physical {
+    const a = dvui.currentWindow().arena();
+    const pts = curves.run(a, segs, curves.mapped(area, it.to())) catch return &.{};
+    const phys = a.alloc(dvui.Point.Physical, pts.len) catch return &.{};
+    for (pts, phys) |p, *o| o.* = sketch_session.skPx(area, it, p);
+    return phys;
+}
+
 /// A chosen piece of a curve, stroked on the screen.
 pub fn skDrawFound(area: dvui.Rect.Physical, it: sketch_session.SkPlace, f: skl.pieces.Found, colour: dvui.Color, thick: f32) void {
     const a = dvui.currentWindow().arena();
     var segs: std.ArrayList(geom.Segment) = .empty;
     skl.pieces.foundSegments(it.sketch, a, f, &segs) catch return;
     if (segs.items.len == 0) return;
-    var pts: std.ArrayList(geom.Point) = .empty;
-    pts.append(a, segs.items[0].start()) catch return;
-    for (segs.items) |seg| app.flatten(a, &pts, seg, app.curve_px / doc.state.view.ppm) catch return;
-    const phys = a.alloc(dvui.Point.Physical, pts.items.len) catch return;
-    for (pts.items, phys) |p, *o| o.* = sketch_session.skPx(area, it, p);
-    stroke(phys, thick, colour);
+    stroke(skCurve(area, it, segs.items), thick, colour);
 }
 
 /// The primitive picked in Properties' constraint list: haloed.
@@ -350,21 +343,11 @@ fn skDrawFlash(area: dvui.Rect.Physical, it: sketch_session.SkPlace) void {
 }
 
 pub fn skDot(c: dvui.Point.Physical, r: f32, colour: dvui.Color) void {
-    var pts: [12]dvui.Point.Physical = undefined;
-    for (&pts, 0..) |*p, k| {
-        const t: f32 = @as(f32, @floatFromInt(k)) / 12 * 2 * std.math.pi;
-        p.* = .{ .x = c.x + r * @cos(t), .y = c.y + r * @sin(t) };
-    }
-    dvui.Path.fillConvex(.{ .points = &pts }, .{ .color = .{ .color = colour } });
+    dvui.Path.fillConvex(.{ .points = curves.circle(c, r) }, .{ .color = .{ .color = colour } });
 }
 
 pub fn skRing(c: dvui.Point.Physical, r: f32, colour: dvui.Color, thick: f32) void {
-    var pts: [16]dvui.Point.Physical = undefined;
-    for (&pts, 0..) |*p, k| {
-        const t: f32 = @as(f32, @floatFromInt(k)) / 16 * 2 * std.math.pi;
-        p.* = .{ .x = c.x + r * @cos(t), .y = c.y + r * @sin(t) };
-    }
-    dvui.Path.stroke(.{ .points = &pts }, .{ .thickness = thick, .color = .{ .color = colour }, .closed = true });
+    dvui.Path.stroke(.{ .points = curves.circle(c, r) }, .{ .thickness = thick, .color = .{ .color = colour }, .closed = true });
 }
 
 /// The sketch being edited, over the dimmed canvas.
@@ -438,8 +421,10 @@ fn drawGeometryLayer(area: dvui.Rect.Physical, it: sketch_session.SkPlace, an: ?
     // it goes (left out of a large sketch then: worked out every frame).
     {
         const dragged = sketch_run.holding() and sketch_run.shown() != null;
-        const closed = if (!dragged) doc.sk_closed else if (s.geometry.items.len <= 200) sketch_session.skClosed(s, dvui.currentWindow().arena()) else &.{};
-        for (closed) |r| canvas_paint.fillRegion(area, r, it.at, .{ .flat = colours.now.area_closed.opacity(0.16) });
+        const closed: []curves.Shown = if (!dragged) doc.sk_closed else if (s.geometry.items.len <= 200) sketch_session.skClosed(s, dvui.currentWindow().arena()) else &.{};
+        const kept = if (!dragged) if (doc.sk_an_arena) |*ar| ar.allocator() else null else null;
+        const seen = curves.view(area, it.at);
+        for (closed) |*r| canvas_paint.fillRegion(area, r.get(kept orelse dvui.currentWindow().arena(), seen).region, it.at, .{ .flat = colours.now.area_closed.opacity(0.16) });
     }
     if (it.shows(.construction)) sketch_guides.draw(area, it, 0, px);
     const faded = sketch_guides.faded(s, s.geometry.items.len);
@@ -713,13 +698,7 @@ pub fn skBezierHandles(area: dvui.Rect.Physical, it: sketch_session.SkPlace, s: 
 
 /// Geometry being drawn or dragged, in the selection's colour.
 fn skPreview(area: dvui.Rect.Physical, it: sketch_session.SkPlace, segs: []const geom.Segment, strength: f32) void {
-    const a = dvui.currentWindow().arena();
-    var pts: std.ArrayList(geom.Point) = .empty;
-    pts.append(a, segs[0].start()) catch return;
-    for (segs) |seg| app.flatten(a, &pts, seg, app.curve_px / doc.state.view.ppm) catch return;
-    const phys = a.alloc(dvui.Point.Physical, pts.items.len) catch return;
-    for (pts.items, phys) |p, *o| o.* = sketch_session.skPx(area, it, p);
-    stroke(phys, 1.5 * dvui.windowNaturalScale(), colours.now.preview.opacity(strength));
+    stroke(skCurve(area, it, segs), 1.5 * dvui.windowNaturalScale(), colours.now.preview.opacity(strength));
 }
 
 /// Beside the pointer while drawing or dragging (Mnemopyx 2026-12-21): a

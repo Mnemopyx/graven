@@ -146,9 +146,21 @@ fn scrollPans() bool {
     };
 }
 
-/// Zooms by `z` keeping point `p` (device pixels in `area`) where it is.
-pub fn zoomAbout(area: dvui.Rect.Physical, p: dvui.Point.Physical, z: f64) void {
-    if (!(z > 0) or !std.math.isFinite(z)) return;
+/// The nearest and farthest a view goes, pixels a millimetre: a pixel is a
+/// nanometre, or ten metres. Past that a number on the screen no longer
+/// holds a place.
+const nearest = 1e6;
+const farthest = 1e-4;
+
+/// `by`, or as much of it as keeps a view of `ppm` within those.
+pub fn heldZoom(ppm: f64, by: f64) f64 {
+    if (!(by > 0) or !std.math.isFinite(by) or !(ppm > 0)) return 1;
+    return std.math.clamp(ppm * by, @min(farthest, ppm), @max(nearest, ppm)) / ppm;
+}
+
+/// Zooms by `by` keeping point `p` (device pixels in `area`) where it is.
+pub fn zoomAbout(area: dvui.Rect.Physical, p: dvui.Point.Physical, by: f64) void {
+    const z = heldZoom(doc.state.view.ppm, by);
     const at = doc.state.view.toMm(area, p);
     doc.state.view.ppm *= z;
     doc.state.view.fit = null;

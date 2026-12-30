@@ -2179,3 +2179,15 @@ Mnemopyx, 2026-12-30, of the reassessment of sketching: "Faults, typing and ribb
 - **Radii are called r** while drawing (`Question.radius`).
 - **R and D on a circle picked by its center** are its own diameter. **D or L on a rectangle chosen whole** is its width, I its height; one it has already opens. D on a path whose length is held opens that instead of making another.
 - **The sketch ribbon** has the sketch's tools, layers, grid snap, rulers and the view's keys: the canvas's tools (`common`) are off it. A key letter shows on a ribbon key only when that key does it in a sketch (`ribbon_pane.badgeOfAction`). The expression line shows in a sketch only while text in it is edited.
+
+## Curves drawn as close as the screen shows (2026-12-30)
+
+Mnemopyx, 2026-12-30: "Flattened curve approximations of exact geometry need to be drawn such that approximate error compared to the exact curve is limited at the display resolution."
+
+- **The rule**: no straight piece drawn is further than a tenth of a physical pixel from its curve (`curves.px`), at any zoom. Before, a piece could be off by up to 0.4 px, figures and plans by a fixed number of millimetres, and a circle had at most 1024 sides, so its corners showed from near.
+- **`apps/gui/curves.zig`** is where every curve on the screen is made into pieces: `view`, `mapped` and `through` say how close a view needs it and which part is in sight; `run`, `ring` and `circle` make the points; `Shown` keeps an outline with its fill until a view comes nearer. `scripts/check-curves.py` (in `zig build checks`) refuses others.
+- **Only what is in sight is refined** (zparades `src/2d/flat.zig`): each curve is halved until a piece is close enough or out of the view, so there is no limit on how fine it gets and a view from very near costs few pieces. Its tests measure every kind of curve down to a view 0.2 µm across.
+- **On it**: sketches (their closed areas by their own curves: `pieces.closedAreas` gives them), tiles, text drawn from outlines, line art and figures, panel edges and holes, tracks and threads, plans and check results, the Fonts window, halos, angle dimensions, round marks.
+- **3D views**: OCCT's mesh starts at 0.05 mm (a plan's: its own tolerance) and is made again in the background, a quarter of the error at a time, as a view comes nearer (`mesh_jobs.sourceMesh`, `ppm`); an edit does not wait for it. Sections follow the view's zoom too.
+- **Where it does not hold yet**: a 3D mesh stops at a million triangles (250,000 where the GPU does not draw it); reference models placed on a canvas keep 0.05 mm; a face's edges taken into a sketch are kept in the document as straight pieces within 0.02 mm, which waits on external geometry. What a file is given is unchanged.
+- **A view goes no nearer than 1,000,000 px/mm** and no farther than 0.0001 (`navigate.heldZoom`): it had no limit, and Graven stopped when zoomed far past that.

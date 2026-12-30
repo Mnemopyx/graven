@@ -9,6 +9,7 @@ const placed_models = @import("../placed_models.zig");
 const sheet_view = @import("../sheet/root.zig");
 const eq_edit = @import("../eq_edit.zig");
 const doc = @import("../doc.zig");
+const curves = @import("../curves.zig");
 const writing = @import("../writing.zig");
 const geom = layout.geom;
 const Boundary = geom.path.Path;
@@ -1462,7 +1463,7 @@ pub fn trackOutline(pi: Parent, ri: usize) []const geom.Point {
     if (r.outline) |ol| if (ol.path.wires.len > 0) {
         const at = doc.state.model.posOf(r);
         const mx = regionMatrix(pi, ri);
-        const flat = layout.figure.flatten(a, ol.path.wires[0].segments, 0.02) catch return &.{};
+        const flat = curves.ring(a, ol.path.wires[0].segments, .{ .tol = curves.at(doc.state.view.ppm) }) catch return &.{};
         const out = a.alloc(geom.Point, flat.len) catch return &.{};
         for (flat, out) |p, *q| {
             const s: geom.Point = .{ .x = p.x + at.x, .y = p.y + at.y };
@@ -1667,12 +1668,11 @@ pub fn drawFlowMarks(area: dvui.Rect.Physical, pi: Parent, placed: *const layout
             const s1 = x0 + u * 0.55;
             const s2 = x0 + u * 0.85;
             const bowl_r = u * 0.28;
-            var bowl: [10]dvui.Point.Physical = undefined;
-            for (&bowl, 0..) |*o, k| {
-                const t = std.math.pi * (0.5 + @as(f64, @floatFromInt(k)) / 9.0);
-                o.* = mapPx(area, tm, .{ .x = s1 + bowl_r * @cos(t), .y = top - bowl_r + bowl_r * @sin(t) });
-            }
-            dvui.Path.stroke(.{ .points = &bowl }, .{ .thickness = 1.5 * px, .color = .{ .color = ghost } });
+            const ar = dvui.currentWindow().arena();
+            const round = curves.run(ar, &.{.{ .arc = .circle(.{ .x = s1, .y = top - bowl_r }, bowl_r, std.math.pi / 2.0, std.math.pi) }}, curves.mapped(area, tm orelse .identity)) catch return;
+            const bowl = ar.alloc(dvui.Point.Physical, round.len) catch return;
+            for (round, bowl) |q, *o| o.* = mapPx(area, tm, q);
+            dvui.Path.stroke(.{ .points = bowl }, .{ .thickness = 1.5 * px, .color = .{ .color = ghost } });
             const lines = [_][2]geom.Point{
                 .{ .{ .x = s1, .y = top }, .{ .x = s2, .y = top } },
                 .{ .{ .x = s1, .y = top }, .{ .x = s1, .y = bottom } },

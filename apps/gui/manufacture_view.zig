@@ -33,6 +33,7 @@ const tabs = @import("tabs.zig");
 const canvas_colours = @import("canvas/colours.zig");
 const ribbon_pane = @import("ribbon_pane.zig");
 const doc = @import("doc.zig");
+const curves = @import("curves.zig");
 const title_bar = @import("title_bar.zig");
 const finishes = @import("finishes.zig");
 const gen_objects = @import("gen_objects.zig");
@@ -348,7 +349,7 @@ fn worthSaying(ar: std.mem.Allocator, p: manufacture.Plan, ws: []const manufactu
         const nothing = w.kind == .unmade_layer and for (parts) |pt| {
             if (pt.panel >= m.panels.items.len or m.panels.items[pt.panel].id != w.panel) continue;
             break for (pt.layers) |l| {
-                if (std.mem.eql(u8, l.name, w.layer) and l.region.loops.len > 0) break false;
+                if (std.mem.eql(u8, l.name, w.layer) and l.shown.outline.wires.len > 0) break false;
             } else true;
         } else false;
         if (!nothing) out.append(ar, w) catch return ws;
@@ -703,7 +704,7 @@ pub const OpChecked = struct {
     op: usize,
     panel: usize,
     report: layout.check.Report,
-    areas: []const ?geom.fill.Region,
+    areas: []?curves.Shown,
 };
 
 var plan_findings_shown = true;
@@ -808,7 +809,7 @@ pub fn runPlanChecks(id: ObjectId) void {
                 report.findings = all.items;
             }
             standReport(a, &report, standingOf(a, plan, panel));
-            const areas = a.alloc(?geom.fill.Region, report.findings.len) catch return;
+            const areas = a.alloc(?curves.Shown, report.findings.len) catch return;
             for (report.findings, areas) |f, *r| {
                 r.* = null;
                 switch (f.verdict) {
@@ -817,12 +818,7 @@ pub fn runPlanChecks(id: ObjectId) void {
                     .pass => {},
                 }
                 const o = f.area orelse continue;
-                var loops: std.ArrayList([]const geom.Point) = .empty;
-                for (o.wires) |cn| {
-                    const pts = geom.grow.flatten(a, cn, report.tolerance) catch continue;
-                    loops.append(a, pts) catch continue;
-                }
-                r.* = geom.fill.nonzero(a, loops.items, report.tolerance * 1e-3) catch null;
+                r.* = .of(o);
             }
             list.append(a, .{ .op = k, .panel = panel, .report = report, .areas = areas }) catch return;
         }
@@ -1250,10 +1246,10 @@ fn drawPlanChecks(area: dvui.Rect.Physical, id: ObjectId) void {
             const w: f32 = @max(px, @as(f32, @floatCast(path.width * 0.8 * doc.state.view.ppm)) * px);
             dvui.Path.stroke(.{ .points = pts }, .{ .thickness = w, .color = .{ .color = display.fix(dvui.Color{ .r = c.r, .g = c.g, .b = c.b }).opacity(0.75) }, .closed = true });
         };
-        if (plan_findings_shown) for (oc.report.findings, oc.areas) |f, region| {
+        if (plan_findings_shown) for (oc.report.findings, oc.areas) |f, *region| {
             const colour = if (f.verdict == .fail) failing else marginal;
-            if (region) |r| {
-                canvas_paint.fillRegion(area, r, at, .{ .flat = colour.opacity(0.8) });
+            if (region.*) |*r| {
+                canvas_paint.fillRegion(area, r.get(doc.plan_checks_arena.?.allocator(), curves.view(area, at)).region, at, .{ .flat = colour.opacity(0.8) });
             } else doc.state.view.rect(area, moved(sheet_view.onSheet(.{ .panel = oc.panel }, f.box), on.by(doc.state.model.panels.items[oc.panel].id))).stroke(.square, .{ .thickness = 2 * px, .color = .{ .color = colour } });
         };
     }
@@ -1472,17 +1468,18 @@ pub fn manufactureView(v: u8) void {
             // through what it adds (a board's pads and silkscreen).
             for ([_]bool{ false, true }) |cut_pass| for (op.targets) |t| {
                 if (layout.model.refId(t.panel) != m.panels.items[pt.panel].id) continue;
-                for (pt.layers) |l| {
+                for (pt.layers) |*l| {
                     if (!std.mem.eql(u8, l.name, t.layer) or l.cut != cut_pass or l.hidden) continue;
+                    const region = l.shown.get(doc.mfg_arena.?.allocator(), curves.view(area, at)).region;
                     if (l.cut) {
                         // Right through: the desk shows; else its floor, in
                         // its own shade.
                         const floor = if (top) |c| app.finishColor(c).lerp(.black, 0.22) else behind;
-                        canvas_paint.fillRegion(area, l.region, at, .{ .flat = if (l.through) behind else floor });
-                        for (l.region.loops) |loop| app.strokeLoop(area, loop, at, px, canvas_colours.now.name);
+                        canvas_paint.fillRegion(area, region, at, .{ .flat = if (l.through) behind else floor });
+                        for (region.loops) |loop| app.strokeLoop(area, loop, at, px, canvas_colours.now.name);
                     } else {
                         const c = t.colour orelse mat_colour orelse l.own orelse continue;
-                        canvas_paint.fillRegion(area, l.region, at, .{ .flat = app.finishColor(c) });
+                        canvas_paint.fillRegion(area, region, at, .{ .flat = app.finishColor(c) });
                         if (l.edge) top = c;
                     }
                 }
@@ -1493,7 +1490,7 @@ pub fn manufactureView(v: u8) void {
         // Its edge: its outline where a layer has it, else its box.
         const line = canvas_colours.now.panel_edge.opacity(0.6);
         var outlined = false;
-        for (pt.layers) |l| if (l.edge) for (l.region.loops) |loop| {
+        for (pt.layers) |*l| if (l.edge) for (l.shown.get(doc.mfg_arena.?.allocator(), curves.view(area, at)).region.loops) |loop| {
             app.strokeLoop(area, loop, at, px, line);
             outlined = true;
         };
@@ -1503,7 +1500,7 @@ pub fn manufactureView(v: u8) void {
     drawContactSheets(v, area, plan, parts);
     drawPlates(v, area, plan, parts);
     const prints = printsFilament(plan);
-    if (prints) _ = mesh_jobs.sourceMesh(.{ .plan = id }, plan.tolerance);
+    if (prints) _ = mesh_jobs.sourceMesh(.{ .plan = id }, plan.tolerance, null);
     if (plan_findings_shown and sequence.done(v, plan) == null) if (mesh_jobs.planHangs(id)) |hangs| draw3d.paintHangs(hangs, FromAbove{ .area = area });
     drawPlanChecks(area, id);
     // What it is: what is red in it, the plan, and that a 3D view is to come.
@@ -1624,7 +1621,7 @@ pub fn printsFilament(p: manufacture.Plan) bool {
 /// background as the document changes.
 fn overhangsSection(id: ObjectId, p: manufacture.Plan) void {
     if (!printsFilament(p)) return;
-    _ = mesh_jobs.sourceMesh(.{ .plan = id }, p.tolerance);
+    _ = mesh_jobs.sourceMesh(.{ .plan = id }, p.tolerance, null);
     app.headingAs("plan.overhangs", "{s}", .{"Overhangs"}, 146);
     const hangs = mesh_jobs.planHangs(id) orelse return app.propText("Printed on air", "{s}", .{i18n.text("working it out…")}, 147);
     for (hangs, 0..) |h, k| {
@@ -1966,7 +1963,7 @@ pub fn drawMeshTop(area: dvui.Rect.Physical, mesh: layout.threemf.Mesh, o: geom.
 /// bottom-left corner at worksheet point `o`.
 fn drawSheetSide(area: dvui.Rect.Physical, placed: *const layout.place.Placed, o: geom.Point) void {
     for (placed.art) |pa| {
-        const pieces = app.flatTile(&doc.state.flat, pa.shapes) catch &.{};
+        const pieces = app.flatTile(&doc.state.flat, pa.shapes, curves.view(area, o)) catch &.{};
         for (pieces) |piece| {
             if (piece.shape.paint.fill != .none) canvas_paint.fillRegion(area, piece.region, o, .of(piece.shape.paint));
             const edge = piece.shape.paint.edge orelse continue;
@@ -1982,7 +1979,7 @@ fn drawSheetSide(area: dvui.Rect.Physical, placed: *const layout.place.Placed, o
         const at: geom.Point = .{ .x = l.origin.x + o.x, .y = l.origin.y + o.y };
         const fr = canvas_paint.PxFrame.ofView(area, at).mapped(l.lin);
         const from_atlas = !l.mapped() and canvas_paint.drawLabelGlyphs(area, l.render, at, ink);
-        const pieces = doc.state.flat.getWith(l.render, app.faceTable(), from_atlas) catch continue;
+        const pieces = doc.state.flat.getWith(l.render, app.faceTable(), from_atlas, curves.through(area, fr)) catch continue;
         for (pieces) |piece| if (piece.kind == .ink) canvas_paint.fillRegionIn(piece.region, fr, .{ .flat = ink });
     }
 }

@@ -68,6 +68,7 @@ const browser_pane = @import("../browser_pane.zig");
 const ribbon_pane = @import("../ribbon_pane.zig");
 const title_bar = @import("../title_bar.zig");
 const doc = @import("../doc.zig");
+const curves = @import("../curves.zig");
 const canvas_dims = @import("dims.zig");
 const canvas_grids = @import("grids.zig");
 const canvas_pointer = @import("pointer.zig");
@@ -127,12 +128,7 @@ pub fn drawPivot(area: dvui.Rect.Physical) void {
     const ns = dvui.windowNaturalScale();
     const c = doc.state.view.toPx(area, t.pivot);
     const r: f32 = 6 * ns;
-    var ring: [33]dvui.Point.Physical = undefined;
-    for (&ring, 0..) |*q, i| {
-        const a = @as(f32, @floatFromInt(i)) / 32.0 * 2 * std.math.pi;
-        q.* = .{ .x = c.x + r * @cos(a), .y = c.y + r * @sin(a) };
-    }
-    dvui.Path.stroke(.{ .points = &ring }, .{ .thickness = 1.5 * ns, .color = .{ .color = canvas_colours.now.selected } });
+    dvui.Path.stroke(.{ .points = curves.circle(c, r) }, .{ .thickness = 1.5 * ns, .color = .{ .color = canvas_colours.now.selected }, .closed = true });
     const k: f32 = 10 * ns;
     dvui.Path.stroke(.{ .points = &.{ .{ .x = c.x - k, .y = c.y }, .{ .x = c.x + k, .y = c.y } } }, .{ .thickness = 1 * ns, .color = .{ .color = canvas_colours.now.selected } });
     dvui.Path.stroke(.{ .points = &.{ .{ .x = c.x, .y = c.y - k }, .{ .x = c.x, .y = c.y + k } } }, .{ .thickness = 1 * ns, .color = .{ .color = canvas_colours.now.selected } });
