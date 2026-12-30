@@ -1,4 +1,5 @@
 const std = @import("std");
+const pointer_menu = @import("../pointer_menu.zig");
 const signals = @import("../signals.zig");
 const table_view = @import("table.zig");
 const flow_caret = @import("caret.zig");
@@ -834,6 +835,20 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
         const label = std.fmt.bufPrint(&buf, "H{d}", .{tg.level}) catch continue;
         dvui.renderText(.{ .font = tag_font, .text = label, .rs = rs, .color = canvas_colours.now.construction }) catch {};
     }
+    // A right-click, or a touch held still: the pop-up at the pointer
+    // (pointer_menu.zig), its Edit commands acting at the caret.
+    for (dvui.events()) |*e| if (e.evt == .mouse and area.contains(e.evt.mouse.p)) {
+        const me = e.evt.mouse;
+        if (me.action == .press and me.button == .right) {
+            e.handled = true;
+            pointer_menu.open(doc.state.context, me.p, .view, true);
+        } else if (me.button.touch()) switch (me.action) {
+            .press => pointer_menu.holdBegin(me.p),
+            .motion => pointer_menu.holdMoved(me.p),
+            .release => pointer_menu.holdEnd(),
+            else => {},
+        };
+    };
     // The keyboard stays the canvas's (Graven's flow keys), whatever in
     // the galley a press gave it to.
     for (dvui.events()) |e| if (e.evt == .mouse and e.evt.mouse.action == .press and area.contains(e.evt.mouse.p)) {

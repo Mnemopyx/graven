@@ -132,6 +132,20 @@ pub fn general() void {
         }
     }
     controls.note("How long the pointer, a pen, a held key or the keyboard's focus rests on a button before its options open. Its tooltip waits as long, and on a button with options comes after them. A tap or click still runs the button. This computer's setting only.", 63);
+    // The menu bar (Mnemopyx, 2026-12-30: hidden, Alt shows it).
+    {
+        var row = dvui.box(@src(), .{ .dir = controls.rowDir() }, .{ .expand = .horizontal, .id_extra = 65, .margin = .{ .y = 3 } });
+        defer row.deinit();
+        var on = title_bar.menu_bar;
+        if (app.tcheckbox(@src(), &on, "Show the menu bar", .{ .gravity_y = 0.5, .tag = app.uniqueTag("settings.menu-bar") })) {
+            title_bar.menu_bar = on;
+            if (app.prefs_store) |*ps| {
+                ps.put("ui.menu_bar", .{ .boolean = on }, .local);
+                if (ps.save(dvui.io)) |msg| app.tell(msg);
+            }
+        }
+    }
+    controls.note("Every command of the menu bar has a key, a key on the ribbon or the title bar, or a place in the pop-up a right-click or a held touch opens; command search (F3) finds them all. Hidden, Alt shows it until a menu is used. This computer's setting only.", 66);
     // How far from level, upright, parallel or square a line still is, to
     // be offered so.
     {
@@ -362,6 +376,16 @@ pub fn developer() void {
         if (app.tcheckbox(@src(), &on, "Developer mode", .{ .gravity_y = 0.5 })) browser_pane.setDeveloperMode(on);
     }
     controls.note("Shows the features still being designed or built, and the developer tools under Tools. Off for testers.", 3);
+    // The tools for building Graven (the Tools menu's, as the menu bar
+    // goes): shown with developer mode on.
+    if (maturity.on) {
+        controls.heading("Developer tools", 40);
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .id_extra = 41, .margin = .{ .x = controls.indent(), .y = 3 } });
+        defer row.deinit();
+        inline for (.{ "settings.highlight-changes", "settings.links", "settings.wasm-widgets" }, 0..) |id, k| {
+            app.keyButton(@src(), id, 0, .{ .tag = id, .gravity_y = 0.5, .id_extra = k, .margin = .{ .x = if (k == 0) 0 else 12, .y = 4, .w = 4, .h = 4 } });
+        }
+    }
     controls.heading("Hidden while it is off", 4);
     var last: []const u8 = "";
     var n: usize = 0;

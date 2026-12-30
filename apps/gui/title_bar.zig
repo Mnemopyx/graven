@@ -1,4 +1,5 @@
 const std = @import("std");
+const redraw = @import("redraw.zig");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const desktop = @import("desktop.zig");
@@ -177,7 +178,11 @@ pub fn titleBar() ?dvui.App.Result {
         dvui.labelNoFmt(@src(), "G\u{2009}R\u{2009}A\u{2009}V\u{2009}E\u{2009}N", .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.heading), .color_text = .{ .color = app.colors.chrome_ink }, .padding = .{ .y = 4, .h = 4 } });
     }
 
-    if (menu()) |r| return r;
+    // The menu bar (Mnemopyx, 2026-12-30: hidden, as every command has a
+    // key, a ribbon key or a place in the pointer's pop-up; Alt shows it
+    // until a menu is used or a press lands elsewhere).
+    altReveal();
+    if (menu_bar or alt_shown) if (menu()) |r| return r;
     // The app's own keys (Mnemopyx, 2026-12-29): a track of ribbon tiles,
     // smaller, then command search.
     {
@@ -313,6 +318,51 @@ fn menuAction(comptime label_id: []const u8, mark: ?bool, comptime mode_name: []
     }
     if (chosen) _ = app.runAction(.{ .action = a, .arg = arg });
     return chosen;
+}
+
+/// The menu bar shown (this computer's setting, `ui.menu_bar`); hidden,
+/// Alt shows it for a moment.
+pub var menu_bar: bool = false;
+var alt_shown: bool = false;
+/// Alt down with no other key since.
+var alt_alone: bool = false;
+/// A menu of the shown bar open last frame: once it closes (a command
+/// chosen), the bar goes again.
+var alt_menu_was_open: bool = false;
+
+/// Alt pressed and let go on its own: the hidden menu bar shown (again:
+/// hidden). A press outside it with no menu open, or Esc, hides it.
+fn altReveal() void {
+    if (menu_bar) return;
+    const open_now = menus.open();
+    if (alt_shown and alt_menu_was_open and !open_now) {
+        alt_shown = false;
+        redraw.ask();
+    }
+    alt_menu_was_open = alt_shown and open_now;
+    for (dvui.events()) |e| switch (e.evt) {
+        .key => |k| {
+            const alt = k.code == .left_alt or k.code == .right_alt;
+            if (k.action == .down and alt) {
+                alt_alone = true;
+            } else if (k.action == .down) {
+                alt_alone = false;
+                if (k.code == .escape and alt_shown and !menus.open()) {
+                    alt_shown = false;
+                    redraw.ask();
+                }
+            } else if (k.action == .up and alt and alt_alone) {
+                alt_alone = false;
+                alt_shown = !alt_shown;
+                redraw.ask();
+            }
+        },
+        .mouse => |m| if (m.action == .press and alt_shown and !menus.open() and m.p.y > title_height * dvui.windowNaturalScale()) {
+            alt_shown = false;
+            redraw.ask();
+        },
+        else => {},
+    };
 }
 
 fn menu() ?dvui.App.Result {

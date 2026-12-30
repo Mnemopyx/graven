@@ -24,6 +24,7 @@ const glyphic = @import("graven_glyphic");
 const desktop = @import("desktop.zig");
 const ghost_pane = @import("ghost.zig");
 const verbs = @import("verbs.zig");
+const pointer_menu = @import("pointer_menu.zig");
 const tips = @import("tips.zig");
 const settings_file = @import("settings.zig");
 const history = layout.history;
@@ -5070,6 +5071,9 @@ fn loadPrefs() void {
     loadLocale(&ps);
     // How often unsaved work goes to the file, in minutes (0: never).
     if (ps.get("files.work_folder")) |v| if (v == .string) settings_work_folder.load(v.string);
+    if (ps.get("ui.menu_bar")) |v| if (v == .boolean) {
+        title_bar.menu_bar = v.boolean;
+    };
     if (ps.get("ui.dwell_ms")) |v| if (v == .integer) {
         ribbon_pane.dwell_ms = std.math.clamp(v.integer, 100, 3000);
     };
@@ -6078,6 +6082,8 @@ fn overlays() !void {
     startPrompts();
     if (doc.constrain_prompt != null) canvas_pointer.constrainPromptWindow();
     if (problem_menu != null and problem_menu_frame != dvui.frameTimeNS()) problemMenu();
+    pointer_menu.holdTick();
+    pointer_menu.draw(.view);
 }
 
 /// The bottom area: the expression line, then the status line.
@@ -10522,6 +10528,9 @@ const handlers_shell = [_]ButtonHandler{
     keyHandler("view.zoom-selection"),
     keyHandler("view.depth"),
     keyHandler("text.fonts"),
+    keyHandler("tools.highlight-changes"),
+    keyHandler("tools.links"),
+    keyHandler("tools.wasm-widgets"),
     handler("app.import", struct {
         fn f(_: i32) void {
             ribbon_pane.openDrop(.import_files);

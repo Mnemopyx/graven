@@ -67,6 +67,8 @@ const config =
     \\grid_snap = true
     \\[tools]
     \\developer_mode = true
+    \\[ui]
+    \\menu_bar = true
     \\[panes]
     \\layout = "test"
     \\[panes.layouts.test.browser]

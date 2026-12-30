@@ -1,4 +1,5 @@
 const std = @import("std");
+const pointer_menu = @import("pointer_menu.zig");
 const dvui = @import("dvui");
 const redraw = @import("redraw.zig");
 const layout = @import("graven_layout");
@@ -147,7 +148,7 @@ pub fn treeContent() void {
     @memset(&tree_chain, 0);
     @memset(&tree_vis_chain, 0);
     extensionsTree();
-    rowMenu();
+    pointer_menu.draw(.browser);
     // What holds a match, for the next frame; drawn again when it differs.
     if (tree_filter_len > 0 and !sameKeys(&tree_filter_seen, &tree_filter_next)) redraw.ask();
     std.mem.swap(std.AutoHashMapUnmanaged(u64, void), &tree_filter_seen, &tree_filter_next);
@@ -732,17 +733,14 @@ fn treeNodeSalted(ctx: app.Context, text: []const u8, depth: usize, has_children
             if (me.action != .press or me.button != .right or !rr.contains(me.p)) continue;
             if (verbs.of(dvui.currentWindow().arena(), ctx).len == 0) continue;
             e.handle(@src(), row.data());
-            // The pop-up stays open while the pane it opens from has
-            // the focus.
-            dvui.focusSubwindow(dvui.subwindowCurrentId(), null);
             chooseInBrowser(ctx);
-            menu_at = .{ .ctx = ctx, .p = me.p.toNatural() };
+            pointer_menu.open(ctx, me.p, .browser, false);
         }
     }
     // What Graven knows of it, not saved with it (facts.zig): worked out
     // only with the pointer on the row.
     const row_r = row.data().borderRectScale().r;
-    if (menu_at == null and row_r.contains(dvui.currentWindow().mouse_pt)) if (facts.of(dvui.currentWindow().arena(), ctx)) |f| app.richTip(@src(), row_r, text, null, f, null, 0);
+    if (!pointer_menu.isOpen() and row_r.contains(dvui.currentWindow().mouse_pt)) if (facts.of(dvui.currentWindow().arena(), ctx)) |f| app.richTip(@src(), row_r, text, null, f, null, 0);
     if (dvui.labelClick(@src(), "{s}", .{text}, .{}, .{
         .data_out = &label_wd,
         .tag = node_tag,
@@ -781,49 +779,6 @@ fn treeNodeSalted(ctx: app.Context, text: []const u8, depth: usize, has_children
         chooseInBrowser(ctx);
     }
     return open;
-}
-
-/// The Browser's pop-up, open on a row's object at `p`.
-/// It opens the frame after the press, past the press's own focus event
-/// (which closes a pop-up it lands outside of).
-var menu_at: ?struct { ctx: app.Context, p: dvui.Point.Natural, fresh: bool = true } = null;
-
-/// The pop-up, while open: the row's thing's verbs (verbs.zig), as the
-/// ribbon's Actions key lists them.
-fn rowMenu() void {
-    const at = menu_at orelse return;
-    if (at.fresh) {
-        menu_at.?.fresh = false;
-        redraw.ask();
-        return;
-    }
-    const prev_root = dvui.MenuWidget.Root.set(.{ .ptr = &menu_at, .close = struct {
-        fn f(_: *anyopaque, _: dvui.MenuWidget.CloseReason) void {
-            menu_at = null;
-        }
-    }.f });
-    defer _ = dvui.MenuWidget.Root.set(prev_root);
-    var fm = menus.floatingMenu(@src(), .{ .from = .{ .x = at.p.x, .y = at.p.y, .w = 0, .h = 0 } }, .{});
-    defer fm.deinit();
-    const ink = dvui.themeGet().color(.window, .text);
-    for (verbs.of(dvui.currentWindow().arena(), at.ctx), 0..) |v, i| {
-        if (v.apart) _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = i });
-        var mi = dvui.menuItem(@src(), .{}, .{ .expand = .horizontal, .id_extra = i, .tag = app.uniqueTag(v.id) });
-        defer mi.deinit();
-        const chosen = mi.activeRect() != null;
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
-        defer row.deinit();
-        const base = mi.style().strip().override(.{ .label = .{ .for_id = mi.data().id } });
-        dvui.labelNoFmt(@src(), v.name(), .{}, base.override(.{ .expand = .horizontal }));
-        var kb: [48]u8 = undefined;
-        if (verbs.shortcut(&kb, v)) |sc| {
-            dvui.labelNoFmt(@src(), sc, .{}, mi.style().strip().override(.{ .padding = .{ .x = 28, .y = 0, .w = 0, .h = 0 }, .color_text = .{ .color = ink.opacity(0.55) } }));
-        }
-        if (chosen) {
-            verbs.do(at.ctx, v);
-            fm.close();
-        }
-    }
 }
 
 /// What a Browser row is, for its kind column: an object's kind; nothing

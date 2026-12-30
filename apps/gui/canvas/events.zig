@@ -1,4 +1,5 @@
 const std = @import("std");
+const pointer_menu = @import("../pointer_menu.zig");
 const builtin = @import("builtin");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
@@ -278,6 +279,24 @@ fn beforeCanvas(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, 
             e.handle(@src(), box.data());
             app.openProblemMenu(key, me.p);
             return true;
+        };
+        // A right-click: the pop-up at the pointer (pointer_menu.zig), on
+        // what is under it (picked as a click picks, unless it lands in
+        // the text selected, or in a sketch being edited, whose selection
+        // it acts on).
+        if (me.action == .press and me.button == .right and area.contains(me.p) and !app.canvas_prompt) {
+            e.handle(@src(), box.data());
+            const at = doc.state.view.toMm(area, me.p);
+            if (doc.sketch_edit == null and !(writing.selection() != null and flow_view.cursorAt(at) != null)) canvas_pick.pick(at);
+            pointer_menu.open(doc.state.context, me.p, .view, true);
+            return true;
+        }
+        // A touch held still: the same, once held for the dwell.
+        if (me.button.touch()) switch (me.action) {
+            .press => if (area.contains(me.p)) pointer_menu.holdBegin(me.p),
+            .motion => pointer_menu.holdMoved(me.p),
+            .release => pointer_menu.holdEnd(),
+            else => {},
         };
     }
     // Values typed or stepped for what a tool is placing.
