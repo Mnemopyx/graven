@@ -21,16 +21,16 @@
         // zparades' own build.zig.zon. Pinned by commit; to build against a
         // local checkout: zig build --fork=../zparades.
         .zparades = .{
-            .url = "git+https://github.com/Mnemopyx/zparades#3f8fae24f0253dc050aebd93d4f10f646e059e4d",
-            .hash = "zparades-0.1.0-q78IvBO8IwBN54Bm43b9T3gPXtcrXdWJHCQl6gUv5ghR",
+            .url = "git+https://github.com/Mnemopyx/zparades#90ffa2ea0be2ebad557b1802aa3f831b05396fe7",
+            .hash = "zparades-0.1.0-q78IvBO8IwCOnwns1ng9AIDo2PUI6fa0mM5hrnS72DQS",
         },
         // gom4z (the Graven Object Model, MIT, as Zig's runtime is; moved
         // out of lib/core/typed 2026-12-19): run-time types for Zig,
         // single inheritance, std only. Pinned by commit; to build against
         // a local checkout: zig build --fork=../gom4z.
         .gom4z = .{
-            .url = "git+https://github.com/Mnemopyx/gom4z#d88293ca0861e25b77d7f2b12ad622afb592c971",
-            .hash = "gom4z-0.1.0-EMBLUU6xDgCRyJxLpVPPCQgOW5XVlHhzxRAPYmfooWc6",
+            .url = "git+https://github.com/Mnemopyx/gom4z#6f88256f6c0055892e31697665b6b363cc3102b2",
+            .hash = "gom4z-0.1.0-EMBLUYDwDgDeoQC4mftQQUhgS8M19mxAqvNU2Iqz2psC",
         },
         // Source Serif 4 4.005 (Adobe, SIL OFL), the flow editor's default
         // face, built into the GUI (the owner, 2026-12-05): fetched by the
@@ -45,8 +45,8 @@
         // commit, the one zparades pins; to build against a local checkout:
         // zig build --fork=../castle.
         .castle = .{
-            .url = "git+https://github.com/Mnemopyx/castle#c9e5472b7154f80e821eddb51324177fff62fca5",
-            .hash = "castle-0.1.0--D5MnbIWIgASRlk_BBSb9ixuE4YztwS_0R_uJSLhOBvI",
+            .url = "git+https://github.com/Mnemopyx/castle#89e534dafb14ccc8e41632fdb129be5f216ad3a5",
+            .hash = "castle-0.1.0--D5MneLyIwBv0lNmyt4Iwymoz4ZYBMekDbe1JoRJvt35",
         },
         // DVUI (pre-1.0, pinned to a commit) for the GUI; fetched only by `zig build gui`.
         .dvui = .{
