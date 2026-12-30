@@ -329,8 +329,6 @@ pub const action_defs = [_]A{
     .{ .name = "part-start.sheet" },
     .{ .name = "part-start.text" },
     .{ .name = "start.open" },
-    // A new project in a workspace: 0 sketch, 1 text, 2 worksheet, 3 layout.
-    .{ .name = "start.workspace", .param = .int },
     .{ .name = "start.display-correction" },
     // Which recent file, from 0.
     .{ .name = "start.open-recent", .param = .int },
@@ -744,10 +742,6 @@ pub const binds = [_]B{
     .{ .mode = "part-start", .chord = "t", .action = "part-start.text" },
     .{ .mode = "start", .chord = "o", .action = "start.open" },
     .{ .mode = "start", .chord = "d", .action = "start.display-correction" },
-    .{ .mode = "start", .chord = "s", .action = "start.workspace", .arg = 0 },
-    .{ .mode = "start", .chord = "t", .action = "start.workspace", .arg = 1 },
-    .{ .mode = "start", .chord = "w", .action = "start.workspace", .arg = 2 },
-    .{ .mode = "start", .chord = "l", .action = "start.workspace", .arg = 3 },
 } ++ enters("start", "start.new-part-last") ++ recents() ++
     arrows("canvas", "canvas.object.nudge") ++ shiftArrows("canvas", "canvas.object.nudge-far") ++ [_]B{
     .{ .mode = "plan", .chord = "space", .action = "program.play" },

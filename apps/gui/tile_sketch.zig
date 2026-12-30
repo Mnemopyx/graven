@@ -201,9 +201,7 @@ pub fn tileSketchParams(id: TileId) void {
 
 // Use cases ------------------------------------------------------------------
 //
-// The start screen's middle (the owner, 2026-12-05): "What would you like
-// to make?", a card for each use case (use_cases.zig: a picture of the
-// thing, a line on it, what makes it). Choosing one opens its starter and
-// shows its next steps in a card over the view (`useCaseGuide`), ticked
-// off by hand, closed with its ×. Back at the start screen the guide is
-// gone.
+// A thing a person might want to make (use_cases.zig): its starter opened,
+// its next steps in a card over the view (`useCaseGuide`), ticked off by
+// hand, closed with its ×. With no project open the guide is gone. The
+// cards that offered them left the window's middle on 2026-12-30.

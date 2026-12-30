@@ -4,14 +4,14 @@ An inventory of the editor's surfaces, written as the starting point for UI desi
 
 The editor is `apps/gui` (DVUI on SDL3, about 15,500 lines; `main.zig` is most of it).
 
-## Start screen (since 2026-11-17)
+## With no project open (since 2026-12-30)
 
-What the app opens on, before there is a document: none of the canvas's interface (no rulers, tree, tools, properties or bottom bar; the menus stay in the title bar).
+The ordinary window, with no view in it: the title bar, the panes' edges, the side panes and the status bar, as the pane layout in the config sizes them. Both side panes are held in.
 
-- **Splash**, centred on the desk: Graven's mark (a keycap with G and √x on it), the name, a line on what it does, the version, the licence ("AGPL-3.0 (libraries LGPL-3.0)", from `LICENSE`).
-- **News** pane, left: the message of the day for this version (`motd/<version>.md` in the repository, fetched at most daily on a thread of its own and cached; a built-in welcome until then), a note at the foot on where it came from.
-- **Start** pane, right: New canvas, millimetres (M); New canvas, inches (I); Open file… (O); then Recent: up to nine files opened or saved, latest first, each with its folder (shortened from the left) and its key (1 to 9); one no longer there is faint, and dropped when chosen.
-- Choosing a canvas, opening a file, or `GRAVEN_SAMPLE` launches the main interface; File › New canvas (after asking about unsaved changes) comes back here.
+- **Middle:** the splash alone (mark, name, what Graven is, version, licence), gone once there is a project.
+- **Left pane, News:** the message for this version (`motd/<version>.md`, fetched at most daily and cached; a built-in welcome until then), where it came from at its foot.
+- **Right pane, Start:** New project (M; I: inches), Open project… (O), recovered work, Open recent (1 to 9), Examples.
+- D opens the display correction.
 
 ## Window
 

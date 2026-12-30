@@ -22,7 +22,7 @@
 "panel.fab.layer.*.color" = "Colour"
 "panel.fab.layer.*.color-name" = "Colour name"
 "process.colors" = "Colours"
-"motd.builtin" = "# Welcome to Graven\n\nSet text, symbols and legends from Unicode glyphs, and make them as exact vector geometry: SVG, 3MF for colour printing, STEP.\n\nStart a canvas on the right, in millimetres or inches, or open a document. Legends are typed in LaTeX as KaTeX takes it (math between dollars); ⌃\\ edits an equation or a tile's text in place on the canvas.\n\nNews for this version shows here once it has been fetched."
+"motd.builtin" = "# Welcome to Graven\n\nSet text, symbols and legends from Unicode glyphs, and make them as exact vector geometry: SVG, 3MF for colour printing, STEP.\n\nStart a project on the right, or open one. Legends are typed in LaTeX as KaTeX takes it (math between dollars); ⌃\\ edits an equation or a tile's text in place on the canvas.\n\nNews for this version shows here once it has been fetched."
 "project.licence" = "Licence"
 "reference3d.color" = "Colour"
 "sheets.add-css-colours" = "CSS named colours"

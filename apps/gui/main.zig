@@ -787,6 +787,8 @@ fn closePart() void {
     if (doc.sketch_edit != null) sketch_session.leaveSketch();
     dropPartState();
     doc.part_open = false;
+    // No part is shown: no use case's steps either.
+    guide = null;
     newCanvas();
     dropProject();
 }
@@ -945,6 +947,12 @@ fn init(win: *dvui.Window) !void {
     }
     doc.state.font_choice = defaultFont(doc.state.fonts);
     loadPrefs();
+    // The first frame shows the layout's panes in place, not sliding in.
+    holdPanes();
+    for (all_panes) |p| if (p.interactive()) {
+        p.reveal = 1;
+        p.slide_to = 1;
+    };
     // The screen's colour profile, then the display correction the config
     // (or GRAVEN_DISPLAY) sets.
     if (dvui.backend.kind == .sdl3) {
@@ -1119,25 +1127,32 @@ fn createCanvas(units: layout.model.Units) void {
     startPartCanvas(units);
 }
 
-// The start screen ---------------------------------------------------------
+// With no project open -----------------------------------------------------
 //
-// Before there is a document, none of the canvas's interface shows: the
-// window's middle is a splash (Graven's mark, name, version, licence), with
-// two panes over it. On the left, the message of the day (news for this
-// version, fetched and cached: motd.zig); on the right (the owner,
-// 2026-12-04), what to start with: New part (a part with its canvas: the
-// part's interface, sketches added from there), Open recent (files opened
-// or saved lately, read-only ones such as the examples left out), Open
-// file… (a part, or a project: its folder or its project file), and the
-// examples, a scrolling list by their titles, their descriptions as
-// tooltips (both metadata in the files, `history.Meta`). Since 2026-12-05
-// (the owner: every part is in a project) New part is New project, its
-// folder made at once in the projects folder, and the use cases and the
-// examples each start a new project too. Single keys: M
-// (I: in inches), O, and 1 to 9 for the recent files; D display
-// correction, from a faint button under the splash.
+// Not a screen of its own (Mnemopyx, 2026-12-30: "it's just another display
+// config of the basic display layout"): the window as it always is, its
+// edges, panes and status bar at the sizes the layout in use gives them,
+// with no views (`noViews`). The side panes are held in
+// (`holdPanes`): the left one shows the news for this version (fetched and
+// cached: motd.zig), the right one what to start with: New project, Open
+// project…, recovered work, the recent files, the examples (by the titles
+// and descriptions in the files, `history.Meta`). The middle is the splash
+// alone, gone once there is a project. Single keys: M (I: in inches), O,
+// 1 to 9 for the recent files, D display correction.
 
-const start_pane_width = 300;
+/// Whether no view is shown: no project is open, or every tab is closed.
+fn noViews() bool {
+    return canvas_prompt or vl.isEmpty();
+}
+
+/// The side panes held in, whatever their modes (derived each frame, never
+/// kept): both while no project is open, the Browser while no view is.
+fn holdPanes() void {
+    tree_pane.held = noViews();
+    props_pane.held = canvas_prompt;
+    tree_pane.name = if (canvas_prompt) "News" else "Browser";
+    props_pane.name = if (canvas_prompt) "Start" else "Properties";
+}
 
 /// What the splash says the licence is (LICENSE: the libraries LGPL, the
 /// applications AGPL).
@@ -1204,56 +1219,6 @@ pub fn openFile(path: []const u8) void {
         return;
     } else |_| {}
     openDocument(p);
-}
-
-fn startScreen() void {
-    var area = dvui.box(@src(), .{}, .{ .expand = .both, .background = true, .color_fill = .{ .color = colors.desk } });
-    defer area.deinit();
-    const ns = dvui.windowNaturalScale();
-    const ar = area.data().contentRectScale().r;
-    // Prompts (Open) centre on it.
-    doc.canvas_rect = .{ .x = ar.x / ns, .y = ar.y / ns, .w = ar.w / ns, .h = ar.h / ns };
-    region_rect = doc.canvas_rect;
-    if (motd.poll()) redraw.ask();
-    // While the news is being fetched, look again now and then: nothing
-    // else wakes an idle window.
-    if (motd.busy() and dvui.timerDoneOrNone(area.data().id)) dvui.timer(area.data().id, 300_000);
-    startKeys(area.data());
-    // No part is shown: no use case's steps either.
-    guide = null;
-    // With no viewport tabs (Mnemopyx, 2026-12-15): the news where the
-    // Browser docks, recent and example projects where Properties docks,
-    // the splash behind, with what to start between them.
-    const g: f32 = overlay_gap;
-    const t: f32 = tab_size;
-    const lw = tree_pane.size;
-    const rw = props_pane.size;
-    const h = @max(120, ar.h / ns - 2 * g);
-    {
-        const mid_x = t + lw + 2 * g;
-        const mid_w = @max(320, ar.w / ns - mid_x - rw - t - 2 * g);
-        var mid = dvui.box(@src(), .{ .dir = .vertical }, .{ .rect = .{ .x = mid_x, .y = g, .w = mid_w, .h = h } });
-        defer mid.deinit();
-        var scroll = dvui.scrollArea(@src(), .{ .horizontal = .none }, .{ .expand = .both, .background = false });
-        defer scroll.deinit();
-        splash();
-        workspaceCards(mid_w - 8);
-        startTabs(mid_w - 8);
-    }
-    {
-        var left = dvui.box(@src(), .{ .dir = .vertical }, startPaneOptions(1, .{ .x = t, .y = g, .w = lw, .h = h }));
-        defer left.deinit();
-        motdPane();
-    }
-    {
-        var right = dvui.box(@src(), .{ .dir = .vertical }, startPaneOptions(2, .{ .x = @max(g, ar.w / ns - rw - t), .y = g, .w = rw, .h = h }));
-        defer right.deinit();
-        startChoices();
-    }
-}
-
-fn startPaneOptions(id: usize, r: dvui.Rect) dvui.Options {
-    return overlayOptions(id).override(.{ .rect = r, .padding = .all(14) });
 }
 
 /// View › Display correction… (or D on the start screen) is open.
@@ -1601,7 +1566,7 @@ pub fn zoomPercent() f64 {
     return 100 * doc.state.view.ppm / display.pxPerMm(dvui.windowNaturalScale());
 }
 
-/// M, I, O, D, Enter and 1 to 9, while no prompt is open over the start screen.
+/// M, I, O, D, Enter and 1 to 9, with no project open, while no prompt is.
 fn startKeys(wd: *dvui.WidgetData) void {
     if (filePromptOpen() or recovery != null) return;
     for (dvui.events()) |*e| {
@@ -1609,7 +1574,6 @@ fn startKeys(wd: *dvui.WidgetData) void {
         switch (inv.action) {
             kact("start.new-part") => newProjectWork(if (inv.arg == 1) .inch else .mm),
             kact("start.open") => proceed(.open),
-            kact("start.workspace") => startWorkspace(@intCast(inv.arg)),
             kact("start.display-correction") => display_window = true,
             kact("start.open-recent") => openRecent(@intCast(inv.arg)),
             kact("start.new-part-last") => newProjectWork(last_units),
@@ -1621,23 +1585,8 @@ fn startKeys(wd: *dvui.WidgetData) void {
 
 const graven_mark_png = @embedFile("logo/graven-mark.png");
 
-/// Graven's mark, its name, version and licence, centred.
-/// The splash without its controls: the mark beside the name, the version
-/// under it (behind the viewports, nothing to press).
-fn splashMark() void {
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 0.5 });
-    defer row.deinit();
-    _ = dvui.image(@src(), .{ .source = .{ .imageFile = .{ .bytes = graven_mark_png, .name = "graven-mark.png" } }, .shrink = .ratio }, .{ .gravity_y = 0.5, .min_size_content = .{ .w = 64, .h = 64 }, .max_size_content = .{ .w = 64, .h = 64 }, .margin = .{ .w = 14 } });
-    var col = dvui.box(@src(), .{ .dir = .vertical }, .{ .gravity_y = 0.5 });
-    defer col.deinit();
-    dvui.labelNoFmt(@src(), "Graven", .{}, .{ .font = dvui.Font.theme(.title).larger(2), .padding = .{}, .color_text = .{ .color = colors.chrome_ink } });
-    words.label(@src(), "Version {s}", .{layout.version}, .{ .padding = .{}, .font = words.font(.small), .color_text = .{ .color = colors.chrome_muted } });
-}
-
 fn splash() void {
-    // Compact (the owner, 2026-12-11: the start screen is about what to
-    // work on): the mark beside the name, the tagline and version.
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 0.5, .margin = .{ .y = 2, .h = 12 } });
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 0.5, .gravity_y = 0.45 });
     defer row.deinit();
     // The mark (the owner, 2026-12-01): the halftone grotesque in a
     // border, a capital G outlined over it, the image dimmed inside the G
@@ -1648,9 +1597,6 @@ fn splash() void {
     dvui.labelNoFmt(@src(), "Graven", .{}, .{ .font = dvui.Font.theme(.title).larger(2), .padding = .{} });
     tagline();
     words.label(@src(), "Version {s} \u{00b7} {s}", .{ layout.version, i18n.text(licence_text) }, .{ .padding = .{ .x = 0, .y = 0 }, .font = words.font(.small), .color_text = .{ .color = words.ink(.quiet) } });
-    // Display correction, out of the way: faint until pointed at.
-    const ink = dvui.themeGet().color(.window, .text);
-    if (dvui.button(@src(), i18n.text("Display correction… (D)"), .{}, .{ .margin = .{ .y = 0 }, .padding = .{ .x = 0, .w = 10, .y = 2, .h = 2 }, .corners = .all(6), .font = words.font(.fine), .background = false, .border = .{}, .color_text = .{ .color = ink.opacity(0.5) } })) display_window = true;
 }
 
 /// The tagline under the name (the owner, 2026-12-01), its terms each
@@ -1688,12 +1634,12 @@ fn tagline() void {
 /// The message of the day: a `# ` line a heading, paragraphs between
 /// blank lines.
 fn motdPane() void {
-    {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .h = 8 } });
-        defer row.deinit();
-        icons.image(@src(), .megaphone, 22, 0, null);
-        words.text(@src(), "News", .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.heading), .padding = .{ .x = 8 } });
-    }
+    if (motd.poll()) redraw.ask();
+    var pane = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .padding = .all(10) });
+    defer pane.deinit();
+    // While the news is being fetched, look again now and then: nothing
+    // else wakes an idle window.
+    if (motd.busy() and dvui.timerDoneOrNone(pane.data().id)) dvui.timer(pane.data().id, 300_000);
     {
         var scroll = dvui.scrollArea(@src(), .{ .horizontal = .none }, .{ .expand = .both });
         defer scroll.deinit();
@@ -1767,7 +1713,8 @@ fn startEmpty(text: []const u8) void {
 }
 
 fn startChoices() void {
-    words.text(@src(), "Start", .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .h = 8 } });
+    var pane = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .padding = .all(10) });
+    defer pane.deinit();
     // A project is one .gnf file (Mnemopyx, 2026-12-15).
     if (startRow(.file_plus, "New project", "Empty: add what you need (I: inches)", "M", 1, false, "A new, empty project, in millimeters (I: in inches); nothing is in it until you add it, nothing is written until you save it, and until then changes are kept in the recovery log")) newProjectWork(.mm);
     if (startRow(.folder_open, "Open project…", "A .gnf file", "O", 3, false, "A project: one .gnf file, everything it needs inside it")) proceed(.open);
@@ -1841,7 +1788,7 @@ fn openUntitled(k: usize) void {
     openAs(recovery_log.untitled.items[k].log, .untitled, null);
 }
 
-/// The examples, in the start screen's Examples tab: a row each, its
+/// The examples: a row each, its
 /// description under its title.
 fn startExamples() void {
     const examples = exampleList();
@@ -3010,17 +2957,8 @@ fn frame() !dvui.App.Result {
 
     if (title_bar.titleBar()) |r| return r;
 
-    // No document yet: the start screen, none of the canvas's interface.
+    // The ribbon is a document's: none with no project open.
     if (!canvas_prompt and !doc.state.model.isEmptyPart()) ribbon_pane.ribbon();
-    if (canvas_prompt) {
-        startScreen();
-        startPrompts();
-        logStatus();
-        savePrefsIfChanged();
-        updateWindowTitle();
-        if (quits()) return .close;
-        return .ok;
-    }
 
     {
         // The body, the docked bottom bar and the bottom edge's strip are
@@ -3067,16 +3005,14 @@ fn frame() !dvui.App.Result {
     // The ribbon's drops, over the panes.
     tips.frame += 1;
     sketch_pulldowns.draw();
-    // (The title bar's Import and Export hang from it on the start screen too.)
+    // (The title bar's Import and Export hang from it with no project open too.)
     ribbon_pane.ribbonDrops();
     savePrefsIfChanged();
     updateWindowTitle();
     if (quits()) return .close;
     // Ghosts answer the pointer on their tabs when hot edges are on;
     // auto-hide panes always. Then the slides, and the hot corners.
-    // The Browser held in while no view is open (derived: once a tab opens
-    // it follows its own mode again).
-    tree_pane.held = vl.isEmpty();
+    holdPanes();
     ghost_pane.hotEdges(&all_panes, root.data().id);
     ghost_pane.slide(&all_panes);
     hotCorners(root.data().id);
@@ -5838,7 +5774,7 @@ fn logWidth(w: f32) f32 {
 /// the right, clear of the side panes pinned in, so they never cover it.
 fn logRect(c: dvui.Rect) dvui.Rect {
     const g: f32 = overlay_gap;
-    const right = c.x + c.w - (if (props_pane.pinned and props_pane.drawn()) props_pane.size + g else 0);
+    const right = c.x + c.w - (if ((props_pane.pinned or props_pane.held) and props_pane.drawn()) props_pane.size + g else 0);
     const left = c.x + (if ((tree_pane.pinned or tree_pane.held) and tree_pane.drawn()) tree_pane.size + g else 0);
     const w = @max(120, @min(logWidth(c.w), right - left));
     return .{ .x = right - w, .y = c.y, .w = w, .h = c.h };
@@ -5858,7 +5794,7 @@ fn statusHeight() f32 {
 /// input line, Settings and the rest nothing to edit there, so the bottom
 /// area is the status line alone.
 fn expressionShown() bool {
-    return !vl.isEmpty() and activeKind() == .canvas and !vl.views[vl.active].solid;
+    return !noViews() and activeKind() == .canvas and !vl.views[vl.active].solid;
 }
 /// Space between the key palette and the panes beside it.
 const overlay_gap = 6;
@@ -6007,7 +5943,7 @@ fn modeByName(name: []const u8) ?layouts.Mode {
 
 /// The panes over the canvas, attached to its edges, then the key
 /// palette and any prompt.
-/// The prompts any place can show, the start screen too: opening a file (and what it
+/// The prompts any place can show, with no project open too: opening a file (and what it
 /// asks), recovered work, a file changed elsewhere.
 fn startPrompts() void {
     prompts.draw();
@@ -6034,7 +5970,7 @@ fn overlays() !void {
         var o = ghost_pane.begin(&tree_pane, tree_pane.slid(.{ .x = c.x, .y = c.y, .w = tree_pane.size, .h = @max(60, c.h - bottom) }), 1);
         defer o.end();
         browser_pane.browserModes();
-        if (inspector.open and !canvas_prompt) inspector.tree(title_bar.inspectorHost(), doc.state.gpa) else browser_pane.treeContent();
+        if (canvas_prompt) motdPane() else if (inspector.open) inspector.tree(title_bar.inspectorHost(), doc.state.gpa) else browser_pane.treeContent();
     }
     {
         // The right edge's pane, over the canvas's right side.
@@ -6043,7 +5979,7 @@ fn overlays() !void {
         if (props_pane.drawn()) {
             var o = ghost_pane.begin(&props_pane, props_pane.slid(.{ .x = x, .y = c.y, .w = props_pane.size, .h = h }), 4);
             defer o.end();
-            if (inspector.open and !canvas_prompt) inspector.details(title_bar.inspectorHost(), doc.state.gpa) else try propertiesBody();
+            if (canvas_prompt) startChoices() else if (inspector.open) inspector.details(title_bar.inspectorHost(), doc.state.gpa) else try propertiesBody();
         }
     }
     if (bottom_pane.drawn()) {
@@ -7700,13 +7636,13 @@ fn panesForView() void {
 }
 
 /// The central region: the views as laid out, or the one maximized.
-/// The widths the side panes pinned in take from the central area
+/// The widths the side panes pinned or held in take from the central area
 /// (Mnemopyx, 2026-12-15: an always-shown pane narrows the viewports, as
 /// the Browser did for sheets); an auto-hide pane slides in over them.
 fn sideInsets() struct { left: f32, right: f32 } {
     return .{
-        .left = if (tree_pane.pinned and tree_pane.mode == .auto and tree_pane.drawn()) tree_pane.size + overlay_gap else 0,
-        .right = if (props_pane.pinned and props_pane.mode == .auto and props_pane.drawn()) props_pane.size + overlay_gap else 0,
+        .left = if ((tree_pane.held or (tree_pane.pinned and tree_pane.mode == .auto)) and tree_pane.drawn()) tree_pane.size + overlay_gap else 0,
+        .right = if ((props_pane.held or (props_pane.pinned and props_pane.mode == .auto)) and props_pane.drawn()) props_pane.size + overlay_gap else 0,
     };
 }
 
@@ -7721,7 +7657,7 @@ fn viewArea(max_w: f32) void {
     keepWorkedPreview();
     // The whole central region (the panes are placed in it), then the
     // views' part of it, narrowed by the side panes pinned in.
-    var outer = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .max_size_content = .{ .w = max_w, .h = dvui.max_float_safe } });
+    var outer = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .background = true, .color_fill = .{ .color = colors.titlebar }, .max_size_content = .{ .w = max_w, .h = dvui.max_float_safe } });
     defer outer.deinit();
     {
         const ns = dvui.windowNaturalScale();
@@ -7733,24 +7669,27 @@ fn viewArea(max_w: f32) void {
     defer box.deinit();
     tabs.begin();
     defer tabs.end();
-    if (vl.isEmpty()) return emptyViews();
+    if (noViews()) return emptyViews();
     if (vl.maximized != docviews.none) {
         if (vl.leafOf(vl.maximized)) |leaf| viewLeaf(leaf, vl.maximized);
     } else viewNode(vl.root);
 }
 
-/// The central region with every view closed (the owner, 2026-12-05:
-/// content lives in the document, not in views): a quiet note pointing to
-/// the Browser, held in beside it, centred in the room it leaves.
+/// The central region with no view in it. No project open: the splash.
+/// With one, every tab closed (the owner, 2026-12-05: content lives in the
+/// document, not in views): a quiet line pointing to the Browser, held in
+/// beside it.
 fn emptyViews() void {
-    var room = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .background = true, .color_fill = .{ .color = colors.titlebar }, .margin = .{ .x = if (tree_pane.drawn() and sideInsets().left == 0) tree_pane.size + overlay_gap else 0 } });
+    var room = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .background = true, .color_fill = .{ .color = colors.titlebar } });
     defer room.deinit();
-    // The splash, the background behind every viewport (Mnemopyx,
-    // 2026-12-15), and a line pointing to the Browser.
-    var note = dvui.box(@src(), .{ .dir = .vertical }, .{ .gravity_x = 0.5, .gravity_y = 0.45 });
-    defer note.deinit();
-    splashMark();
-    words.text(@src(), "Choose something in the Browser to show it here.", .{}, .{ .color_text = .{ .color = colors.chrome_muted }, .gravity_x = 0.5, .margin = .{ .y = 10 } });
+    if (canvas_prompt) {
+        // Prompts (Open) centre on it.
+        doc.canvas_rect = region_rect;
+        startKeys(room.data());
+        splash();
+        return;
+    }
+    words.text(@src(), "Choose something in the Browser to show it here.", .{}, .{ .color_text = .{ .color = colors.chrome_muted }, .gravity_x = 0.5, .gravity_y = 0.45 });
 }
 
 /// The canvas takes the keys when next drawn.
@@ -8384,6 +8323,11 @@ pub fn closeView(v: u8) void {
     const was_active = v == vl.active;
     _ = vl.close(v);
     if (was_active) if (next) |to| activateView(to);
+    // Settings opened with no project, closed: as it was before.
+    if (!doc.part_open and vl.isEmpty()) {
+        resetViews();
+        canvas_prompt = true;
+    }
 }
 
 /// Shows space `space` in a view filling the region: one already showing
@@ -14070,8 +14014,8 @@ fn statusContent() void {
     if (flow_view.galleyShown()) return flowStatus();
     // A sheet's: the block chosen and its sum, the sheet's size.
     if (activeKind() == .sheet) return sheetStatus();
-    // Settings: no document to count, only what was said.
-    if (activeKind() == .settings) {
+    // Settings, or no project: no document to count, only what was said.
+    if (canvas_prompt or activeKind() == .settings) {
         dvui.labelNoFmt(@src(), i18n.text(doc.state.status), .{}, .{ .gravity_y = 0.5, .expand = .horizontal, .padding = .{ .x = 8, .w = 8, .y = 2, .h = 2 }, .color_text = .{ .color = words.ink(.quiet) } });
         return;
     }
@@ -15407,69 +15351,6 @@ fn openUseCase(k: usize) void {
     guide_done = @splat(false);
 }
 
-/// The use-case cards, three to a row, in the start screen's middle.
-fn useCaseCards(width: f32) void {
-    dvui.labelNoFmt(@src(), i18n.text("Each starts a new project, ready to change, with the next steps beside it."), .{}, .{ .gravity_x = 0.5, .font = words.font(.note), .color_text = .{ .color = words.ink(.quiet) }, .margin = .{ .h = 10 } });
-    const gap: f32 = 14;
-    const per_row: usize = if (width >= 3 * 200 + 2 * gap) 3 else 2;
-    const card_w = @min(260, (width - gap * @as(f32, @floatFromInt(per_row - 1))) / @as(f32, @floatFromInt(per_row)));
-    var chosen: ?usize = null;
-    var k: usize = 0;
-    var row_n: usize = 0;
-    while (k < use_cases.all.len) : (row_n += 1) {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .id_extra = row_n, .gravity_x = 0.5, .margin = .{ .h = gap } });
-        defer row.deinit();
-        var j: usize = 0;
-        while (j < per_row and k < use_cases.all.len) : ({
-            j += 1;
-            k += 1;
-        }) {
-            if (useCaseCard(k, card_w, if (j > 0) gap else 0)) chosen = k;
-        }
-    }
-    if (chosen) |c| openUseCase(c);
-}
-
-/// One card: the picture, the title, its line and what makes it. Whether
-/// it was chosen.
-fn useCaseCard(k: usize, w: f32, left: f32) bool {
-    const uc = use_cases.all[k];
-    const ink = dvui.themeGet().color(.window, .text);
-    var bw: dvui.ButtonWidget = undefined;
-    bw.init(@src(), .{}, .{
-        .id_extra = k,
-        .min_size_content = .{ .w = w, .h = 10 },
-        .max_size_content = .{ .w = w, .h = dvui.max_float_safe },
-        .margin = .{ .x = left },
-        .padding = .all(0),
-        .corners = .all(10),
-        .border = .all(1),
-        .background = true,
-        .color_fill = .{ .color = dvui.themeGet().color(.window, .fill) },
-        .color_border = .{ .color = ink.opacity(0.14) },
-        .label = .{ .text = uc.title },
-    });
-    bw.processEvents();
-    bw.drawBackground();
-    {
-        var col = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal });
-        defer col.deinit();
-        const ph = w * 0.56;
-        _ = dvui.image(@src(), .{ .source = .{ .imageFile = .{ .bytes = uc.picture, .name = uc.picture_name } }, .shrink = .ratio }, .{ .gravity_x = 0.5, .min_size_content = .{ .w = w, .h = ph }, .max_size_content = .{ .w = w, .h = ph } });
-        var text = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal, .padding = .{ .x = 12, .w = 12, .y = 8, .h = 10 } });
-        defer text.deinit();
-        dvui.labelNoFmt(@src(), i18n.text(uc.title), .{}, .{ .font = words.font(.card), .padding = .{} });
-        var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .padding = .{ .y = 3, .h = 4 } });
-        tl.addText(i18n.text(uc.line), .{ .font = words.font(.note), .color_text = .{ .color = ink.opacity(0.8) } });
-        tl.deinit();
-        dvui.labelNoFmt(@src(), i18n.text(uc.made), .{}, .{ .font = words.font(.fine), .padding = .{}, .color_text = .{ .color = colors.accent } });
-    }
-    const clicked = bw.clicked();
-    bw.drawFocus();
-    bw.deinit();
-    return clicked;
-}
-
 /// The chosen use case's next steps, in a card at the view's lower left:
 /// each a box to tick, and a × that puts it away.
 fn useCaseGuide() void {
@@ -16247,163 +16128,5 @@ fn guidePane(h: f32) void {
         if (all_done and ci + 1 < g.chapters.len) {
             if (dvui.button(@src(), i18n.text("Next chapter"), .{}, .{ .tag = "guide.next-chapter", .expand = .horizontal, .margin = .{ .y = 10, .h = 8 }, .style = .highlight }) or pressedByScript("guide.next-chapter")) startGuideChapter(ci + 1);
         }
-    }
-}
-
-// Workspaces on the start screen -----------------------------------------------
-//
-// The owner, 2026-12-11: the start screen presents Graven's functions in
-// the context of building parts, examples only one category among others.
-// Its middle asks "How would you like to start?" over four workspace cards
-// (use_cases.workspaces: Sketch S, Text T, Worksheet W, Layout L), each
-// saying what it does and how it feeds a part, and each starting a new
-// project in that workspace; a line says how they connect. Below, tabs:
-// Guided projects (the use cases) and Examples.
-
-/// The start screen's tab: 0 guided projects, 1 examples.
-var start_tab: usize = 0;
-
-/// A new project with one part and nothing in it yet: no default canvas
-/// (the owner, 2026-12-11: the interface chosen at start becomes the
-/// first viewport). Whether it was made.
-fn emptyProjectPart() bool {
-    if (!project_open and !createProject("Untitled project")) return false;
-    newPart(last_units);
-    return !canvas_prompt;
-}
-
-/// A new project, in workspace `k` (use_cases.workspaces).
-fn startWorkspace(k: usize) void {
-    switch (k) {
-        0 => sketch_session.newDrawing(),
-        1 => {
-            if (!emptyProjectPart()) return;
-            makeFlow(flow_view.view.flow_editor_markup);
-        },
-        2 => {
-            // A workbook in a new project (sheets live in projects).
-            if (!project_open and !createProject("Untitled project")) return;
-            sheet_view.newWorkbook();
-        },
-        // Layout: a canvas, the workspace chosen.
-        3 => {
-            ensureProject();
-            createCanvas(last_units);
-        },
-        else => return,
-    }
-    redraw.ask();
-}
-
-/// "How would you like to start?": the four workspaces, two to a row, and how
-/// they go together.
-fn workspaceCards(width: f32) void {
-    const ink = dvui.themeGet().color(.window, .text);
-    dvui.labelNoFmt(@src(), i18n.text("How would you like to start?"), .{}, .{ .gravity_x = 0.5, .font = words.font(.banner), .margin = .{ .y = 2, .h = 2 } });
-    dvui.labelNoFmt(@src(), i18n.text("Each starts a new project in that workspace."), .{}, .{ .gravity_x = 0.5, .font = dvui.Font.theme(.body), .color_text = .{ .color = ink.opacity(0.65) }, .margin = .{ .h = 12 } });
-    const gap: f32 = 12;
-    const card_w = @min(420, (width - gap) / 2);
-    var chosen: ?usize = null;
-    var r: usize = 0;
-    while (r < 2) : (r += 1) {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .id_extra = r, .gravity_x = 0.5, .margin = .{ .h = gap } });
-        defer row.deinit();
-        for (0..2) |c| {
-            const k = 2 * r + c;
-            if (workspaceCard(k, card_w, if (c > 0) gap else 0)) chosen = k;
-        }
-    }
-    // How they connect.
-    {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 0.5, .margin = .{ .y = 2, .h = 6 } });
-        defer row.deinit();
-        const parts = [_]struct { t: []const u8, chip: bool }{
-            .{ .t = "Worksheet", .chip = true }, .{ .t = "drives", .chip = false },
-            .{ .t = "Sketch", .chip = true },    .{ .t = "shapes", .chip = false },
-            .{ .t = "Part", .chip = true },      .{ .t = "carries", .chip = false },
-            .{ .t = "Text", .chip = true },      .{ .t = "\u{00b7} placed in a", .chip = false },
-            .{ .t = "Layout", .chip = true },    .{ .t = "to make", .chip = false },
-        };
-        inline for (parts, 0..) |p, i| {
-            if (p.chip) {
-                dvui.labelNoFmt(@src(), i18n.text(p.t), .{}, .{ .id_extra = i, .font = words.font(.small), .padding = .{ .x = 8, .w = 8, .y = 1, .h = 2 }, .margin = .{ .x = 3, .w = 3 }, .background = true, .corners = .all(9), .color_fill = .{ .color = colors.accent_tint }, .color_text = .{ .color = ink.opacity(0.85) } });
-            } else {
-                dvui.labelNoFmt(@src(), i18n.text(p.t), .{}, .{ .id_extra = i, .gravity_y = 0.5, .font = words.font(.small), .padding = .{ .x = 2, .w = 2 }, .color_text = .{ .color = ink.opacity(0.6) } });
-            }
-        }
-    }
-    if (chosen) |k| startWorkspace(k);
-}
-
-fn workspaceCard(k: usize, w: f32, left: f32) bool {
-    const ws = use_cases.workspaces[k];
-    const ink = dvui.themeGet().color(.window, .text);
-    var bw: dvui.ButtonWidget = undefined;
-    bw.init(@src(), .{}, .{
-        .id_extra = k,
-        .min_size_content = .{ .w = w, .h = 96 },
-        .max_size_content = .{ .w = w, .h = dvui.max_float_safe },
-        .margin = .{ .x = left },
-        .padding = .{ .x = 12, .w = 14, .y = 12, .h = 12 },
-        .corners = .all(10),
-        .border = .all(1),
-        .background = true,
-        .color_fill = .{ .color = dvui.themeGet().color(.window, .fill) },
-        .color_border = .{ .color = ink.opacity(0.14) },
-        .label = .{ .text = ws.title },
-    });
-    bw.processEvents();
-    bw.drawBackground();
-    {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
-        defer row.deinit();
-        _ = dvui.image(@src(), .{ .source = .{ .imageFile = .{ .bytes = ws.picture, .name = ws.picture_name } }, .shrink = .ratio }, .{ .gravity_y = 0, .min_size_content = .{ .w = 56, .h = 56 }, .max_size_content = .{ .w = 56, .h = 56 }, .margin = .{ .w = 12 } });
-        var col = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal });
-        defer col.deinit();
-        {
-            var head = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
-            defer head.deinit();
-            dvui.labelNoFmt(@src(), i18n.text(ws.title), .{}, .{ .font = dvui.Font.theme(.heading), .padding = .{} });
-            dvui.labelNoFmt(@src(), ws.key, .{}, .{ .gravity_y = 0.5, .font = words.font(.code_small), .padding = .{ .x = 6, .w = 6, .y = 0, .h = 1 }, .margin = .{ .x = 8 }, .background = true, .corners = .all(4), .color_fill = .{ .color = ink.opacity(0.08) }, .color_text = .{ .color = ink.opacity(0.7) } });
-        }
-        var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .padding = .{ .y = 3, .h = 5 } });
-        tl.addText(i18n.text(ws.line), .{ .font = words.font(.note), .color_text = .{ .color = ink.opacity(0.8) } });
-        tl.deinit();
-        var tf = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .padding = .{} });
-        tf.addText(i18n.text(ws.feeds), .{ .font = words.font(.small), .color_text = .{ .color = colors.accent } });
-        tf.deinit();
-    }
-    const clicked = bw.clicked();
-    bw.drawFocus();
-    bw.deinit();
-    return clicked;
-}
-
-/// The tabs under the workspaces: Guided projects, Examples.
-fn startTabs(width: f32) void {
-    const ink = dvui.themeGet().color(.window, .text);
-    const names = [_][]const u8{"Guided projects"};
-    {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 14, .h = 10 } });
-        defer row.deinit();
-        for (names, 0..) |n, k| {
-            const on = start_tab == k;
-            var wd: dvui.WidgetData = undefined;
-            if (dvui.button(@src(), i18n.text(n), .{}, .{ .id_extra = k, .data_out = &wd, .padding = .{ .x = 4, .w = 4, .y = 4, .h = 6 }, .margin = .{ .w = 18 }, .background = false, .border = .{}, .corners = .all(0), .font = if (on) words.font(.group) else dvui.Font.theme(.body), .color_text = .{ .color = ink.opacity(if (on) 1 else 0.65) } })) start_tab = k;
-            if (on) {
-                const br = wd.borderRectScale().r;
-                const ns = dvui.windowNaturalScale();
-                (dvui.Rect.Physical{ .x = br.x, .y = br.y + br.h - 2 * ns, .w = br.w, .h = 2 * ns }).fill(.{}, .{ .color = .{ .color = colors.accent } });
-            }
-        }
-    }
-    switch (start_tab) {
-        0 => useCaseCards(width),
-        else => {
-            var col = dvui.box(@src(), .{ .dir = .vertical }, .{ .gravity_x = 0.5, .min_size_content = .{ .w = @min(width, 560), .h = 10 }, .max_size_content = .{ .w = @min(width, 560), .h = dvui.max_float_safe } });
-            defer col.deinit();
-            dvui.labelNoFmt(@src(), i18n.text("Each opens as a new project, a copy you can change."), .{}, .{ .font = words.font(.note), .color_text = .{ .color = ink.opacity(0.65) }, .margin = .{ .h = 6 } });
-            startExamples();
-        },
     }
 }

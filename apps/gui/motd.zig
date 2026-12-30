@@ -32,7 +32,7 @@ pub const builtin_text =
     \\
     \\Set text, symbols and legends from Unicode glyphs, and make them as exact vector geometry: SVG, 3MF for color printing, STEP.
     \\
-    \\Start a canvas on the right, in millimeters or inches, or open a document. Legends are typed in LaTeX as KaTeX takes it (math between dollars); ⌃\ edits an equation or a tile's text in place on the canvas.
+    \\Start a project on the right, or open one. Legends are typed in LaTeX as KaTeX takes it (math between dollars); ⌃\ edits an equation or a tile's text in place on the canvas.
     \\
     \\News for this version shows here once it has been fetched.
 ;
