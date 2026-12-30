@@ -2148,3 +2148,11 @@ Mnemopyx asked for the next steps toward eliminating the text pull-down menus an
 - Not yet: deleting the menu bar (the plan keeps it hidden for a while first).
 
 **Compiled modules and shared type information (2026-12-30, Mnemopyx).** castle 89e534d, gom4z 6f88256, zparades 90ffa2e. A script compiled with `--library` can be imported without its source, extended, and given further versions of its functions, each call picked while compiling. `typeInfo<T>()` reads the type table in place, from pages scripts cannot write (Castle's README, "Compiled modules" and "Type information"). Nothing in Graven uses either yet: extensions and formulas run as before. A module Castle did not make must be looked through for `memory.fill` and `memory.copy` before it is given those pages.
+
+## Origins, construction in the view, and drawing by drags (2026-12-30)
+
+Mnemopyx, 2026-12-30.
+
+- **An object's origin holds its place** more strongly than its other points ("Not centers. Origins that happen to be centers."): a distance from a circle's centre to a point moves the point. The solver gives way there only when nothing else can (zparades `src/sketch/origin.zig`). Origins: the centre of circles, centre arcs, ellipses, arc slots, polygons, polar grids, dials, tessellations and rectangles drawn from their centre; the centre of a symmetry guide. None: lines, slots and rectangles from a corner, and circles and ellipses drawn by places on them (`through`, kept on the object). Between two origins, both give alike. A circle saved before this counts as drawn from its centre.
+- **Construction and guide geometry is geometry** for the view ("Don't make this a special rule."): Ctrl+0 and the zoom keys take it in, in a sketch (`Sketch.box`) and on the canvas (`canvas/view.zig`, `viewExtents`). An endless line counts where it passes nearest the rest.
+- **Two ways to draw**: click, drag, release; or click, move, click, mixed as one likes. In the kit, for every tool ([tools.md](tools.md)).

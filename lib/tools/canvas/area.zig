@@ -14,7 +14,6 @@ pub const tool: canvas.Tool = .{
     .next = next,
     .make = make,
     .after = .leave,
-    .drags = true,
     .only_chooses = true,
     .example = &example,
 };

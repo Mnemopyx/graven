@@ -36,7 +36,7 @@ fn half(o: Point, end: Point) Point {
 }
 
 fn makeCentre(m: *Maker, c: Answers) Maker.Error!void {
-    const g = try draw(m, c[0].at, c[1].at, c[2].at);
+    const g = try draw(m, c[0].at, c[1].at, c[2].at, false);
     try m.join(.{ .geom = g, .role = .centre }, c[0]);
     try m.join(.{ .geom = g, .role = .major }, c[1]);
     try m.through(g, c[2]);
@@ -56,7 +56,7 @@ fn standAxis(c: *Answers, n: usize) void {
 }
 
 fn makeAxis(m: *Maker, c: Answers) Maker.Error!void {
-    const g = try draw(m, tools.middle(c[0].at, c[1].at), c[1].at, c[2].at);
+    const g = try draw(m, tools.middle(c[0].at, c[1].at), c[1].at, c[2].at, true);
     try m.through(g, c[0]);
     try m.join(.{ .geom = g, .role = .major }, c[1]);
     try m.through(g, c[2]);
@@ -91,9 +91,9 @@ fn makeArc(m: *Maker, c: Answers) Maker.Error!void {
     for ([_]@FieldType(skl.PointRef, "role"){ .centre, .major, .start, .end }, c) |r, x| try m.join(.{ .geom = g, .role = r }, x);
 }
 
-fn draw(m: *Maker, o: Point, major: Point, p: Point) Maker.Error!skl.GeomId {
+fn draw(m: *Maker, o: Point, major: Point, p: Point, through: bool) Maker.Error!skl.GeomId {
     const b = minor(o, major, p) orelse return m.refuse("The point is on its axis: no ellipse passes through it there. ");
-    return m.draw(.{ .ellipse = .{ .c = o, .major = major, .b = b, .construction = m.construction } });
+    return m.draw(.{ .ellipse = .{ .c = o, .major = major, .b = b, .construction = m.construction, .through = through } });
 }
 
 /// The second half-axis of the ellipse about `c` whose first runs to

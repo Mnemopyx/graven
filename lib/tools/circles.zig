@@ -8,9 +8,10 @@ const Point = tools.Point;
 const Maker = tools.Maker;
 const Answers = tools.Answers;
 
-fn draw(m: *Maker, c: Point, r: f64) Maker.Error!skl.GeomId {
+/// `through`: by places on it, not about its centre.
+fn draw(m: *Maker, c: Point, r: f64, through: bool) Maker.Error!skl.GeomId {
     if (!(r > 1e-9)) return m.refuse("A circle needs a radius. ");
-    return m.draw(.{ .circle = .{ .c = c, .r = r, .construction = m.construction, .object = true } });
+    return m.draw(.{ .circle = .{ .c = c, .r = r, .construction = m.construction, .object = true, .through = through } });
 }
 
 pub const centre: tools.Tool = .{
@@ -29,7 +30,7 @@ pub const centre: tools.Tool = .{
 };
 
 fn makeCentre(m: *Maker, c: Answers) Maker.Error!void {
-    const g = try draw(m, c[0].at, tools.dist(c[0].at, c[1].at));
+    const g = try draw(m, c[0].at, tools.dist(c[0].at, c[1].at), false);
     try m.join(.{ .geom = g, .role = .centre }, c[0]);
     try m.through(g, c[1]);
     try m.like(g, c[1]);
@@ -45,7 +46,7 @@ pub const two_points: tools.Tool = .{
 };
 
 fn makeTwo(m: *Maker, c: Answers) Maker.Error!void {
-    const g = try draw(m, tools.middle(c[0].at, c[1].at), tools.dist(c[0].at, c[1].at) / 2);
+    const g = try draw(m, tools.middle(c[0].at, c[1].at), tools.dist(c[0].at, c[1].at) / 2, true);
     try m.through(g, c[0]);
     try m.through(g, c[1]);
 }
@@ -65,7 +66,7 @@ pub const three_points: tools.Tool = .{
 
 fn makeThree(m: *Maker, c: Answers) Maker.Error!void {
     const o = tools.circleThrough(c[0].at, c[1].at, c[2].at) orelse return m.refuse("The three points are in line: no circle passes through them. ");
-    const g = try draw(m, o, tools.dist(o, c[0].at));
+    const g = try draw(m, o, tools.dist(o, c[0].at), true);
     for (c[0..3]) |x| try m.through(g, x);
 }
 
@@ -91,7 +92,7 @@ fn checkTangent(s: *const skl.Sketch, given: []tools.Answer) ?[]const u8 {
 fn makeTangent(m: *Maker, c: Answers) Maker.Error!void {
     const at = touching(m.sketch, c[0]) orelse return m.refuse(on_a_curve);
     const o = skl.library.tangentCircle(at.p, at.n, c[1].at) orelse return m.refuse("That point is on the tangent line: no circle touches there and passes through it. ");
-    const g = try draw(m, o.c, o.r);
+    const g = try draw(m, o.c, o.r, true);
     _ = try m.do(.{ .constrain = .{ .kind = .{ .tangent = .{ .a = at.curve, .b = g } } } });
     try m.through(g, c[1]);
 }

@@ -130,12 +130,10 @@ pub fn Kit(comptime W: type) type {
             /// is the first answer, the release the last, and one that has
             /// not moved is a click.
             held: bool = false,
-            /// Chosen, but answered by a drag as well as by clicks: a press
-            /// is an answer, and so is its release, having moved. Not
-            /// having moved, it is `click`.
-            drags: bool = false,
-            /// A press let go where it was: one answer of several, or the
-            /// next too (`Answer.click`).
+            /// Every tool chosen is used by clicks or by drags alike: a press
+            /// is an answer, and its release, having moved, is the next
+            /// (Mnemopyx, 2026-12-30). This is of a press let go where it
+            /// was: one answer, or the next too (`Answer.click`).
             click: enum { one, both } = .one,
             /// Its shape is about its first answer. There on a guide's
             /// centre, it is held to the symmetry (`guides.zig`): this brings

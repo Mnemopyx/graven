@@ -6482,7 +6482,7 @@ fn contextExtents() geom.Box {
 /// What the canvas holds, on the worksheet frame: every panel's solved
 /// content, or the canvas's first view when it holds nothing.
 pub fn contentExtents() geom.Box {
-    var b = canvas_view.spaceExtents();
+    var b = canvas_view.viewExtents();
     if (doc.state.model.spaces.items.len > doc.shown_space) if (doc.state.model.spaces.items[doc.shown_space].bound) |fb| {
         b = b.join(fb);
     };
@@ -6646,7 +6646,7 @@ fn zoomToContext() void {
 /// are on the workspace). With nothing in it, as entering it anew: the
 /// axis origin centred at actual size (the owner, 2026-12-07).
 fn zoomToFit() void {
-    if (canvas_view.spaceExtents().isEmpty()) {
+    if (canvas_view.viewExtents().isEmpty()) {
         doc.state.view.fit = null;
         doc.state.view.ppm = display.pxPerMm(dvui.windowNaturalScale());
         centreOn(.{ .x = 0, .y = 0 });
@@ -6665,9 +6665,9 @@ fn centreContent() void {
 }
 
 /// What the shown workspace holds: its content (panels, sketches, figures,
-/// images, insets), else its bound, else the canvas's first view.
+/// images, insets, construction lines), else its bound, else the canvas's first view.
 pub fn workspaceContent() geom.Box {
-    const b = canvas_view.spaceExtents();
+    const b = canvas_view.viewExtents();
     return if (b.isEmpty()) contentExtents() else b;
 }
 

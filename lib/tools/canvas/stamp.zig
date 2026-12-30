@@ -13,7 +13,6 @@ pub const tool: canvas.Tool = .{
     }),
     .make = make,
     .after = .stay,
-    .drags = true,
     .click = .both,
     .example = &.{
         .{ .at = .{ .x = 0, .y = 0 }, .on = .{ .node = .{ .col = 0, .row = 0 } } },

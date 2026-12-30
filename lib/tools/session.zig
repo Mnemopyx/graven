@@ -54,6 +54,10 @@ pub fn Session(comptime W: type) type {
         /// made: the click it was, for the caller to take.
         clicked: ?Answer = null,
 
+        /// Escaped since the last answer: a press still held is not let go
+        /// of as one.
+        escaped: bool = false,
+
         const Later = union(enum) {
             choose: ?*const Tool,
             answer: Answer,
@@ -89,13 +93,6 @@ pub fn Session(comptime W: type) type {
         pub fn dragging(s: *const Self) bool {
             const t = s.run.tool orelse return false;
             return t.held and s.run.n > 0 and s.run.moved and !s.making;
-        }
-
-        /// Whether what `run.tool` has been given may be let go of by a
-        /// release.
-        pub fn pressing(s: *const Self) bool {
-            const t = s.run.tool orelse return false;
-            return s.run.n > 0 and !s.making and (t.held or t.drags);
         }
 
         /// Whether something is still to come: work, or a result to take.
@@ -157,6 +154,7 @@ pub fn Session(comptime W: type) type {
         /// An answer to what is asked; what is said when it will not do (the
         /// same is asked still).
         pub fn answer(s: *Self, view: View, a: Answer) ?[]const u8 {
+            s.escaped = false;
             const why = s.takeIn(view, W.take(&s.taken, a));
             if (why == null) s.taken = .{};
             return why;
@@ -195,17 +193,20 @@ pub fn Session(comptime W: type) type {
             return null;
         }
 
-        /// A held tool let go at `a`: the last answer, or, not having moved, a
-        /// click on what was pressed (returned; nothing is made).
+        /// A press let go at `a`, more than `slack` from it or not. Of a tool
+        /// chosen: having moved, the next answer, whichever that is; not
+        /// having moved, a click, whose press was the answer. Of a held tool:
+        /// the last answer, or, not having moved, a click on what was pressed
+        /// (returned; nothing is made).
         pub fn release(s: *Self, view: View, a: Answer, slack: f64) ?Answer {
             if (s.making) {
-                const next = s.chosen() orelse return null;
-                if ((next.held or next.drags) and s.later.items.len > 0) s.later.append(s.gpa, .{ .release = .{ .at = a, .slack = slack } }) catch {};
+                // (Of the run after: nothing, unless that has begun by then.)
+                if (s.chosen() != null) s.later.append(s.gpa, .{ .release = .{ .at = a, .slack = slack } }) catch {};
                 return null;
             }
             const t = s.run.tool orelse return null;
-            if (s.run.n == 0) return null;
-            if (t.drags) {
+            if (s.run.n == 0 or s.escaped) return null;
+            if (!t.held) {
                 // Dragged out: where it is let go is the next answer; let go
                 // where it was pressed, that is asked still, or given too.
                 const moved = dist(s.run.given[s.run.n - 1].at, a.at) > slack;
@@ -215,7 +216,6 @@ pub fn Session(comptime W: type) type {
                 if (s.answer(view, b)) |why| s.refused = why;
                 return null;
             }
-            if (!t.held) return null;
             if (dist(s.run.given[0].at, a.at) > slack) s.run.moved = true;
             if (s.run.moved) {
                 if (s.answer(view, a) != null) s.choose(null);
@@ -231,6 +231,7 @@ pub fn Session(comptime W: type) type {
         pub fn escape(s: *Self, how: kit.Escape) bool {
             const t = s.run.tool orelse return false;
             s.later.clearRetainingCapacity();
+            s.escaped = true;
             s.making = false;
             s.stopPreviews();
             s.way = null;

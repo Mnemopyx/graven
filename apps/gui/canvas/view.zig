@@ -376,6 +376,24 @@ pub fn spaceExtents() geom.Box {
     return canvas_insets.extentsOf(doc.shown_space, 0);
 }
 
+/// `spaceExtents` with the space's construction lines, for a view that is
+/// to show everything (Mnemopyx, 2026-12-30: "construction and guide
+/// geometry counts as geometry"): each, having no end, where it is nearest
+/// the middle of the rest.
+pub fn viewExtents() geom.Box {
+    var b = spaceExtents();
+    if (doc.shown_space >= doc.state.model.spaces.items.len or !canvas_layers.ViewLayer.guides.shown()) return b;
+    const mid: ?geom.Point = if (b.isEmpty()) null else .{ .x = (b.x0 + b.x1) / 2, .y = (b.y0 + b.y1) / 2 };
+    for (doc.state.model.spaces.items[doc.shown_space].guides.items) |g| {
+        const at = doc.state.model.placeOf(g.id);
+        const m = mid orelse at;
+        const d = g.dir();
+        const k = (m.x - at.x) * d.x + (m.y - at.y) * d.y;
+        b = b.addPoint(.{ .x = at.x + k * d.x, .y = at.y + k * d.y });
+    }
+    return b;
+}
+
 /// The panels of `space` (or, when null, of the shown space), with their
 /// outlines and content, as the view maps them.
 pub fn drawSpacePanels(area: dvui.Rect.Physical, space: ?usize, layer: ?layout.model.ObjectId) void {

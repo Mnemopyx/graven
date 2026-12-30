@@ -9,7 +9,6 @@ pub const tool: canvas.Tool = .{
     .count = count,
     .make = make,
     .after = .leave,
-    .drags = true,
     .example = &.{ .{ .at = .{ .x = 20, .y = 120 } }, .{ .at = .{ .x = 60, .y = 150 } } },
 };
 

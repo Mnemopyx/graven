@@ -2959,8 +2959,10 @@ pub const SketchEdit = union(enum) {
     external: struct { curves: []const []const geom.Point, reference: ObjectId = .none, face: u32 = 0, construction: bool = true },
     segment: struct { a: geom.Point, b: geom.Point, construction: bool = false },
     /// As a library object (`sketch_.library.addCircle`: its radius its
-    /// parameter) when `object`.
-    circle: struct { c: geom.Point, r: f64, construction: bool = false, object: bool = false },
+    /// parameter) when `object`. `through`: drawn by places on it, not
+    /// about its centre, which is then not its origin (zparades'
+    /// `sketch/origin.zig`).
+    circle: struct { c: geom.Point, r: f64, construction: bool = false, object: bool = false, through: bool = false },
     /// About `c`, counter-clockwise from `a` to `b`'s angle.
     /// As a library object (`sketch_.library.addArc`: its radius, start
     /// and end angles its parameters) when `object`.
@@ -3008,7 +3010,7 @@ pub const SketchEdit = union(enum) {
     /// An ellipse, or with `ends` (values of its t) an elliptical arc,
     /// a library object (`sketch_.library.addEllipse`): about `c`, its
     /// first semi-axis to `major`, its second `b` long.
-    ellipse: struct { c: geom.Point, major: geom.Point, b: f64, ends: ?[2]f64 = null, construction: bool = false },
+    ellipse: struct { c: geom.Point, major: geom.Point, b: f64, ends: ?[2]f64 = null, construction: bool = false, through: bool = false },
     /// A cubic Bézier curve (`sketch_.Sketch.addBezier`): its start, the
     /// start's handle, the end's handle and its end, in that order.
     bezier: struct { p: [4]geom.Point, construction: bool = false },
@@ -14968,10 +14970,13 @@ pub const Model = struct {
         switch (edit) {
             .point => |e| out = try sk.addPoint(al, e.at, e.construction),
             .segment => |e| out = try sk.addSegment(al, e.a, e.b, e.construction),
-            .circle => |e| out = if (e.object)
-                sketch_.library.addCircle(sk, al, e.c, e.r, e.construction) catch |err| return libraryError(err)
-            else
-                try sk.addCircle(al, e.c, e.r, e.construction),
+            .circle => |e| {
+                out = if (e.object)
+                    sketch_.library.addCircle(sk, al, e.c, e.r, e.construction) catch |err| return libraryError(err)
+                else
+                    try sk.addCircle(al, e.c, e.r, e.construction);
+                if (e.object) sk.groups.list.items[sk.geometry.items[out].group].through = e.through;
+            },
             .arc => |e| out = if (e.object)
                 sketch_.library.addArcBy(sk, al, e.c, e.a, e.b, e.by, e.through, e.construction) catch |err| return libraryError(err)
             else
@@ -15046,7 +15051,10 @@ pub const Model = struct {
                 const obj = sketch_.library.addRoundRect(sk, al, e.variant, e.b, e.r, e.construction) catch |err| return libraryError(err);
                 out = (sk.groups.get(obj) catch return error.BadSize).geometry.items[0];
             },
-            .ellipse => |e| out = sketch_.library.addEllipse(sk, al, e.c, e.major, e.b, e.ends, e.construction) catch |err| return libraryError(err),
+            .ellipse => |e| {
+                out = sketch_.library.addEllipse(sk, al, e.c, e.major, e.b, e.ends, e.construction) catch |err| return libraryError(err);
+                sk.groups.list.items[sk.geometry.items[out].group].through = e.through;
+            },
             .bezier => |e| out = try sk.addBezier(al, e.p[0], e.p[1], e.p[2], e.p[3], e.construction),
             .bezier_pull => |e| {
                 _ = try sk.pullBezier(al, gpa, e.g, e.t, e.to);

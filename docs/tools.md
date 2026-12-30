@@ -25,6 +25,8 @@ A tool is a list of questions, each a function of the answers so far, and `make(
 | asking | `answer` (the last one: making), `escape`, `choose` |
 | making | the result (given to the document, or refused: the last question asked again), `escape` |
 
+**Two ways to draw, for every tool** (Mnemopyx, 2026-12-30: "Click, drag, release. Click, move, click."). A press answers what is asked, and its release, the pointer having moved, answers what is asked next, at any step; let go where it was pressed, it is a click. So a three-click arc is a drag and a click, and a polyline goes on by either. The kit does this (`Session.release`); a tool says nothing about it, except what a click alone means (`click`: one answer, or the next too). A press that ends a run begins nothing by being let go. Escape while the button is held: letting go then answers nothing. Only a held tool (`held`: a press on something there) is different, being one drag by nature.
+
 Events are named, never keys or buttons. Answers are synchronous: each is of the question asked. Escape is asynchronous: it is taken in any state, and only the kit handles it. How far it goes is one setting for every tool (`Escape`: `back`, `cancel`, `deselect`; Settings, General, "Escape in a tool"). Something held (a drag) has one level.
 
 | Piece | What it does |
@@ -120,7 +122,7 @@ Panning (Ctrl+drag) is of the view, not the sketch, and stays outside. How marks
 Every tool of the canvas (`lib/tools/canvas`), since 2026-12-23: shapes, arrays, tracks, figures, construction lines, constraints, joining tracks, Transform, Select area; and all that a press there takes hold of: what is chosen, an edge or a corner, a panel, a model, a dimension, a point of a track's path. The sketch's Transform came with them.
 
 - What a canvas tool made is shown in place of the document, laid out as it will be, and the document is put back when it is let go of. One drag is one action in the history (before, one for every move of the pointer).
-- Everything drawn on the canvas is dragged out or given by two clicks (`click = .both`).
+- Everything drawn on the canvas is dragged out or given by two clicks, as every tool is (above).
 - The document is written out once a revision on the event thread (1.2 to 3.5 ms for the three examples, ReleaseFast) and read on the lane (1.2 to 6.6 ms).
 
 **Tools of a 3D view** (2026-12-26): a question of kind `.face` is answered by a click on a face there: `Answer.on.face`, what the face is of and the plane touching it. Reference plane (`plane.zig`) and Project plane onto surface (`project.zig`) are the first. `apps/gui/view3d/face_tool.zig` finds the face under the pointer and gives the answer, for every such tool; what is drawn before the click is the plane or the sketch there, not a trial of the document, as that would build the 3D view again for every move. A click answers; a drag turns the view.

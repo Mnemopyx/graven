@@ -273,8 +273,8 @@ fn onPress(e: *dvui.Event, box: *dvui.BoxWidget, before: SkIt, me: dvui.Event.Mo
     sk_press_ctrl = canvas_select.primaryMod(me.mod);
     sk_press_shift = me.mod.shift();
     if (sketch_tools.sk_tool != .none) {
-        if (sketch_run.settledHere()) return;
-        if (sketch_place.skClickPoint()) |p| sketch_run.click(p, sketch_place.skLanding());
+        const given = sketch_run.settledHere();
+        if (sketch_place.skClickPoint()) |p| sketch_run.pressTool(p, sketch_place.skLanding(), given);
         doc.sk_lock = null;
         return;
     }
@@ -312,7 +312,7 @@ fn onMotion(e: *dvui.Event, box: *dvui.BoxWidget, me: dvui.Event.Mouse) void {
     }
 }
 
-/// Let go: what was held (the kit's), or a pan.
+/// Let go: what was held or pressed (the kit's), or a pan.
 fn onRelease(e: *dvui.Event, box: *dvui.BoxWidget, it: SkIt, me: dvui.Event.Mouse, q: geom.Point) void {
     canvas_tracks.pointer_dragged = false;
     e.handle(@src(), box.data());

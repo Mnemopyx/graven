@@ -409,6 +409,52 @@ test "answers given while a result is made are the next run's, in order" {
     try testing.expectEqual(60, b.s.run.given[1].at.x);
 }
 
+test "every tool: drawn by press, drag, release as by clicks; let go where pressed, a click" {
+    for (tools.all) |t| if (!t.held) for (0..t.example.len) |first| {
+        // Clicked, each press let go where it was.
+        var b: Bench = undefined;
+        try b.init();
+        defer b.deinit();
+        try b.play(t, 0);
+        for (t.example) |a| {
+            try testing.expectEqual(null, b.s.answer(b.view(), a));
+            try testing.expectEqual(null, b.s.release(b.view(), a, std.math.inf(f64)));
+        }
+        const by_clicks = (try b.settle()).?;
+        // From answer `first` on, every other one by letting go.
+        var d: Bench = undefined;
+        try d.init();
+        defer d.deinit();
+        try d.play(t, 0);
+        for (t.example, 0..) |a, i| {
+            if (i > first and (i - first) % 2 == 1) {
+                try testing.expectEqual(null, d.s.release(d.view(), a, -1));
+                try testing.expectEqual(null, d.s.refused);
+            } else try testing.expectEqual(null, d.s.answer(d.view(), a));
+        }
+        const by_drags = (try d.settle()).?;
+        try testing.expectEqual(std.meta.activeTag(by_clicks), std.meta.activeTag(by_drags));
+        try sameSketch(&b.m.sketches.items[0].sketch, &d.m.sketches.items[0].sketch);
+        // The last press, let go elsewhere, begins nothing more (what goes
+        // on from there, goes on to where it is let go).
+        const n = d.s.run.n;
+        try testing.expectEqual(null, d.s.release(d.view(), .{ .at = .{ .x = 77, .y = 78 } }, -1));
+        if (n == 0) try testing.expectEqual(0, d.s.run.n);
+    };
+}
+
+test "escape while a press is held: letting go then answers nothing" {
+    var b: Bench = undefined;
+    try b.init();
+    defer b.deinit();
+    const t = tools.byName("bezier").?;
+    try b.play(t, 2);
+    try testing.expect(b.s.escape(.back));
+    try testing.expectEqual(1, b.s.run.n);
+    try testing.expectEqual(null, b.s.release(b.view(), .{ .at = .{ .x = 60, .y = 0 } }, -1));
+    try testing.expectEqual(1, b.s.run.n);
+}
+
 test "a press let go where it was is a click, and moves nothing" {
     var b: Bench = undefined;
     try b.init();

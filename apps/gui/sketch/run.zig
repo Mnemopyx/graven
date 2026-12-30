@@ -250,6 +250,18 @@ pub fn dragTo() ?geom.Point {
     return sketch_place.skClickPoint();
 }
 
+/// A press at `p` with a tool chosen, landing on what `l` says: the answer
+/// to what is asked, and let go elsewhere, the next as well (`release`).
+/// `given`: what is asked was answered there already, by accepting.
+pub fn pressTool(p: geom.Point, l: sketch_place.SkLanding, given: bool) void {
+    if (!given) click(p, l);
+    if (kitTool(sketch_tools.sk_tool) == null) return;
+    pressed = true;
+    pressed_at = sketch_pick.sk_pointer orelse p;
+    pressed_free = false;
+    turning = false;
+}
+
 /// A click at `p`, landing on what `l` says: the answer to what is asked.
 pub fn click(p: geom.Point, l: sketch_place.SkLanding) void {
     if (sketch_tools.sk_tool == .text) return sketch_captions.skAddText(p, l.on);
@@ -306,15 +318,30 @@ fn hold(t: *const tools.Tool, v: tools.Session.View, a: tools.Answer) bool {
     return pressed;
 }
 
-/// What was held let go, the pointer at `q`.
+/// What was held, or the press of the tool chosen, let go, the pointer at
+/// `q`.
 pub fn release(q: geom.Point) void {
     pressed = false;
     const it = sketch_session.skItem() orelse return;
     const s = session();
+    if (s.chosen()) |t| if (!t.held) return releaseTool(it, q);
     // Whether it was a click goes by the pointer, not by where it snaps.
     const moved = (holding() and s.run.moved) or sketch_pick.skDist(pressed_at, q) > slack();
     const a: tools.Answer = if (moved) dropped(it.sketch) orelse .{ .at = q } else .{ .at = q };
     if (s.release(view(it, false), a, if (moved) -1 else std.math.inf(f64))) |c| clicked(c);
+}
+
+/// The press of the tool chosen let go at `q`: having moved, the answer to
+/// what is asked now (Mnemopyx, 2026-12-30: "Click, drag, release. Click,
+/// move, click.").
+fn releaseTool(it: sketch_session.SkPlace, q: geom.Point) void {
+    if (sketch_pick.skDist(pressed_at, q) <= slack()) return;
+    const s = session();
+    const k = (asking() orelse return).kind;
+    const p = sketch_place.skClickPoint() orelse return;
+    _ = s.release(view(it, false), answerOf(k, it.sketch, p, sketch_place.skLanding()), -1);
+    if (s.refused) |why| if (why.len > 0) sketch_session.tellKept(why);
+    s.refused = null;
 }
 
 /// Where what is held would be let go, and what that is on.
@@ -547,11 +574,13 @@ pub fn offers() [5]?Offered {
     if (near.like) |g| out[4] = .{ .what = .equal, .kept = false, .to = g };
     // What it is, near or not.
     if (x.a.lie) |y| if (x.a.kept.lie or t.lie != null) {
-        out[switch (y) {
-            .across, .upright => 1,
-            .parallel, .square => 2,
-            .tangent => 3,
-        }] = .{ .what = tools.offerOf(y), .kept = true, .to = y.to() };
+        out[
+            switch (y) {
+                .across, .upright => 1,
+                .parallel, .square => 2,
+                .tangent => 3,
+            }
+        ] = .{ .what = tools.offerOf(y), .kept = true, .to = y.to() };
     };
     if (x.a.like) |g| if (x.a.kept.like or t.like != null) {
         out[4] = .{ .what = .equal, .kept = true, .to = g };
@@ -571,6 +600,8 @@ pub fn accept(what: tools.Offer) bool {
     click(x.a.at, sketch_place.skLanding());
     doc.sk_lock = null;
     settled_at = sketch_pick.sk_pointer;
+    // (The button held: let go here, it is of the same answer too.)
+    pressed_at = settled_at orelse pressed_at;
     return true;
 }
 
