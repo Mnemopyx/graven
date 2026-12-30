@@ -3005,8 +3005,9 @@ pub const SketchEdit = union(enum) {
     polygon: struct { c: geom.Point, corner: geom.Point, sides: u32, construction: bool = false },
     /// A round-rect, a library object (`sketch_.library.addRoundRect`):
     /// in box `b`, about its centre (mirrored about it) or not, corner
-    /// radius `r` (0: a fifth of its shorter side).
-    round_rect: struct { variant: sketch_.library.RoundRectVariant, b: geom.Box, r: f64 = 0, construction: bool = false },
+    /// radius `r` (0: a fifth of its shorter side). `corner`: the one it
+    /// was drawn from, its origin.
+    round_rect: struct { variant: sketch_.library.RoundRectVariant, b: geom.Box, r: f64 = 0, construction: bool = false, corner: ?sketch_.group.Corner = null },
     /// An ellipse, or with `ends` (values of its t) an elliptical arc,
     /// a library object (`sketch_.library.addEllipse`): about `c`, its
     /// first semi-axis to `major`, its second `b` long.
@@ -3027,7 +3028,7 @@ pub const SketchEdit = union(enum) {
     /// A picture held to its window another way (`sketch_.library.setFit`).
     picture_fit: struct { object: sketch_.GroupId, fit: sketch_.library.Fit },
     /// A rectangle, a library object (`sketch_.library.addRect`).
-    rect: struct { variant: sketch_.library.RoundRectVariant, b: geom.Box, construction: bool = false },
+    rect: struct { variant: sketch_.library.RoundRectVariant, b: geom.Box, construction: bool = false, corner: ?sketch_.group.Corner = null },
     /// A slot, a library object (`sketch_.library.addSlot`): its ends'
     /// centres `c0` and `c1`, radius `r`.
     slot: struct { c0: geom.Point, c1: geom.Point, r: f64, construction: bool = false },
@@ -14989,6 +14990,8 @@ pub const Model = struct {
                     sketch_.composite.addPolar(sk, al, e.at, r, std.math.atan2(e.to.y - e.at.y, e.to.x - e.at.x), std.math.degreesToRadians(e.sweep), e.cols, e.rows)
                 else
                     sketch_.composite.addRect(sk, al, .{ .x0 = @min(e.at.x, e.to.x), .y0 = @min(e.at.y, e.to.y), .x1 = @max(e.at.x, e.to.x), .y1 = @max(e.at.y, e.to.y) }, e.cols, e.rows)) catch |err| return compositeError(err);
+                // (Begun at `at`: its origin.)
+                if (!e.polar) sk.groups.list.items[obj].corner = .at(e.at, e.to);
                 out = switch (sketch_.composite.arrayRefs(sk, obj) catch return error.BadSize) {
                     .polar => |p| p.centre,
                     .rect => |q| q.left,
@@ -15048,7 +15051,7 @@ pub const Model = struct {
                 sketch_.composite.setProp(sk, al, e.object, e.name, e.value, &remap) catch |err| return compositeError(err);
             },
             .round_rect => |e| {
-                const obj = sketch_.library.addRoundRect(sk, al, e.variant, e.b, e.r, e.construction) catch |err| return libraryError(err);
+                const obj = sketch_.library.addRoundRectFrom(sk, al, e.variant, e.b, e.r, e.construction, e.corner) catch |err| return libraryError(err);
                 out = (sk.groups.get(obj) catch return error.BadSize).geometry.items[0];
             },
             .ellipse => |e| {
@@ -15062,6 +15065,7 @@ pub const Model = struct {
             },
             .rect => |e| {
                 const obj = sketch_.library.addRect(sk, al, e.variant, e.b, e.construction) catch |err| return libraryError(err);
+                if (e.variant == .corners) sk.groups.list.items[obj].corner = e.corner;
                 out = (sk.groups.get(obj) catch return error.BadSize).geometry.items[0];
             },
             .picture => |e| {

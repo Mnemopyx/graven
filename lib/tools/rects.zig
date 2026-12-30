@@ -28,10 +28,15 @@ fn box(m: *Maker, v: Variant, c: Answers) error{Refused}!Box {
     return if (b.width() > 1e-9 and b.height() > 1e-9) b else m.refuse("A rectangle needs a width and a height. ");
 }
 
+/// The corner it is drawn from: its origin.
+fn from(v: Variant, c: Answers) ?skl.group.Corner {
+    return if (v == .corners) .at(c[0].at, c[1].at) else null;
+}
+
 fn square(comptime v: Variant) @FieldType(tools.Tool, "make") {
     return struct {
         fn f(m: *Maker, c: Answers) Maker.Error!void {
-            const g = try m.object(.{ .rect = .{ .variant = v, .b = try box(m, v, c), .construction = m.construction } }, "Rectangle made: drag it to resize; its width and height are in Properties. ");
+            const g = try m.object(.{ .rect = .{ .variant = v, .b = try box(m, v, c), .construction = m.construction, .corner = from(v, c) } }, "Rectangle made: drag it to resize; its width and height are in Properties. ");
             if (v == .centre) try m.join(.{ .geom = g + skl.library.Rect.centre, .role = .point }, c[0]);
             try held(m, g + skl.library.Rect.bottom, g + skl.library.Rect.right);
         }
@@ -44,7 +49,7 @@ fn round(comptime v: Variant) @FieldType(tools.Tool, "make") {
             const b = try box(m, v, c);
             const r = radius(b, c[2]);
             m.size = r;
-            const g = try m.object(.{ .round_rect = .{ .variant = v, .b = b, .r = r, .construction = m.construction } }, "Round-rect made: drag it to resize; its width, height and corner radius are in Properties. ");
+            const g = try m.object(.{ .round_rect = .{ .variant = v, .b = b, .r = r, .construction = m.construction, .corner = from(v, c) } }, "Round-rect made: drag it to resize; its width, height and corner radius are in Properties. ");
             if (v == .centre) try m.join(.{ .geom = g + skl.library.RoundRect.centre, .role = .point }, c[0]);
             try held(m, g + skl.library.RoundRect.bottom, g + skl.library.RoundRect.right);
         }
