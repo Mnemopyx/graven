@@ -253,6 +253,56 @@ pub const Render = struct {
         return best;
     }
 
+    /// The stem width (label-frame mm) of the text a caret at source byte
+    /// `offset` is in: its face's (`Face.weightOf`) at the size it is set.
+    /// Of the innermost word or field there (the one before the caret when
+    /// it is between two), the glyph set largest, so a field's own size and
+    /// not its scripts'; of those the nearest before the caret, so bold's
+    /// after bold. Null with no glyph to go by.
+    pub fn stemAt(self: Render, faces: []const *Face, offset: u32) ?f64 {
+        var lo: u32 = 0;
+        var hi: u32 = std.math.maxInt(u32);
+        var nest: ?u8 = null;
+        var ends = false;
+        for (self.boxes) |b| {
+            if (b.kind == .structure or offset < b.start or offset > b.end) continue;
+            const e = b.start < offset;
+            if (nest) |n| if (n > b.nest or (n == b.nest and (ends or !e))) continue;
+            nest = b.nest;
+            ends = e;
+            lo = b.start;
+            hi = b.end;
+        }
+        return self.stemIn(faces, offset, lo, hi) orelse self.stemIn(faces, offset, 0, std.math.maxInt(u32));
+    }
+
+    fn stemIn(self: Render, faces: []const *Face, offset: u32, lo: u32, hi: u32) ?f64 {
+        var best: ?GlyphItem = null;
+        var best_size: f64 = 0;
+        for (self.items) |item| {
+            const g = switch (item) {
+                .glyph => |g| g,
+                .path => continue,
+            };
+            if (g.source < lo or g.source >= hi or g.face >= faces.len) continue;
+            const t = g.transform;
+            const size = @sqrt(@abs(t.a * t.d - t.b * t.c)) * @as(f64, @floatFromInt(faces[g.face].upem));
+            if (best) |b| {
+                if (size < best_size * 0.99) continue;
+                // The same size: the last before the caret, else the first after.
+                if (size <= best_size * 1.01) {
+                    const nearer = if (b.source < offset) g.source < offset and g.source >= b.source else g.source < b.source;
+                    if (!nearer) continue;
+                }
+            }
+            best = g;
+            best_size = size;
+        }
+        const g = best orelse return null;
+        const units = (faces[g.face].weightOf(.stem) catch null) orelse return null;
+        return units * best_size / @as(f64, @floatFromInt(faces[g.face].upem)) + 2 * g.grow;
+    }
+
     /// Where offset `offset` falls inside a text glyph whose cluster holds
     /// it past its start (a ligature): that share of the way from its start
     /// to the next glyph's (or its element's end); null when no glyph's
@@ -513,7 +563,6 @@ fn glyphInkUngrown(scratch: Allocator, face: *Face, g: GlyphItem) !Box {
     }
     return (try o.transformed(scratch, m)).bounds();
 }
-
 
 /// One run of UTF-8 text in one face (`faces[face_id]`), its cap height
 /// `cap` mm, from the origin: no markup, no fallback (a character the face

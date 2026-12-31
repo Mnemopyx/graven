@@ -786,7 +786,7 @@ pub fn drawCanvasEq(area: dvui.Rect.Physical, pi: Parent, l: layout.place.Placed
     const c = canvas_tracks.caretAt(r, local) orelse return;
     const p0 = doc.state.view.at(area, eqPt(l.lin, at, .{ .x = c.x, .y = c.y0 }));
     const p1 = doc.state.view.at(area, eqPt(l.lin, at, .{ .x = c.x, .y = c.y1 }));
-    text_cursor.draw(p0, p1, .{});
+    text_cursor.draw(p0, p1, .{ .stem = text_cursor.stemInRender(r, l.lin, local) });
 }
 
 /// The selection in an expression edited on the canvas, over what piece

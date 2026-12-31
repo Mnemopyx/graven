@@ -7,7 +7,8 @@
 const std = @import("std");
 const dvui = @import("dvui");
 const platform = @import("graven_platform");
-const geom = @import("graven_layout").geom;
+const layout = @import("graven_layout");
+const geom = layout.geom;
 const app = @import("main.zig");
 const doc = @import("doc.zig");
 const in_view = @import("in_view.zig");
@@ -16,17 +17,91 @@ const flow_view = @import("flow/root.zig");
 const canvas_colours = @import("canvas/colours.zig");
 const canvas_paint = @import("canvas/paint.zig");
 
-/// What typing at a place takes, shown by the caret there: wider for bold,
-/// leaning (12°, about its middle) for italic.
+/// What typing at a place takes, shown by the caret there: as wide as the
+/// text's stems, so wider for bold, and leaning (12°, about its middle) for
+/// italic.
 pub const Look = struct {
     bold: bool = false,
     italic: bool = false,
+    /// The stem width of the text there, device pixels: its face's, at the
+    /// size it is set and shown (Mnemopyx, 2026-12-31). 0: not known.
+    stem: f64 = 0,
+
+    /// How wide it is drawn, over the narrowest there is: that one's light
+    /// is 3.3 logical pixels wide at half its height, and no text is given
+    /// less than it can be seen by, bold always more than plain.
+    fn width(l: Look, ns: f64) f32 {
+        const least: f64 = if (l.bold) 1.4 else 0.8;
+        return @floatCast(@max(least, l.stem / (3.3 * ns)));
+    }
 };
 
+/// The stem width of the text at flow position `c`, space mm: the text just
+/// before it, else just after; in a track with none, its style's.
+fn stemMm(c: flow_view.TrackCursor) f64 {
+    const Near = struct { label: layout.place.PlacedLabel, at: u32, item: usize, from: u32 };
+    var prev: ?Near = null;
+    var next: ?Near = null;
+    for (doc.state.solved) |placed| for (placed.labels) |l| {
+        const r = l.run orelse continue;
+        if (!r.parent.eql(c.parent) or r.region != c.region) continue;
+        if (r.item < c.index or (r.item == c.index and r.from < c.offset)) {
+            if (prev) |p| if (p.item > r.item or (p.item == r.item and p.from > r.from)) continue;
+            prev = .{ .label = l, .at = if (r.item == c.index) c.offset else r.from + r.len, .item = r.item, .from = r.from };
+        } else {
+            if (next) |p| if (p.item < r.item or (p.item == r.item and p.from < r.from)) continue;
+            next = .{ .label = l, .at = r.from, .item = r.item, .from = r.from };
+        }
+    };
+    for ([_]?Near{ prev, next }) |n| {
+        const x = n orelse continue;
+        if (x.label.render.stemAt(app.faceTable(), x.at)) |s| return s * scaleOf(x.label.lin);
+    }
+    const regions = doc.state.model.regionsIn(c.parent);
+    if (c.region >= regions.len) return 0;
+    const labels = if (doc.state.labels) |*l| l else return 0;
+    const st = labels.context(layout.model.refId(regions[c.region].style)) orelse return 0;
+    const units = (st.text.weightOf(.stem) catch null) orelse return 0;
+    return units * st.cap_height / layout.legend.capUnits(st.text);
+}
+
+fn scaleOf(m: geom.Affine) f64 {
+    return @sqrt(@abs(m.a * m.d - m.b * m.c));
+}
+
+/// A stem of `r`'s text at source byte `offset`, on the canvas, device
+/// pixels (`lin`: what its label is turned and scaled by).
+pub fn stemInRender(r: *const layout.render.Render, lin: geom.Affine, offset: u32) f64 {
+    return (r.stemAt(app.faceTable(), offset) orelse return 0) * scaleOf(lin) * doc.state.view.ppm;
+}
+
+/// The stem of text the interface sets in `font` (a flow's editor, a cell),
+/// device pixels, at `scale` of them to one of the font's.
+pub fn stemOf(font: dvui.Font, scale: f64) f64 {
+    const source = font.findSource() orelse return 0;
+    const kept = ratios.getOrPut(std.heap.c_allocator, @intFromPtr(source.bytes.ptr)) catch return 0;
+    if (!kept.found_existing) kept.value_ptr.* = ratioOf(source.bytes);
+    // (DVUI's size is the height of the capitals.)
+    return kept.value_ptr.* * font.size * scale;
+}
+
+/// A font's stem over the height of its capitals, by where its bytes are
+/// (the interface's fonts stay for the run).
+var ratios: std.AutoHashMapUnmanaged(usize, f64) = .empty;
+
+fn ratioOf(bytes: []const u8) f64 {
+    const face = layout.Face.init(std.heap.c_allocator, bytes, 0) catch return 0;
+    defer face.deinit();
+    const stem = (face.weightOf(.stem) catch null) orelse return 0;
+    return stem / layout.legend.capUnits(face);
+}
+
+/// What typing at `c` takes, its text seen on the canvas.
 pub fn lookAt(c: flow_view.TrackCursor) Look {
     const ar = dvui.currentWindow().arena();
     const here = c.pos();
     return .{
+        .stem = stemMm(c) * doc.state.view.ppm,
         .bold = doc.state.model.emphasisOver(ar, c.parent, c.region, here, here, .bold) catch false,
         .italic = doc.state.model.emphasisOver(ar, c.parent, c.region, here, here, .italic) catch false,
     };
@@ -58,15 +133,16 @@ pub fn down(r: dvui.Rect.Physical, look: Look) void {
 /// dim, a few blazing: I = −ln U), peaked across the bar, the pattern
 /// re-drawn 25 times a second so it boils as a laser spot does.
 pub fn draw(q0: in_view.Px, q1: in_view.Px, look: Look) void {
-    const wide: f32 = if (look.bold) 2.5 else 1;
+    const ns: f32 = dvui.windowNaturalScale();
+    const wide = look.width(ns);
+    const sigma: f32 = 1.4 * ns * wide;
     app.markCaret(in_view.physical(q0), in_view.physical(q1));
     // (Its grains only where they show.)
-    const shown = geom.window.part(q0, q1, in_view.clip(16)) orelse return;
+    const shown = geom.window.part(q0, q1, in_view.clip(16 + 2 * sigma)) orelse return;
     const p0 = in_view.physical(geom.window.along(q0, q1, shown[0]));
     const p1 = in_view.physical(geom.window.along(q0, q1, shown[1]));
     const Index = dvui.Vertex.Index;
     animate();
-    const ns: f32 = dvui.windowNaturalScale();
     const dx = p1.x - p0.x;
     const dy = p1.y - p0.y;
     const len = @sqrt(dx * dx + dy * dy);
@@ -75,10 +151,11 @@ pub fn draw(q0: in_view.Px, q1: in_view.Px, look: Look) void {
     const nrm: [2]f32 = .{ -u[1], u[0] };
     // The core: where the caret is, always legible.
     dvui.Path.stroke(.{ .points = &.{ p0, p1 } }, .{ .thickness = 1.2 * ns * wide, .color = .{ .color = canvas_colours.now.caret.opacity(0.55) } });
-    const cell: f32 = 1.3 * ns;
+    // Its grains, over 1.5 sigma each way: coarser as it widens, and never
+    // more than a few thousand of them.
+    const cell: f32 = @max(1.3 * ns * @max(1, @sqrt(wide)), @sqrt(len * 3 * sigma / (0.8 * 4000)));
     const along: usize = @intFromFloat(@ceil(len / cell));
-    const across: usize = if (wide > 1) 9 else 5;
-    const sigma: f32 = 1.4 * ns * wide;
+    const across: usize = 2 * @as(usize, @intFromFloat(@round(1.5 * sigma / (0.8 * cell)))) + 1;
     // The pattern: one per 40 ms, the same within a frame.
     const tick: u64 = @intCast(@divTrunc(@max(0, platform.monotonicNs()), 40 * std.time.ns_per_ms));
     var prng = std.Random.DefaultPrng.init(tick *% 0x9E3779B97F4A7C15 +% @as(u64, @intFromFloat(@abs(p0.x) * 7 + @abs(p0.y))));
@@ -130,7 +207,8 @@ pub fn entry(src: std.builtin.SourceLocation, init_opts: dvui.TextEntryWidget.In
         defer dvui.clipSet(was);
         var r = te.textLayout.cursor_rect.plus(.{ .x = -1 });
         r.w = 2;
-        down(te.textLayout.screenRectScale(r).r, .{});
+        const rs = te.textLayout.screenRectScale(r);
+        down(rs.r, .{ .stem = stemOf(opts.fontGet(), rs.s) });
     }
     return te;
 }

@@ -796,7 +796,15 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
         var cr = tl.cursor_rect.plus(.{ .x = -1 });
         cr.y += caret_dy;
         cr.w = 2;
-        text_cursor.down(tl.screenRectScale(cr).r, text_cursor.lookAt(writing.flow().?));
+        const rs = tl.screenRectScale(cr);
+        // (Its line's height over plain text's: a heading's size.)
+        var look = text_cursor.lookAt(writing.flow().?);
+        look.stem = text_cursor.stemOf(if (look.bold) font.withWeight(.bold) else font, rs.s * tl.cursor_rect.h / font.lineHeight());
+        // Whole at a line's start too, where half of it is in the margin.
+        const was = dvui.clipGet();
+        defer dvui.clipSet(was);
+        dvui.clipSet(area.intersect(dvui.windowRectPixels()));
+        text_cursor.down(rs.r, look);
     }
     // Moved since it was last shown: brought into view, clear of the panes.
     if (active and in_galley and writing.cell() == null) {

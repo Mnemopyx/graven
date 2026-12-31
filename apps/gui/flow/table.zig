@@ -189,6 +189,6 @@ pub fn drawGalleyTable(g: GalleyTable, t: FlowTable, rs: dvui.RectScale, f: dvui
         };
         const x = o.x + cx * s;
         const y = o.y + cy * s;
-        text_cursor.draw(.{ .x = x, .y = y + wf.lineHeight() * s }, .{ .x = x, .y = y }, .{});
+        text_cursor.draw(.{ .x = x, .y = y + wf.lineHeight() * s }, .{ .x = x, .y = y }, .{ .bold = wf.weight == .bold, .stem = text_cursor.stemOf(wf, s) });
     };
 }
