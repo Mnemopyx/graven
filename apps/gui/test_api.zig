@@ -844,6 +844,15 @@ pub const testing_api = struct {
         const cf = doc.canvas_free orelse return null;
         return doc.state.view.rect(cf.area, b);
     }
+    /// The flow editor's last line, as the caret goes by them and as shown.
+    pub const flowEditorLines = flow_view.view.galleyLastLines;
+    /// The caret's stop in the flow it is in, on the lines shown.
+    pub fn caretStop() ?struct { line: usize, along: f64 } {
+        const c = writing.flow() orelse return null;
+        const sts = flow_view.caret.shownStops(c.parent, c.region);
+        const k = flow_view.stopAt(sts, c.index, c.offset) orelse return null;
+        return .{ .line = sts[k].segment, .along = sts[k].along };
+    }
     /// The flow cursor's box on screen, if there is one.
     pub fn cursorOnScreen() ?dvui.Rect.Physical {
         const c = writing.flow() orelse return null;

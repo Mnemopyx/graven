@@ -57,7 +57,7 @@ fn handOf(h: *?Hand) *Hand {
 var subject: kit.Text = undefined;
 
 fn view(style: ?layout.model.StyleId) kit.Session.View {
-    subject = .{ .m = &doc.state.model, .stops = caret.flowStops };
+    subject = .{ .m = &doc.state.model, .stops = caret.shownStops };
     return .{ .of = &subject, .rev = doc.state.model.revision, .conditions = .{ .options = .{ .style = style } } };
 }
 

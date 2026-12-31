@@ -3664,6 +3664,65 @@ test "writing: typing one step, each thing done at the caret one; a cell takes w
     try std.testing.expectEqual(before, items(m).len);
 }
 
+test "the flow editor's caret goes by the lines shown there: Home, End, and Up and Down keeping its column" {
+    var r = try Run.start(@src());
+    defer r.stop();
+    try r.key(.m, .none);
+    try r.key(.c, .none);
+    try r.frames(2);
+    const m = api.model();
+    try r.run("tool.layout-single-track");
+    try r.drag(api.screenOf(20, 120).?, api.screenOf(140, 121).?);
+    try r.frames(2);
+    try r.key(.escape, .none);
+    try r.cursor(m.nameOf(m.flows.items[m.flows.items.len - 1]), 0);
+    // Two long paragraphs, some of it bold, a short one between.
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(std.testing.allocator);
+    for (0..14) |_| try text.appendSlice(std.testing.allocator, "one two three four five six seven eight nine ten ");
+    try text.appendSlice(std.testing.allocator, "\nshort\n");
+    for (0..20) |_| try text.appendSlice(std.testing.allocator, "eleven twelve thirteen fourteen ");
+    dvui.clipboardTextSet(text.items);
+    try r.run("text.edit.paste");
+    try r.run("text.move.flow-start");
+    for (0..9) |_| try r.run("text.select.word-next");
+    try r.run("text.style.bold");
+    try r.frames(3);
+    try r.run("flow.open");
+    try r.frames(6);
+    const lines = api.flowEditorLines();
+    try std.testing.expect(lines[1] > 4);
+    try std.testing.expectEqual(lines[1], lines[0]);
+    // The first line's end, then down: past the short one and back, at the
+    // column it left.
+    try r.run("text.move.flow-start");
+    try r.frames(3);
+    try r.run("text.move.line-end");
+    try r.frames(3);
+    const end = api.caretStop().?;
+    try std.testing.expectEqual(0, end.line);
+    try std.testing.expect(end.along > 200);
+    try r.run("text.move.line-start");
+    try r.frames(3);
+    try std.testing.expectEqual(0, api.caretStop().?.along);
+    for (0..40) |_| try r.run("text.move.char-next");
+    try r.frames(3);
+    const from = api.caretStop().?;
+    const down = lines[1] - 1;
+    for (0..down) |_| {
+        try r.run("text.move.line-down");
+        try r.frames(2);
+    }
+    try std.testing.expectEqual(from.line + down, api.caretStop().?.line);
+    try std.testing.expectApproxEqAbs(from.along, api.caretStop().?.along, 12);
+    for (0..down) |_| {
+        try r.run("text.move.line-up");
+        try r.frames(2);
+    }
+    try std.testing.expectEqual(from.line, api.caretStop().?.line);
+    try std.testing.expectApproxEqAbs(from.along, api.caretStop().?.along, 12);
+}
+
 test "Layout: single column: one upright column, its text stacked a character at a time down it" {
     var r = try Run.start(@src());
     defer r.stop();

@@ -95,10 +95,9 @@ fn stopBy(m: *Maker, by: w.Motion) ?w.Stop {
     const f = m.caret.flow.?;
     const stops = m.text.stops(f.parent, f.region);
     const i = layout.caret.at(stops, f.pos()) orelse return null;
-    const items = m.text.m.flowItems(f.parent, f.region);
-    var j = layout.caret.motion(stops, items, i, by, f.column);
-    if (j == i and by == .line_start) j = layout.caret.motion(stops, items, i, .paragraph_start, null);
-    if (j == i and by == .line_end) j = layout.caret.motion(stops, items, i, .paragraph_end, null);
+    var j = layout.caret.motion(stops, i, by, f.column);
+    if (j == i and by == .line_start) j = layout.caret.motion(stops, i, .paragraph_start, null);
+    if (j == i and by == .line_end) j = layout.caret.motion(stops, i, .paragraph_end, null);
     return stops[j];
 }
 

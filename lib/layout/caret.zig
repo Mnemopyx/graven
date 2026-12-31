@@ -14,6 +14,11 @@
 //! either side of each change of emphasis (just outside a bold group and
 //! just inside its end, so the caret can be put in or out of it before
 //! typing).
+//!
+//! The motions read nothing but the stops, so any text a caret is in moves
+//! by them: what edits it gives its stops as it shows them, each with its
+//! line (`segment`) and how far along it. A flow's editor, whose lines are
+//! not the canvas's, gives the same stops on its own lines.
 
 const std = @import("std");
 const model = @import("model.zig");
@@ -36,6 +41,11 @@ pub const Stop = struct {
     /// At a change of character style (no glyph of its own: it shows where
     /// the stop beside it does).
     edge: bool = false,
+    /// A word starts here (never at an edge).
+    word: bool = false,
+    /// A paragraph starts here, or ends (`mark` says both, and `word`).
+    starts: bool = false,
+    ends: bool = false,
 
     pub fn pos(s: Stop) FlowPos {
         return .{ .index = s.index, .offset = s.offset };
@@ -241,6 +251,7 @@ pub fn stops(a: Allocator, m: *const model.Model, solved: []const place.Placed, 
             st.parent = out[h - 1].parent;
         }
     }
+    mark(out, items);
     return out;
 }
 
@@ -323,11 +334,21 @@ fn paragraphEnd(sts: []const Stop, items: []const Item, k: usize) bool {
     return st.offset == 0 and st.index < items.len and items[st.index].what == .paragraph;
 }
 
-/// Where motion `mo` takes the caret at stop `i` of `sts` (from `stops`,
-/// over `items`, the flow's): the stop it lands on. `column` is the
+/// Says of stops `sts`, over `items`, where words and paragraphs start and
+/// end.
+pub fn mark(sts: []Stop, items: []const Item) void {
+    for (sts, 0..) |*st, k| {
+        st.word = wordStart(sts, items, k);
+        st.starts = paragraphStart(sts, items, k);
+        st.ends = paragraphEnd(sts, items, k);
+    }
+}
+
+/// Where motion `mo` takes the caret at stop `i` of `sts`: the stop it
+/// lands on. `column` is the
 /// distance along remembered for moving up and down (null: the stop's
 /// own).
-pub fn motion(sts: []const Stop, items: []const Item, i: usize, mo: Motion, column: ?f64) usize {
+pub fn motion(sts: []const Stop, i: usize, mo: Motion, column: ?f64) usize {
     if (sts.len == 0) return 0;
     const here = sts[i];
     var j = i;
@@ -343,14 +364,14 @@ pub fn motion(sts: []const Stop, items: []const Item, i: usize, mo: Motion, colu
             // Back to the start of a word; a paragraph's start stops it.
             j = i -| 1;
             while (j > 0 and (sts[j].edge or (sameLine(sts[j], here) and sts[j].along == here.along and here.edge))) j -= 1;
-            while (j > 0 and !paragraphStart(sts, items, j) and !wordStart(sts, items, j)) j -= 1;
+            while (j > 0 and !sts[j].starts and !sts[j].word) j -= 1;
         },
         .word_next => {
             // On to the next word's start; a paragraph's end stops it. From
             // an edge, the glyph's stop at the same place is passed too.
             j = @min(i + 1, sts.len - 1);
             while (j + 1 < sts.len and (sts[j].edge or (here.edge and sameLine(sts[j], here) and sts[j].along == here.along))) j += 1;
-            while (j + 1 < sts.len and !paragraphEnd(sts, items, j) and !wordStart(sts, items, j)) j += 1;
+            while (j + 1 < sts.len and !sts[j].ends and !sts[j].word) j += 1;
         },
         .line_start => while (j > 0 and sameLine(sts[j - 1], here)) {
             j -= 1;
@@ -358,21 +379,21 @@ pub fn motion(sts: []const Stop, items: []const Item, i: usize, mo: Motion, colu
         .line_end => while (j + 1 < sts.len and sameLine(sts[j + 1], here)) {
             j += 1;
         },
-        .paragraph_start => while (j > 0 and !paragraphStart(sts, items, j)) {
+        .paragraph_start => while (j > 0 and !sts[j].starts) {
             j -= 1;
         },
-        .paragraph_end => while (j + 1 < sts.len and !paragraphEnd(sts, items, j)) {
+        .paragraph_end => while (j + 1 < sts.len and !sts[j].ends) {
             j += 1;
         },
         .paragraph_prev => {
             // This paragraph's start, or the one before when already there.
-            if (j > 0 and paragraphStart(sts, items, j)) j -= 1;
-            while (j > 0 and !paragraphStart(sts, items, j)) j -= 1;
+            if (j > 0 and sts[j].starts) j -= 1;
+            while (j > 0 and !sts[j].starts) j -= 1;
         },
         .paragraph_next => {
             // The next paragraph's start, or the flow's end in the last.
             j = @min(i + 1, sts.len - 1);
-            while (j + 1 < sts.len and !paragraphStart(sts, items, j)) j += 1;
+            while (j + 1 < sts.len and !sts[j].starts) j += 1;
         },
         .flow_start => j = 0,
         .flow_end => j = sts.len - 1,
@@ -401,7 +422,7 @@ pub fn motion(sts: []const Stop, items: []const Item, i: usize, mo: Motion, colu
             if (k >= sts.len) {
                 // On the last line, Down goes to its end; on the first, Up
                 // to its start.
-                return motion(sts, items, i, if (down) .line_end else .line_start, null);
+                return motion(sts, i, if (down) .line_end else .line_start, null);
             }
             const line = sts[k];
             var best = k;
@@ -427,7 +448,7 @@ test "motions over stops: words, lines, paragraphs, style edges" {
         .{ .what = .{ .paragraph = .{} } },
         .{ .what = .{ .run = .{ .content = "ef" } } },
     };
-    const sts = [_]Stop{
+    var sts = [_]Stop{
         .{ .index = 0, .offset = 0, .parent = p, .along = 0 },
         .{ .index = 0, .offset = 1, .parent = p, .along = 1 },
         .{ .index = 0, .offset = 2, .parent = p, .along = 2 },
@@ -440,24 +461,25 @@ test "motions over stops: words, lines, paragraphs, style edges" {
         .{ .index = 2, .offset = 1, .parent = p, .segment = 1, .along = 1 },
         .{ .index = 3, .parent = p, .segment = 1, .along = 2 },
     };
+    mark(&sts, &items);
     // Words: from "a" on to "cd" (past the edge), and back.
-    try testing.expectEqual(4, motion(&sts, &items, 0, .word_next, null));
-    try testing.expectEqual(0, motion(&sts, &items, 4, .word_prev, null));
+    try testing.expectEqual(4, motion(&sts, 0, .word_next, null));
+    try testing.expectEqual(0, motion(&sts, 4, .word_prev, null));
     // From an edge, the word after it (not the glyph at the same place).
-    try testing.expectEqual(7, motion(&sts, &items, 3, .word_next, null));
+    try testing.expectEqual(7, motion(&sts, 3, .word_next, null));
     // A word motion stops at the paragraph's end.
-    try testing.expectEqual(7, motion(&sts, &items, 4, .word_next, null));
+    try testing.expectEqual(7, motion(&sts, 4, .word_next, null));
     // Style edges.
-    try testing.expectEqual(3, motion(&sts, &items, 0, .style_next, null));
-    try testing.expectEqual(6, motion(&sts, &items, 3, .style_next, null));
+    try testing.expectEqual(3, motion(&sts, 0, .style_next, null));
+    try testing.expectEqual(6, motion(&sts, 3, .style_next, null));
     // Lines and paragraphs.
-    try testing.expectEqual(7, motion(&sts, &items, 2, .line_end, null));
-    try testing.expectEqual(9, motion(&sts, &items, 1, .line_down, null));
-    try testing.expectEqual(1, motion(&sts, &items, 9, .line_up, null));
-    try testing.expectEqual(8, motion(&sts, &items, 2, .paragraph_next, null));
-    try testing.expectEqual(8, motion(&sts, &items, 9, .paragraph_prev, null));
-    try testing.expectEqual(0, motion(&sts, &items, 8, .paragraph_prev, null));
-    try testing.expectEqual(7, motion(&sts, &items, 1, .paragraph_end, null));
-    try testing.expectEqual(10, motion(&sts, &items, 0, .flow_end, null));
+    try testing.expectEqual(7, motion(&sts, 2, .line_end, null));
+    try testing.expectEqual(9, motion(&sts, 1, .line_down, null));
+    try testing.expectEqual(1, motion(&sts, 9, .line_up, null));
+    try testing.expectEqual(8, motion(&sts, 2, .paragraph_next, null));
+    try testing.expectEqual(8, motion(&sts, 9, .paragraph_prev, null));
+    try testing.expectEqual(0, motion(&sts, 8, .paragraph_prev, null));
+    try testing.expectEqual(7, motion(&sts, 1, .paragraph_end, null));
+    try testing.expectEqual(10, motion(&sts, 0, .flow_end, null));
     try testing.expectEqualStrings("paragraph-prev", Motion.paragraph_prev.name());
 }

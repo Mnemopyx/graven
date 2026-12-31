@@ -15,6 +15,7 @@ const ribbon_pane = @import("../ribbon_pane.zig");
 const doc = @import("../doc.zig");
 const writing = @import("../writing.zig");
 const laying = @import("../laying.zig");
+const view = @import("view.zig");
 const canvas_tracks = @import("../canvas/tracks.zig");
 const canvas_select = @import("../canvas/select.zig");
 const canvas_pick = @import("../canvas/pick.zig");
@@ -339,6 +340,13 @@ pub fn flowStops(fp: Parent, fr: usize) []Stop {
     if (stops_kept) |k| stops_retired.append(gpa, k.stops) catch gpa.free(k.stops);
     stops_kept = .{ .key = key, .stops = made };
     return made;
+}
+
+/// The same, on the lines the text is seen on: what motions go by. (A
+/// flow's editor has lines of its own.)
+pub fn shownStops(fp: Parent, fr: usize) []const Stop {
+    if (fr == 0 and fp.eql(.{ .space = doc.shown_space }) and view.galleyShown()) return view.galleyStops();
+    return flowStops(fp, fr);
 }
 
 /// The last flow's stops, kept while its layout is the same: a long flow's

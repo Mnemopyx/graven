@@ -2236,4 +2236,5 @@ Mnemopyx: "flow editor should use the same cursor as the canvas by default"; "Cu
 
 - **Drawn in one place** (`apps/gui/text_cursor.zig`): the speckle, wider for bold and leaning for italic, on the canvas, in expressions, sketches' text, a flow's editor, its tables' cells and a sheet's cell. Fields in panes and dialogs keep DVUI's bar. Hints that stand by the caret (digraphs, cases) stand by it in the flow editor too.
 - **After 1.0**: cursor styles in the config (Mnemopyx).
-- **Not yet**: its movement, still each editor's own.
+- **Movement, the shared part** (`lib/layout/caret.zig`): motions read nothing but stops (each with its line, how far along it, and whether a word or a paragraph starts or ends there), so any editor moves by them once it gives its stops as it shows them. Canvas tracks and sketches' text did; the **flow editor** does now (`galleyStops`: the flow's stops on the editor's own lines). End and Home had gone by the reading placement's lines (End stopped mid-line), and Up and Down were DVUI's and forgot their column; Up and Down in a table's cell go to the cell above and below. The caret is scrolled into view as it moves, clear of a pane at the bottom.
+- **Next**: tables' cells and expressions (their stops in regions: scripts, fraction parts), then a sheet's cell. A click in the flow editor is still placed by DVUI's layout.

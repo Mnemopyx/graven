@@ -234,12 +234,9 @@ pub fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
 /// prompt, an open menu, problems, the view's keys and holds, scrolling,
 /// pop-ups, levels, the sketch and panel editors. Whether it was taken.
 fn beforeCanvas(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, in_galley: bool) bool {
-    // In a flow's workspace the pointer and the line keys are the
-    // galley's text layout's (drawGalley).
-    if (in_galley and !e.handled) {
-        if (e.evt == .mouse) return true;
-        if (e.evt == .key and flow_view.galleyLineKey(e, box.data())) return true;
-    }
+    // In a flow's workspace the pointer is the galley's text layout's
+    // (drawGalley).
+    if (in_galley and !e.handled and e.evt == .mouse) return true;
     // The Browser's keys while it has the keyboard (it may be drawn
     // after the canvas).
     if (browser_pane.browserKey(e)) {

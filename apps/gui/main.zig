@@ -2686,6 +2686,8 @@ fn frame() !dvui.App.Result {
     }
     if (flow_view.view.open_flow_pending) |id| {
         flow_view.view.open_flow_pending = null;
+        // (Asked for a frame or more ago.)
+        redraw.acted();
         flow_view.openFlowSpace(id);
     }
     if (open_sketch_pending) |ski| {

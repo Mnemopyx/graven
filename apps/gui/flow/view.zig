@@ -518,30 +518,8 @@ fn galleyRun(a: std.mem.Allocator, spans: *std.ArrayList(GalleySpan), index: usi
 
 var galley_sel: dvui.TextLayoutWidget.Selection = .{};
 
-/// Up and down presses this frame (negative: up), for the text layout.
-var galley_updown: i8 = 0;
-
-var galley_updown_select = false;
-
 /// The byte the cursor was put at, to see the layout move it.
 var galley_set_byte: usize = 0;
-
-/// Up or Down, which move by the galley's own lines: counted, consumed.
-pub fn galleyLineKey(e: *dvui.Event, wd: *const dvui.WidgetData) bool {
-    const ke = e.evt.key;
-    if (ke.action != .down and ke.action != .repeat) return false;
-    if (ke.mod.control() or ke.mod.alt()) return false;
-    const d: i8 = switch (ke.code) {
-        .up => -1,
-        .down => 1,
-        else => return false,
-    };
-    if (writing.flow() == null or !flow_caret.cursorKeysReach()) return false;
-    e.handle(@src(), wd);
-    galley_updown +|= d;
-    galley_updown_select = ke.mod.shift();
-    return true;
-}
 
 /// Source Serif 4's cap height, per em (its OS/2 sCapHeight, 670 of 1000).
 const editor_cap_per_em: f32 = 0.670;
@@ -558,8 +536,8 @@ fn galleyFontSize() f32 {
 /// A flow's workspace (the owner, 2026-12-05): its content alone, drawn by
 /// DVUI's FreeType text layout in the editor's face and size, lines as wide
 /// as the view less a slight margin, scrolled up and down only. Graven's
-/// flow cursor does the editing; clicks and the line keys move it through
-/// the layout.
+/// flow cursor does the editing, by the lines shown (`galleyStops`); a
+/// click moves it through the layout.
 /// The galley's body font (the editor's face at its size).
 fn galleyBodyFont() dvui.Font {
     return dvui.themeGet().font_body.withFamily(app.editor_face_family).withSize(galleyFontSize());
@@ -666,6 +644,8 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
     const m: f32 = galley_margin;
     const left = m + (free.x - content.x) / ns;
     const right = m + ((content.x + content.w) - (free.x + free.w)) / ns;
+    // What a pane covers at the bottom: the last lines scroll clear of it.
+    const under = @max(0, (content.y + content.h) - (free.y + free.h)) / ns;
     // The same text, spans, size and width as last frame: DVUI lays out
     // only what shows (a long flow laid out whole each frame took seconds
     // a key).
@@ -682,7 +662,7 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
     h.update(galley_text.items);
     h.update(std.mem.sliceAsBytes(spans.items));
     for (tables.items) |tg| h.update(std.mem.sliceAsBytes(tg.ys));
-    h.update(std.mem.asBytes(&[_]f32{ font.size, left, right, box.data().contentRect().w }));
+    h.update(std.mem.asBytes(&[_]f32{ font.size, left, right, under, box.data().contentRect().w }));
     const layout_key = h.final();
     const same_layout = layout_key == galley_layout_key;
     galley_layout_key = layout_key;
@@ -700,16 +680,14 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
     galley_n_tall = 0;
     var tl = dvui.textLayout(@src(), .{ .selection = &galley_sel, .break_lines = true, .focused = active and in_galley and writing.cell() == null, .cache_layout = same_layout }, .{
         .expand = .both,
-        .margin = .{ .x = left, .y = m, .w = right, .h = m },
+        .margin = .{ .x = left, .y = m, .w = right, .h = m + under },
         .padding = .{},
         .font = font,
         .color_text = .{ .color = ink },
         .background = false,
     });
-    if (galley_updown != 0) {
-        tl.sel_move = .{ .cursor_updown = .{ .count = galley_updown, .select = galley_updown_select } };
-        galley_updown = 0;
-    }
+    galley_pieces.clearRetainingCapacity();
+    galley_wrap = tl.data().contentRect().w;
     // Heading paragraphs: a tag in the left margin at their first line.
     var tags: [64]struct { y: f32, level: u8 } = undefined;
     var n_tags: usize = 0;
@@ -740,7 +718,7 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
             .text => if (sp.syntax) {
                 var f = font;
                 if (sp.level > 0) f = f.withSize(font.size * headingScale(sp.level));
-                tl.addText(t, .{ .font = f, .color_text = .{ .color = ink.opacity(0.42) }, .color_fill = wash });
+                putText(tl, t, .{ .font = f, .color_text = .{ .color = ink.opacity(0.42) }, .color_fill = wash });
             } else {
                 var f = font;
                 if (sp.level > 0) f = f.withSize(font.size * headingScale(sp.level)).withWeight(.bold);
@@ -749,7 +727,7 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
                 if (sp.marks.underline) f = f.withUnderline(.{ .thick = 0.07 });
                 if (sp.marks.strike) f = f.withStrike(.{ .thick = 0.07 });
                 if (sp.marks.script == .none) {
-                    tl.addText(t, .{ .font = f, .color_fill = wash });
+                    putText(tl, t, .{ .font = f, .color_fill = wash });
                 } else galleyScript(tl, t, f, sp.marks.script == .sup, ink);
             },
             .math => {
@@ -758,7 +736,7 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
                 var f0 = font;
                 if (sp.level > 0) f0 = f0.withSize(font.size * headingScale(sp.level));
                 const clear: dvui.Color = ink.opacity(0);
-                tl.addText(t[0..hair.len], .{ .font = f0.withSize(f0.size * sp.mscale), .color_text = .{ .color = clear } });
+                putText(tl, t[0..hair.len], .{ .font = f0.withSize(f0.size * sp.mscale), .color_text = .{ .color = clear } });
                 if (sp.mscale > 1 and galley_n_tall < galley_tall.len) {
                     // The line's top to the bottom of ordinary text on it,
                     // as a band a click is moved into (see above).
@@ -766,7 +744,7 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
                     galley_tall[galley_n_tall] = top.r;
                     galley_n_tall += 1;
                 }
-                if (t.len > hair.len) tl.addText(t[hair.len..], .{ .font = f0, .color_text = .{ .color = clear } });
+                if (t.len > hair.len) putText(tl, t[hair.len..], .{ .font = f0, .color_text = .{ .color = clear } });
                 const mr = mathRender(src, sp.whole) orelse continue;
                 const base = tl.insert_pt.y + @max(tl.current_line_ascent, tl.current_line_ascent_recorded);
                 const w = f0.withSize(f0.size * sp.mscale).textSize(t[0..hair.len]).w + f0.textSize(t[hair.len..]).w;
@@ -785,14 +763,14 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
                     canvas_paint.fill(piece.drawn, .{ .flat = color });
                 }
             },
-            .equation => tl.addText(t, .{ .font = dvui.themeGet().font_mono.withSize(font.size * 1.2), .color_text = .{ .color = canvas_colours.now.construction } }),
-            .tile => tl.addText(t, .{ .color_text = .{ .color = canvas_colours.now.construction } }),
+            .equation => putText(tl, t, .{ .font = dvui.themeGet().font_mono.withSize(font.size * 1.2), .color_text = .{ .color = canvas_colours.now.construction } }),
+            .tile => putText(tl, t, .{ .color_text = .{ .color = canvas_colours.now.construction } }),
             .table => {
                 if (table_k < tables.items.len and table_k < table_rs.len) {
                     const tg = tables.items[table_k];
                     table_rs[table_k] = tl.screenRectScale(.{ .x = 0, .y = tl.insert_pt.y, .w = text_w, .h = tg.height() });
-                    tl.addText(t, .{ .color_text = .{ .color = ink.opacity(0) } });
-                } else tl.addText(t, .{});
+                    putText(tl, t, .{ .color_text = .{ .color = ink.opacity(0) } });
+                } else putText(tl, t, .{});
                 table_k += 1;
             },
         }
@@ -803,6 +781,7 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
         caret_dy = @max(0, @max(tl.current_line_ascent, tl.current_line_ascent_recorded) - asc);
     }
     tl.addTextDone(.{});
+    galley_line = tl.line;
     // The tags' places on screen, drawn once the layout (which clips to
     // its own lines) is done.
     const tag_font = dvui.themeGet().font_body.withSize(font.size * 0.62).withWeight(.bold);
@@ -818,6 +797,15 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
         cr.y += caret_dy;
         cr.w = 2;
         text_cursor.down(tl.screenRectScale(cr).r, text_cursor.lookAt(writing.flow().?));
+    }
+    // Moved since it was last shown: brought into view, clear of the panes.
+    if (active and in_galley and writing.cell() == null) {
+        if (galley_sel.cursor != galley_seen_byte) {
+            var cr = tl.cursor_rect;
+            cr.h += under;
+            dvui.scrollTo(.{ .screen_rect = tl.screenRectScale(cr).r, .over_scroll = true });
+        }
+        galley_seen_byte = galley_sel.cursor;
     }
     tl.deinit();
     // The tables' grids, over the lines that hold them.
@@ -905,7 +893,7 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
 /// line's baseline, as on a track.
 fn galleyScript(tl: *dvui.TextLayoutWidget, t: []const u8, f: dvui.Font, sup: bool, ink: dvui.Color) void {
     const small = f.withSize(f.size * 0.7);
-    tl.addText(t, .{ .font = small, .color_text = .{ .color = ink.opacity(0) } });
+    putText(tl, t, .{ .font = small, .color_text = .{ .color = ink.opacity(0) } });
     const w = small.textSize(t).w;
     var ascent: f32 = 0;
     _ = small.textSizeEx(t, .{ .ascent_out = &ascent });
@@ -915,10 +903,142 @@ fn galleyScript(tl: *dvui.TextLayoutWidget, t: []const u8, f: dvui.Font, sup: bo
     dvui.renderText(.{ .font = small, .text = t, .rs = tl.screenRectScale(r), .color = ink }) catch {};
 }
 
+/// Text the galley laid out, `to` its end in it, and the face it is in: what
+/// its lines are worked out from again (`galleyStops`).
+const Piece = struct { to: usize, font: dvui.Font };
+var galley_pieces: std.ArrayList(Piece) = .empty;
+/// How wide its lines are, in the layout's units.
+var galley_wrap: f32 = 0;
+/// The last line DVUI laid out (the first is 0).
+var galley_line: usize = 0;
+
+/// The last line as `Lines` breaks them, and as DVUI did: the same, or the
+/// caret goes by lines that are not there (a GUI test).
+pub fn galleyLastLines() [2]usize {
+    var lines: Lines = .{};
+    while (lines.next()) |_| {}
+    return .{ lines.line, galley_line };
+}
+
+/// The caret's byte when it was last drawn.
+var galley_seen_byte: usize = 0;
+
+fn putText(tl: *dvui.TextLayoutWidget, t: []const u8, opts: dvui.Options) void {
+    const from = if (galley_pieces.getLastOrNull()) |p| p.to else 0;
+    galley_pieces.append(std.heap.c_allocator, .{ .to = from + t.len, .font = tl.data().options.override(opts).fontGet() }) catch {};
+    tl.addText(t, opts);
+}
+
+/// The caret's stops in the galley's flow, on the lines it shows them on:
+/// the flow's own (`layout.caret`), each with its line there and how far
+/// along it, in the layout's units.
+pub fn galleyStops() []const flow_caret.Stop {
+    const own = flow_caret.flowStops(.{ .space = doc.shown_space }, 0);
+    const key: ShownKey = .{ .own = @intFromPtr(own.ptr), .n = own.len, .revision = doc.state.model.revision, .layout = galley_layout_key, .wrap = galley_wrap };
+    if (shown_key) |k| if (std.meta.eql(k, key)) return shown_stops.items;
+    const gpa = std.heap.c_allocator;
+    shown_stops.clearRetainingCapacity();
+    shown_stops.appendSlice(gpa, own) catch return own;
+    const sts = shown_stops.items;
+    // The byte each stop is at, both in order: one pass over the text.
+    var k: usize = 0;
+    var b: usize = 0;
+    var x: f32 = 0;
+    var line: usize = 0;
+    var lines: Lines = .{};
+    while (lines.next()) |run| {
+        if (run.line != line) x = 0;
+        line = run.line;
+        // The stops in this run (one at its end is the next's).
+        while (k < sts.len) : (k += 1) {
+            const at = byteFrom(b, sts[k].index, sts[k].offset);
+            if (at >= run.to) break;
+            const upto = @max(at, b);
+            x += run.font.textSize(galley_text.items[b..upto]).w;
+            b = upto;
+            sts[k].segment = line;
+            sts[k].along = x;
+        }
+        x += run.font.textSize(galley_text.items[b..run.to]).w;
+        b = run.to;
+    }
+    // Those at the text's end: after its last break, on a line of its own.
+    if (galley_text.items.len > 0 and galley_text.items[galley_text.items.len - 1] == '\n') {
+        line += 1;
+        x = 0;
+    }
+    for (sts[k..]) |*st| {
+        st.segment = line;
+        st.along = x;
+    }
+    shown_key = key;
+    return sts;
+}
+
+const ShownKey = struct { own: usize, n: usize, revision: u64, layout: u64, wrap: f32 };
+var shown_key: ?ShownKey = null;
+var shown_stops: std.ArrayList(flow_caret.Stop) = .empty;
+
+/// The galley's text a run at a time, each in one face on one line, its
+/// lines broken where DVUI's text layout breaks them (`addTextEx`): at the
+/// last space that fits, else on to the next line, else where it is full.
+const Lines = struct {
+    piece: usize = 0,
+    at: usize = 0,
+    line: usize = 0,
+    x: f32 = 0,
+
+    const Run = struct { to: usize, line: usize, font: dvui.Font };
+
+    fn next(l: *Lines) ?Run {
+        while (l.piece < galley_pieces.items.len and l.at >= galley_pieces.items[l.piece].to) l.piece += 1;
+        if (l.piece >= galley_pieces.items.len) return null;
+        const p = galley_pieces.items[l.piece];
+        const text = galley_text.items[l.at..@min(p.to, galley_text.items.len)];
+        if (text.len == 0) return null;
+        var width = galley_wrap + 0.001 - l.x;
+        const em = p.font.sizeM(1, 1).w;
+        var end: usize = 0;
+        var w: f32 = 0;
+        while (true) {
+            w = p.font.textSizeEx(text, .{ .max_width = width, .end_idx = &end }).w;
+            if (end == 0) {
+                end = @min(text.len, std.unicode.utf8ByteSequenceLength(text[0]) catch 1);
+                w = p.font.textSizeEx(text[0..end], .{}).w;
+            }
+            if (end < text.len and text[end - 1] != '\n' and galley_wrap > 10 * em) if (std.mem.findLastLinear(u8, text[0 .. end + 1], " ")) |sp| {
+                end = sp + 1;
+                w = p.font.textSizeEx(text[0..end], .{}).w;
+                break;
+            };
+            if (w > width and l.x > 0) {
+                l.line += 1;
+                l.x = 0;
+                width = galley_wrap + 0.001;
+                continue;
+            }
+            break;
+        }
+        const run: Run = .{ .to = l.at + end, .line = l.line, .font = p.font };
+        l.at = run.to;
+        l.x += w;
+        if (text[end - 1] == '\n' or end < text.len) {
+            l.line += 1;
+            l.x = 0;
+        }
+        return run;
+    }
+};
+
 /// The galley text's byte for flow position (index, offset): the first
 /// shown at or past it.
 fn byteOf(index: usize, offset: u32) usize {
-    for (galley_pos.items, 0..) |p, b| {
+    return byteFrom(0, index, offset);
+}
+
+/// The same, looked for from byte `from` on.
+fn byteFrom(from: usize, index: usize, offset: u32) usize {
+    for (galley_pos.items[@min(from, galley_pos.items.len)..], from..) |p, b| {
         if (p.index > index or (p.index == index and p.offset >= offset)) return b;
     }
     return galley_text.items.len;

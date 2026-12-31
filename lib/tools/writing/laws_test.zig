@@ -68,6 +68,7 @@ const Bench = struct {
             }
         }
         out.append(a, .{ .index = shown.m.flowItems(p, region).len, .parent = p, .segment = at.segment, .along = at.along }) catch unreachable;
+        layout.caret.mark(out.items, shown.m.flowItems(p, region));
         return out.items;
     }
 
