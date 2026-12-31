@@ -62,6 +62,7 @@ fn told() ?Told {
             .hole => "tool.hole",
             .reference_plane => "tool.reference-plane",
             .project_plane => "tool.project-plane",
+            .paste => "edit.paste",
             else => unreachable,
         }), .ask = ask },
     };
@@ -195,7 +196,7 @@ pub fn onSort(k: usize) void {
 
 fn offering() void {
     const q = sketch_run.asking() orelse return;
-    if (q.offers.on == .nothing and q.offers.lie == .nothing) return;
+    if (q.offers.on == .nothing and q.offers.lie == .nothing and !q.offers.meets) return;
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
     defer row.deinit();
     words.text(@src(), "Constraints", .{}, .{ .font = words.font(.small), .gravity_y = 0.5, .expand = .horizontal, .padding = .all(0), .color_text = .{ .color = words.ink(.quiet) } });

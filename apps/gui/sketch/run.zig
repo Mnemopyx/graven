@@ -22,6 +22,7 @@ const sketch_captions = @import("captions.zig");
 const sketch_draw = @import("draw.zig");
 const sketch_events = @import("events.zig");
 const sketch_ink = @import("ink.zig");
+const clipboard = @import("../clipboard.zig");
 const canvas_select = @import("../canvas/select.zig");
 const canvas_snap = @import("../canvas/snap.zig");
 const canvas_magnify = @import("../canvas/magnify.zig");
@@ -116,12 +117,15 @@ pub fn chose(t: SkTool) void {
 fn view(it: sketch_session.SkPlace, more: bool) tools.Session.View {
     const w = &sketch_tools.as_drawn;
     const now = chosen();
+    const pasted = clipboard.toPlace();
     return .{ .of = it.sketch, .rev = doc.state.model.revision, .conditions = .{
         .construction = sketch_tools.sk_construction,
         .copies = if (w.offset) copiesNow() else .{},
         .options = options(more),
         .chosen = now.curves,
         .points = now.points,
+        .clip = pasted.clip,
+        .own = pasted.own,
     } };
 }
 
@@ -206,6 +210,7 @@ fn answerOf(k: tools.Kind, s: *const skl.Sketch, p: geom.Point, l: sketch_place.
     const hits = sketch_pick.sk_hits[0..sketch_pick.sk_nhits];
     const under: tools.On = if (hits.len > 0) landed(hits[0].pick) else .nothing;
     var a: tools.Answer = .{ .at = p, .on = landed(l.on), .lie = l.lie, .like = l.like, .over = under, .kept = l.kept, .held = l.held };
+    a.kept.meets = sketch_place.sk_auto.join == .apply;
     switch (k) {
         // The piece nearest the pointer itself: points near it are passed
         // over (a piece is often short, its ends in reach too).
@@ -574,7 +579,7 @@ pub fn offers() [5]?Offered {
     var out: [5]?Offered = @splat(null);
     const x = placing() orelse return out;
     const t = taken();
-    if (tools.offered(x.q.offers, x.a)) |w| out[0] = .{ .what = w, .kept = x.a.kept.on or t.on != .nothing };
+    if (tools.offered(x.q.offers, x.a)) |w| out[0] = .{ .what = w, .kept = x.a.kept.on or t.on != .nothing } else if (meeting(x.q).len > 0 and sketch_place.sk_auto.join != .off) out[0] = .{ .what = .join, .kept = x.a.kept.meets or t.meets };
     const near = &sketch_place.sk_auto_near;
     for (near.lies(), out[1..4]) |l, *o| if (l) |y| {
         o.* = .{ .what = tools.offerOf(y), .kept = false, .to = y.to() };
@@ -596,13 +601,33 @@ pub fn offers() [5]?Offered {
     return out;
 }
 
+/// Where what would be made meets what is there, or itself, if joining all
+/// of that is offered (Mnemopyx, 2026-12-31: options for constraining
+/// coincident points, pasting and copying alike).
+fn meeting(q: tools.Question) []const geom.Point {
+    if (!q.offers.meets) return &.{};
+    const m = shown() orelse return &.{};
+    return if (m.refused == null) m.meets else &.{};
+}
+
+/// `meeting`, for the view to mark, and whether they will be joined.
+pub fn meets() struct { at: []const geom.Point, kept: bool } {
+    const x = placing() orelse return .{ .at = &.{}, .kept = false };
+    if (sketch_place.sk_auto.join == .off) return .{ .at = &.{}, .kept = false };
+    const on = x.a.kept.on or made.?.taken.on != .nothing;
+    return .{ .at = meeting(x.q), .kept = x.a.kept.meets or made.?.taken.meets or (on and x.a.on == .point) };
+}
+
 /// Constraint `what` accepted for the place being drawn to (again: not):
 /// whether it is to be had there. What leaves nothing of the place open is
 /// the answer, as if clicked; something dragged is still let go by hand.
 pub fn accept(what: tools.Offer) bool {
     const x = placing() orelse return false;
+    const all = what == .join and tools.offered(x.q.offers, x.a) != .join;
+    if (all and meeting(x.q).len == 0) return false;
     if (!made.?.taken.accept(x.q.offers, x.a, sketch_place.sk_auto_near, what)) return false;
-    if (holding() or made.?.taken.on == .nothing or (what != .join and what != .lie_on) or !tools.settles(x.a.on)) return true;
+    // (All that meets: only where it is now, so that is the answer too.)
+    if (holding() or !(if (all) made.?.taken.meets else made.?.taken.on != .nothing and (what == .join or what == .lie_on) and tools.settles(x.a.on))) return true;
     sketch_events.sk_press_ctrl = false;
     sketch_events.sk_press_shift = false;
     click(x.a.at, sketch_place.skLanding());
@@ -719,6 +744,7 @@ fn give(x: *const tools.Made) void {
     }
     if (x.tool.unchoose) doc.sk_sel.clearRetainingCapacity();
     sketch_session.skSayWhatGave();
+    if (x.picks.len > 0) if (sketch_session.skItem()) |it| clipboard.choose(it.sketch, x.picks);
     if (x.choose) |g| if (sketch_session.skItem()) |it| if (g < it.sketch.geometry.items.len) {
         if (skl.composite.objectOf(it.sketch, g)) |o| sketch_select.skSelectObject(it.sketch, o, false, null) else if (skl.guide.ofLine(it.sketch, g) != null) {
             doc.sk_sel.clearRetainingCapacity();

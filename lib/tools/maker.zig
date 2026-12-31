@@ -21,6 +21,9 @@ pub const Maker = struct {
     /// geometry of their own.
     chosen: []const skl.GeomId = &.{},
     points: []const skl.GeomId = &.{},
+    /// What is pasted, and whether it was copied from this sketch.
+    clip: ?*const skl.clips.Clip = null,
+    own: bool = false,
     /// How many answers there are; the rest are stood in for.
     n: usize = tools.most,
     /// This is the result, not a preview.
@@ -42,6 +45,11 @@ pub const Maker = struct {
     lit: std.ArrayList(skl.GeomId) = .empty,
     /// Places it cuts curves at, marked: the first by the pointer.
     marks: std.ArrayList(layout.geom.Point) = .empty,
+    /// Places where what is made meets what was there, or itself: marked, and
+    /// offered to be joined (`Offers.meets`).
+    meets: std.ArrayList(layout.geom.Point) = .empty,
+    /// All that is to be chosen after, where that is more than one thing.
+    picks: []const skl.GeomId = &.{},
     /// What `size` is of, for the preview: from here to there.
     guide: ?[2]layout.geom.Point = null,
     /// Geometry of what is to be chosen after.
@@ -154,6 +162,37 @@ pub const Maker = struct {
     pub fn refuse(m: *Maker, why: []const u8) error{Refused} {
         m.why = why;
         return error.Refused;
+    }
+
+    /// What was made meets at `places`: `ks` would hold it so, and do, each
+    /// that takes some freedom away, when that is accepted (`kept`).
+    pub fn joinAll(m: *Maker, ks: []const skl.Constraint, places: []const Point, kept: bool) Error!void {
+        for (places) |p| {
+            for (m.meets.items) |q| {
+                if (tools.dist(p, q) < 1e-6) break;
+            } else try m.meets.append(m.a, p);
+        }
+        if (!kept or ks.len == 0) return;
+        var arena: std.heap.ArenaAllocator = .init(m.a);
+        defer arena.deinit();
+        const t = arena.allocator();
+        var free = (m.sketch.analyse(t, t) catch return m.refuse("That could not be joined. ")).dof;
+        for (ks) |k| {
+            // (Tried first: one that another already says would only be in
+            // the way of later changes.)
+            var s = try m.sketch.clone(t);
+            var cuts: std.ArrayList(layout.model.SketchCut) = .empty;
+            const e: SketchEdit = .{ .constrain = k };
+            _ = layout.model.Model.applySketchStep(&s, t, t, e, &cuts) catch |err| switch (err) {
+                error.OutOfMemory => return error.OutOfMemory,
+                error.Canceled => return error.Canceled,
+                else => continue,
+            };
+            const now = (s.analyse(t, t) catch continue).dof;
+            if (now >= free) continue;
+            free = now;
+            _ = try m.do(e);
+        }
     }
 
     /// Point `own` of what was drawn held on what answer `c` landed on, if

@@ -656,6 +656,15 @@ fn objectKeys(e: *dvui.Event, box: *dvui.BoxWidget, drawing: bool) bool {
 /// A key while the canvas has the focus: Delete, Escape and the tools' keys.
 fn onCanvasKey(e: *dvui.Event, box: *dvui.BoxWidget) void {
     // Keys reach the canvas only while it has focus.
+    // Cut, copy, paste and the rest (clipboard.zig).
+    if (keymap.match1(e, kmode("canvas"))) |inv| switch (inv.action) {
+        kact("edit.cut"), kact("edit.copy"), kact("edit.paste"), kact("edit.duplicate"), kact("edit.group"), kact("edit.explode") => {
+            _ = app.runAction(inv);
+            e.handle(@src(), box.data());
+            return;
+        },
+        else => {},
+    };
     const del = if (keymap.match1(e, kmode("canvas"))) |inv| inv.action == kact("canvas.object.delete") else false;
     // Esc with an object chosen steps back out (the owner,
     // 2026-11-29, as in the sketch editor): a panel's art to its

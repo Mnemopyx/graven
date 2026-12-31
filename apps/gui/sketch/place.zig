@@ -505,7 +505,7 @@ pub const Adjust = enum { size, turn };
 /// pointer no longer says it. False: nothing is being drawn, and the key is
 /// the view's.
 pub fn skAdjust(what: Adjust, up: bool, fine: bool) bool {
-    if (skBox() != .drawing or sketch_run.clicks().len == 0) return false;
+    if (skBox() != .drawing or (sketch_run.clicks().len == 0 and !(what == .turn and sketch_run.turns()))) return false;
     skTypingSync();
     const size = sketch_run.sized();
     const sb = skStepBase();
@@ -564,6 +564,11 @@ pub fn skTypingOrder(buf: *[4]u2) []const u2 {
                 buf[0] = 2;
                 buf[1] = 3;
                 return buf[0..if (sketch_run.turns()) 2 else 1];
+            }
+            // Placed and turned at once.
+            if (sketch_run.turns()) {
+                buf.* = .{ 0, 1, 3, 0 };
+                return buf[0..3];
             }
             if (skStepFromPrev() or skStepBoxed()) {
                 buf.* = .{ 2, 3, 0, 1 };

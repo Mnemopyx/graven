@@ -96,7 +96,7 @@ canvas = [
     "tool.add-prototype", "tool.duplicate-prototype", "tool.delete-prototype",
     "tool.new-sketch", "tool.add-shape", "tool.layout", "tool.add-array",
     "tool.fit-to-tiles", "tool.select-boundaries", "tool.construction-line",
-    "tool.select-area", "tool.transform", "tool.insert-figure",
+    "tool.select-area", "tool.transform", "edit.paste", "edit.group", "tool.insert-figure",
 ]
 # The sketch editor's (Mnemopyx, 2026-11-25: one editor, its tools in
 # the ribbon): Geometry, Constrain, Ink; Update and Finish at the right.
@@ -106,7 +106,7 @@ sketch = [
     "sketch.palette.polygon", "sketch.palette.array",
     "sketch.palette.dial", "sketch.palette.round-rect", "sketch.palette.slot",
     "sketch.palette.fillet", "sketch.palette.modify", "sketch.palette.copy", "sketch.palette.guide", "sketch.palette.as-you-draw",
-    "sketch.palette.text", "|",
+    "sketch.palette.text", "|", "edit.paste", "edit.group", "|",
     "sketch.constrain.coincident", "sketch.constrain.horizontal",
     "sketch.constrain.vertical", "sketch.constrain.on-object",
     "sketch.constrain.tangent", "sketch.constrain.perpendicular",
@@ -255,6 +255,24 @@ arg = -1
 [tile."ribbon.styles"]
 icon = "text_style"
 panel = "styles"
+
+# What is drawn, cut, copied and pasted; and grouped or taken apart.
+[tile."edit.paste"]
+icon = "edit_paste"
+variants = ["edit.paste", "edit.copy", "edit.cut", "edit.duplicate"]
+drop = "list"
+[tile."edit.copy"]
+icon = "edit_copy"
+[tile."edit.cut"]
+icon = "edit_cut"
+[tile."edit.duplicate"]
+icon = "edit_duplicate"
+[tile."edit.group"]
+icon = "edit_group"
+variants = ["edit.group", "edit.explode"]
+drop = "list"
+[tile."edit.explode"]
+icon = "edit_explode"
 
 [tile."sketch.palette.construction"]
 icon = "construction_line"

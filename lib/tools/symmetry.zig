@@ -13,7 +13,7 @@ const nothing = "Nothing to copy there: choose geometry other than the line itse
 
 pub const mirror: tools.Tool = .{
     .name = "mirror",
-    .next = tools.asks(&.{.{ .kind = .line, .ask = "Click the line to reflect it across, or more to copy. " }}),
+    .next = tools.asks(&.{.{ .kind = .line, .ask = "Click the line to reflect it across, or more to copy. ", .offers = .{ .meets = true } }}),
     .gather = gatherMirror,
     .stand = tools.standHere,
     .make = makeMirror,
@@ -73,12 +73,27 @@ fn makeMirror(m: *Maker, c: tools.Answers) Maker.Error!void {
     } else return m.refuse(nothing);
     m.choose = try m.doOr(.{ .symmetry = .{ .gs = gs, .line = l, .mirrored = true } }, "That could not be copied. ");
     m.note = done;
+    try seams(m, c[0]);
+}
+
+/// Where the copies meet each other and what was copied, offered to be
+/// joined.
+fn seams(m: *Maker, last: Answer) Maker.Error!void {
+    const id = skl.composite.objectOf(m.sketch, m.choose.?) orelse return;
+    const ks = try skl.symmetry.seams(m.sketch, m.a, id);
+    var at: std.ArrayList(tools.Point) = .empty;
+    for (ks) |k| try at.append(m.a, m.sketch.point(switch (k.kind) {
+        .coincident => |two| two[0],
+        .point_on => |x| x.p,
+        else => continue,
+    }) catch continue);
+    try m.joinAll(ks, at.items, last.kept.meets);
 }
 
 fn nextRadial(given: []const Answer, o: *const tools.Options) ?tools.Question {
     return switch (given.len) {
-        0 => .{ .kind = .centre, .ask = "Click the center to repeat it round. " },
-        1 => if (o.reflected) .{ .kind = .axis, .ask = "Click where each is reflected: a line, or a point the axis runs through. " } else null,
+        0 => .{ .kind = .centre, .ask = "Click the center to repeat it round. ", .offers = .{ .meets = !o.reflected } },
+        1 => if (o.reflected) .{ .kind = .axis, .ask = "Click where each is reflected: a line, or a point the axis runs through. ", .offers = .{ .meets = true } } else null,
         else => null,
     };
 }
@@ -101,4 +116,5 @@ fn makeRadial(m: *Maker, c: tools.Answers) Maker.Error!void {
     }
     m.choose = try m.doOr(.{ .symmetry = e }, "That could not be copied. ");
     m.note = done;
+    if (!m.options.reflected or m.n > 1) try seams(m, c[if (m.options.reflected) 1 else 0]);
 }

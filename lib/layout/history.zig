@@ -46,7 +46,7 @@ pub const actions = [_][:0]const u8{
     "setTilePrototype",          "setRunContent",         "setBind",              "setTrackFlow",          "setSegmentLength",       "moveSegment",
     "trimSegments",              "addStyle",              "setCapHeight",         "addPrototype",          "duplicatePrototype",     "removePrototype",
     "setPrototype",              "setPrototypeArt",       "setLayerPaint",        "makeGroup",             "ungroup",                "moveGroup",
-    "moveToSpace",               "copyToSpace",           "addView",              "moveView",              "setViewScale",           "removeView",
+    "moveToSpace",               "copyToSpace",           "pasteObjects", "addView",              "moveView",              "setViewScale",           "removeView",
     "addLayer",                  "setLayer",              "moveLayer",            "removeLayer",           "addImage",               "setImage",
     "removeImage",               "renameStyle",           "setStyleBase",         "setStyleFace",          "setStyleRule",           "addParagraphStyle",
     "setParagraphStyle",         "removeStyle",           "insertParagraph",      "setParagraphAt",        "setParaKindAt",          "setHeadingStyle",

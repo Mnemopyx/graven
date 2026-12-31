@@ -115,6 +115,10 @@ pub const testing_api = struct {
     pub fn chooseTool(comptime name: []const u8) void {
         @import("sketch/tools.zig").skChooseTool(@field(@import("sketch/tools.zig").SkTool, name));
     }
+    /// Geometry `g` of the sketch edited chosen alone, as a click does it.
+    pub fn selectCurve(g: u32) void {
+        @import("sketch/select.zig").skClickSelect(.{ .curve = g }, false);
+    }
     /// The answers the sketch tool chosen has; whether one is chosen.
     pub fn toolClicks() usize {
         return sketch_run.clicks().len;

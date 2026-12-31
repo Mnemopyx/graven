@@ -2392,7 +2392,7 @@ fn tileRegions(a: Allocator, m: *const Model, labels: *Labels, tiles: []const Pl
             if (!(box.width() > 0 and box.height() > 0)) continue;
             const ctx = labels.context(refId(tt.style));
             const cap = if (ctx) |c| c.cap_height else 2;
-            const pitch: f64 = if (tt.major == .row) (if (ctx) |c| c.line_pitch else 1.4 * cap) else 1.5 * cap;
+            const pitch: f64 = if (tt.line) |l| measure.mmOf(l) else if (tt.major == .row) (if (ctx) |c| c.line_pitch else 1.4 * cap) else 1.5 * cap;
             const along = (if (tt.major == .row) box.width() else box.height()) / pitch;
             const across = (if (tt.major == .row) box.height() else box.width()) / pitch;
             try out_at.append(a, .{ .x = box.x0, .y = box.y1 });

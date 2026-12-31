@@ -11,6 +11,7 @@
 //! key or a ribbon key too. A new place opens it with `open`; a new edit
 //! command is a line in `editRows`; a thing's verbs are verbs.zig's.
 
+const clipboard = @import("clipboard.zig");
 const std = @import("std");
 const dvui = @import("dvui");
 const chrome = @import("chrome.zig");
@@ -80,8 +81,13 @@ fn editRows(buf: []EditRow) []const EditRow {
         put(buf, &n, "text.edit.paste-plain", true);
         if (flow_view.edit.canPastePlaced()) put(buf, &n, "text.edit.paste-placed", true);
         put(buf, &n, "text.select.all", true);
-    } else if (doc.sketch_edit != null) {
-        put(buf, &n, "sketch.select-all", true);
+    } else if (doc.sketch_edit != null or app.activeKind() == .canvas) {
+        const some = clipboard.canCopy();
+        put(buf, &n, "edit.cut", some);
+        put(buf, &n, "edit.copy", some);
+        put(buf, &n, "edit.paste", clipboard.canPaste());
+        put(buf, &n, "edit.duplicate", some);
+        if (doc.sketch_edit != null) put(buf, &n, "sketch.select-all", true);
     }
     return buf[0..n];
 }

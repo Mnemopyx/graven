@@ -718,6 +718,9 @@ pub const TileTrack = struct {
     /// How each line (row) or column is set along: from its start, about
     /// its centre, or back from its end.
     alignment: Align = .start,
+    /// From one line to the next; null: its style's. A track made a tile's
+    /// keeps its own, so its text stays where it was.
+    line: ?measure.Length = null,
     /// Its text's colour (plan 3, the owner 2026-12-05): from the
     /// prototype's colour slot of this name, else `colour`, else the ink.
     colour_slot: []const u8 = "",
@@ -3087,8 +3090,17 @@ pub const SketchEdit = union(enum) {
     /// geometry changed to measure `value` (mm, or radians) for one solve,
     /// nothing held after.
     param_apply: struct { object: sketch_.GroupId, param: u32, value: f64 },
+    /// Elements held together as a group (`sketch_.composite.groupElements`),
+    /// each object by any of its geometry. Returns one of them.
+    group: []const u32,
+    /// What was copied (`clip`, one of them) put in, its base at `at`, turned
+    /// `turn` radians (`sketch_.clips.paste`). `own`: it was copied from this
+    /// sketch, so a group's is a linked copy of it, and strokes and fills
+    /// come too. Returns one of what is made.
+    paste: struct { clip: []const sketch_.clips.Clip, at: geom.Point, turn: f64 = 0, own: bool = false },
     /// A library object exploded (`sketch_.library.explode`): the object
-    /// and its parameters gone, its geometry and constraints ordinary.
+    /// and its parameters gone, its geometry and constraints ordinary; a
+    /// group, or a linked copy of one, as its elements.
     explode: sketch_.GroupId,
     /// An object's transform set (`sketch_.library.setTransform`): any 2D
     /// matrix over its geometry as it is (the owner, 2026-11-29).
@@ -7000,7 +7012,7 @@ pub const Model = struct {
     }
 
     /// Whether object `id` is `inside`, or a face or group with it in.
-    fn holdsObject(m: *const Model, id: ObjectId, inside: ObjectId) bool {
+    pub fn holdsObject(m: *const Model, id: ObjectId, inside: ObjectId) bool {
         var at = inside;
         while (at != .none) {
             if (at == id) return true;
@@ -7232,6 +7244,11 @@ pub const Model = struct {
     /// An object is gone: out of every group, and groups left empty go too.
     pub fn forget(m: *Model, id: ObjectId) void {
         m.dropMember(id);
+        m.tidyGroups();
+    }
+
+    /// Groups left empty go.
+    fn tidyGroups(m: *Model) void {
         var again = true;
         while (again) {
             again = false;
@@ -7257,9 +7274,11 @@ pub const Model = struct {
         for (objs.items) |oid| {
             const loc = m.locate(oid) orelse continue;
             switch (loc) {
+                // With its construction, and the shapes drawn on it: one of
+                // those that is in the group too goes with it, once.
                 .panel => |pi| {
-                    const o = m.posOf(m.panels.items[pi]);
-                    try m.setPlace(m.panels.items[pi].id, .{ .x = o.x + dx, .y = o.y + dy });
+                    const on = refId(m.panels.items[pi].holder);
+                    if (std.mem.indexOfScalar(ObjectId, objs.items, on) == null) try m.shiftPanel(pi, .{ .x = dx, .y = dy });
                 },
                 .art => |l| {
                     const at = &m.panels.items[l.panel].content.art.items[l.index].at;
@@ -7351,74 +7370,11 @@ pub const Model = struct {
 
         var pairs: std.ArrayList([2]ObjectId) = .empty;
         var arrived: std.ArrayList(ObjectId) = .empty;
-        for (all.items) |id| try arrived.append(m.a(), try m.carry(id, dest, copy, &pairs));
+        for (all.items) |id| try arrived.append(m.a(), try m.carry(id, .{ .space = dest }, copy, &pairs));
         // Moved out of the source: out of its groups too.
         if (!copy) for (all.items) |id| m.dropMember(id);
 
-        if (copy) {
-            // Copies keep the constraints among them (and on their parent);
-            // one on something not copied stays with the original only.
-            const n = m.constraints.items.len;
-            for (0..n) |ci| {
-                const c = m.constraints.items[ci].*;
-                // A set: its copied members, as a set of their own.
-                if (c.isSet()) {
-                    var peers: std.ArrayList(Geometry) = .empty;
-                    for (c.peers.items) |x| if (pairOf(pairs.items, x.id())) |nx| try peers.append(m.a(), .by(nx));
-                    if (peers.items.len < 2) continue;
-                    var cc = c;
-                    cc.id = m.newId();
-                    cc.peers = peers;
-                    _ = try m.adopt("constraints", cc);
-                    continue;
-                }
-                const na = pairOf(pairs.items, c.a.object.id()) orelse continue;
-                const nb: ObjectId = if (c.b.object == .none) .none else pairOf(pairs.items, c.b.object.id()) orelse continue;
-                var cc = c;
-                cc.id = m.newId();
-                cc.a.object = .by(na);
-                cc.b.object = .by(nb);
-                _ = try m.adopt("constraints", cc);
-            }
-        } else {
-            // What moved keeps to nothing left behind: those constraints go
-            // (undo brings them back), and the objects keep their places.
-            var k: usize = 0;
-            while (k < m.constraints.items.len) {
-                const c = m.constraints.items[k].*;
-                // A set: members left behind leave it (with fewer than two
-                // going, or staying, it holds nothing and goes).
-                if (c.isSet()) {
-                    var gone: usize = 0;
-                    for (c.peers.items) |pg| {
-                        const x = pg.id();
-                        if (std.mem.indexOfScalar(ObjectId, going.items, x) != null) gone += 1;
-                    }
-                    if (gone == 0 or gone == c.peers.items.len) {
-                        k += 1;
-                        continue;
-                    }
-                    if (gone < 2) {
-                        _ = m.constraints.orderedRemove(k);
-                        continue;
-                    }
-                    const set = m.constraints.items[k];
-                    var w: usize = 0;
-                    for (set.peers.items) |x| if (std.mem.indexOfScalar(ObjectId, going.items, x.id()) != null) {
-                        set.peers.items[w] = x;
-                        w += 1;
-                    };
-                    set.peers.shrinkRetainingCapacity(w);
-                    k += 1;
-                    continue;
-                }
-                const a_goes = std.mem.indexOfScalar(ObjectId, going.items, c.a.object.id()) != null;
-                const b_goes = c.b.object == .none or std.mem.indexOfScalar(ObjectId, going.items, c.b.object.id()) != null;
-                if (a_goes != b_goes and !(c.b.object == .none and !a_goes)) {
-                    _ = m.constraints.orderedRemove(k);
-                } else k += 1;
-            }
-        }
+        if (copy) try m.copyConstraints(pairs.items, true) else _ = m.leaveConstraints(going.items);
         const gid = m.newId();
         var g: Group = .{ .id = gid };
         try m.nameItem(&g, gname);
@@ -7426,6 +7382,285 @@ pub const Model = struct {
         try m.spaces.items[dest].groups.append(m.a(), g);
         m.revision += 1;
         return gid;
+    }
+
+    /// Constraints among the copies in `pairs` (each original and its copy),
+    /// as among their originals. One on something not copied stays with the
+    /// original only; one to what its object is in is copied when that is,
+    /// or (`onto_parents`) always.
+    fn copyConstraints(m: *Model, pairs: []const [2]ObjectId, onto_parents: bool) Error!void {
+        // Copies keep the constraints among them (and on their parent);
+        // one on something not copied stays with the original only.
+        const n = m.constraints.items.len;
+        for (0..n) |ci| {
+            const c = m.constraints.items[ci].*;
+            // A set: its copied members, as a set of their own.
+            if (c.isSet()) {
+                var peers: std.ArrayList(Geometry) = .empty;
+                for (c.peers.items) |x| if (pairOf(pairs, x.id())) |nx| try peers.append(m.a(), .by(nx));
+                if (peers.items.len < 2) continue;
+                var cc = c;
+                cc.id = m.newId();
+                cc.peers = peers;
+                _ = try m.adopt("constraints", cc);
+                continue;
+            }
+            const na = pairOf(pairs, c.a.object.id()) orelse continue;
+            const nb: ObjectId = if (c.b.object == .none) blk: {
+                // To what it is in: with that copied too, or kept by all.
+                if (!onto_parents) {
+                    const face = (m.turnable(c.a.object.id()) orelse continue).on;
+                    if (face == .none or pairOf(pairs, face) == null) continue;
+                }
+                break :blk .none;
+            } else pairOf(pairs, c.b.object.id()) orelse continue;
+            var cc = c;
+            cc.id = m.newId();
+            cc.a.object = .by(na);
+            cc.b.object = .by(nb);
+            _ = try m.adopt("constraints", cc);
+        }
+    }
+
+    /// `going` goes elsewhere: how many constraints between it and what
+    /// stays went.
+    fn leaveConstraints(m: *Model, going: []const ObjectId) usize {
+        var dropped: usize = 0;
+        // What moved keeps to nothing left behind: those constraints go
+        // (undo brings them back), and the objects keep their places.
+        var k: usize = 0;
+        while (k < m.constraints.items.len) {
+            const c = m.constraints.items[k].*;
+            // A set: members left behind leave it (with fewer than two
+            // going, or staying, it holds nothing and goes).
+            if (c.isSet()) {
+                var gone: usize = 0;
+                for (c.peers.items) |pg| {
+                    const x = pg.id();
+                    if (std.mem.indexOfScalar(ObjectId, going, x) != null) gone += 1;
+                }
+                if (gone == 0 or gone == c.peers.items.len) {
+                    k += 1;
+                    continue;
+                }
+                if (gone < 2) {
+                    _ = m.constraints.orderedRemove(k);
+                    dropped += 1;
+                    continue;
+                }
+                const set = m.constraints.items[k];
+                var w: usize = 0;
+                for (set.peers.items) |x| if (std.mem.indexOfScalar(ObjectId, going, x.id()) != null) {
+                    set.peers.items[w] = x;
+                    w += 1;
+                };
+                set.peers.shrinkRetainingCapacity(w);
+                k += 1;
+                continue;
+            }
+            const a_goes = std.mem.indexOfScalar(ObjectId, going, c.a.object.id()) != null;
+            const b_goes = c.b.object == .none or std.mem.indexOfScalar(ObjectId, going, c.b.object.id()) != null;
+            if (a_goes != b_goes and !(c.b.object == .none and !a_goes)) {
+                _ = m.constraints.orderedRemove(k);
+                dropped += 1;
+            } else k += 1;
+        }
+        return dropped;
+    }
+
+    /// Where what is carried goes (`carry`): a space, and the face in it what
+    /// goes on faces is put on. Without a face, tracks go straight on the
+    /// space, line art and tiles nowhere.
+    const Goes = struct {
+        space: usize,
+        face: ObjectId = .none,
+        /// Everything keeps its place in its space, though the frame it is
+        /// set in is another; else it keeps its coordinates.
+        seen: bool = false,
+
+        fn parent(g: Goes, m: *const Model) Parent {
+            return if (m.panelIndex(g.face)) |pi| .{ .panel = pi } else .{ .space = g.space };
+        }
+
+        /// Place `at` in `from`'s frame, in the one it goes to.
+        fn place(g: Goes, m: *const Model, from: Parent, at: geom.Point) geom.Point {
+            const to = g.parent(m);
+            if (!g.seen or std.meta.eql(from, to)) return at;
+            return m.inFrame(to, m.frameIn(from).apply(at));
+        }
+    };
+
+    /// What `pasteObjects` made: what is now there (a copy for each of what
+    /// was copied, or what moved), how many constraints could not come
+    /// along or stay, and how many groups were copied by themselves, as
+    /// they hold what no tile can.
+    pub const Pasted = struct {
+        ids: []const ObjectId,
+        /// What each is of now: itself, or the tile its group became.
+        of: []const ObjectId = &.{},
+        dropped: usize = 0, unlinked: usize = 0,
+        linked: usize = 0,
+    };
+
+    /// Copies of objects and groups `ids` put `by` from where those are, in
+    /// space `dest`, what goes on a face on `face` (or `cut`: they
+    /// themselves moved there). Constraints among them come too, the rest do
+    /// not. A group copied becomes a tile, where one can hold it, and its
+    /// copy another of the same tile (Mnemopyx, 2026-12-31), so each follows
+    /// the prototype until exploded; a copy of a tile is one more of it.
+    pub fn pasteObjects(m: *Model, ids: []const ObjectId, dest: usize, face: ObjectId, by: geom.Point, cut: bool) Error!Pasted {
+        if (dest >= m.spaces.items.len) return error.NoSuchItem;
+        if (!std.math.isFinite(by.x) or !std.math.isFinite(by.y)) return error.BadSize;
+        if (face != .none and m.panelIndex(face) == null) return error.NoSuchItem;
+        const al = m.a();
+        var out: Pasted = .{ .ids = &.{} };
+        // Each once, and nothing twice that is in or on another.
+        var all: std.ArrayList(ObjectId) = .empty;
+        for (ids, 0..) |id, i| {
+            if (m.turnable(id) == null) return error.NoSuchItem;
+            if (std.mem.indexOfScalar(ObjectId, ids[0..i], id) != null) continue;
+            const in = for (ids) |o| {
+                if (o != id and m.holdsObject(o, id)) break true;
+            } else false;
+            if (!in) try all.append(al, id);
+        }
+        if (all.items.len == 0) return error.NoSuchItem;
+        const to: Goes = .{ .space = dest, .face = face, .seen = true };
+        var pairs: std.ArrayList([2]ObjectId) = .empty;
+        var got: std.ArrayList(ObjectId) = .empty;
+        var of: std.ArrayList(ObjectId) = .empty;
+        const before = m.constraints.items.len;
+        if (cut) {
+            var going: std.ArrayList(ObjectId) = .empty;
+            for (all.items) |id| try m.constrainedLeaves(id, &going);
+            out.dropped = m.leaveConstraints(going.items);
+            var k: usize = 0;
+            // Nor to the edges of what they were on.
+            while (k < m.constraints.items.len) {
+                const c = m.constraints.items[k];
+                const id = c.a.object.id();
+                const held = !c.isSet() and c.b.object == .none and std.mem.indexOfScalar(ObjectId, going.items, id) != null and
+                    (if (m.turnable(id)) |t| t.on == .none or std.mem.indexOfScalar(ObjectId, going.items, t.on) == null else true);
+                if (held) {
+                    _ = m.constraints.orderedRemove(k);
+                    out.dropped += 1;
+                } else k += 1;
+            }
+        }
+        for (all.items) |was| {
+            var id = was;
+            const groups = m.groupsMap(id, if (m.turnable(id)) |t| t.on else .none);
+            const inside = m.parentGroup(id) != null;
+            if (!cut and m.group(id) != null) {
+                if (m.canBeTile(id)) {
+                    id = try m.makeTileFromGroup(id, m.nameOf(m.group(id).?));
+                    out.linked += 1;
+                } else out.unlinked += 1;
+            }
+            const from = m.spaceHolding(id) orelse return error.NoSuchItem;
+            const layer = m.layerOf(from, m.shownOn(id));
+            const new = try m.carry(id, to, !cut, &pairs);
+            if (cut) m.dropMember(id);
+            if (inside and !std.meta.eql(groups, geom.Affine.identity)) m.takeIn(new, groups);
+            try m.shiftObject(new, by);
+            if (!cut) try m.nameCopy(new, dest, id);
+            if (from == dest and m.group(new) == null and (m.panelIndex(new) != null or m.turnable(new).?.on == .none)) {
+                var uid = new;
+                try m.admit(dest, &uid, layer);
+            }
+            try got.append(al, new);
+            try of.append(al, id);
+        }
+        if (!cut) {
+            // (Those of a group that is a tile now went with it.)
+            out.dropped = before - m.constraints.items.len;
+            try m.copyConstraints(pairs.items, false);
+        } else m.tidyGroups();
+        out.ids = got.items;
+        out.of = of.items;
+        m.revision += 1;
+        return out;
+    }
+
+    /// The object of its space that `id` is in or on, itself if it is one.
+    fn shownOn(m: *const Model, id: ObjectId) ObjectId {
+        var at = id;
+        while (m.turnable(at)) |t| {
+            if (t.on == .none or m.panelIndex(at) != null) break;
+            at = t.on;
+        }
+        return at;
+    }
+
+    /// The space object, group or panel tile `id` is in, if any.
+    fn spaceHolding(m: *const Model, id: ObjectId) ?usize {
+        if (m.spaceOfId(id)) |si| return si;
+        if (m.panelTileOf(id)) |at| return m.spaceOf(at.panel);
+        for (m.spaces.items, 0..) |sp, si| inline for (loose_lists) |f| for (@field(sp, f).items) |x| if (x.id == id) return si;
+        return null;
+    }
+
+    /// Things placed in a space by themselves, each at a place of its own.
+    const loose_lists = .{ "figure_places", "images", "sketch_views" };
+
+    /// A copy is called as its original is, numbered where that is taken.
+    fn nameCopy(m: *Model, id: ObjectId, space: usize, of: ObjectId) Error!void {
+        const t = m.turnable(id) orelse return;
+        if (m.panelTileOf(id) != null) return;
+        const c: Container = if (m.panelIndex(id) == null and t.on != .none) .{ .panel = m.panelIndex(t.on).? } else .{ .space = m.spaces.items[space].id };
+        var buf: [96]u8 = undefined;
+        if (m.locate(id)) |loc| switch (loc) {
+            .art => |l| {
+                const x = m.panels.items[l.panel].content.art.items[l.index];
+                const name = x.name;
+                x.name = "";
+                x.name = if (m.nameTaken(c, name)) try m.a().dupe(u8, m.freshOrSame(&buf, c, unnumbered(name), "Copy")) else name;
+                return;
+            },
+            else => {},
+        };
+        const name = try m.a().dupe(u8, m.nameUid(of));
+        try m.setName(id, "");
+        try m.setName(id, if (m.nameTaken(c, name)) m.freshOrSame(&buf, c, unnumbered(name), "Copy") else name);
+    }
+
+    fn nameUid(m: *const Model, id: ObjectId) []const u8 {
+        return m.logic.names.get(id) orelse "";
+    }
+
+    fn unnumbered(name: []const u8) []const u8 {
+        const s = std.mem.trimEnd(u8, name, "0123456789 ");
+        return if (s.len > 0) s else name;
+    }
+
+    /// Moves object, group or panel tile `id` `by`, as seen in its space.
+    fn shiftObject(m: *Model, id: ObjectId, by: geom.Point) Error!void {
+        const d = m.moveFor(id, by);
+        if (m.group(id) != null) return m.moveGroup(id, d.x, d.y);
+        if (m.panelTileOf(id)) |at| {
+            const pt = m.panels.items[at.panel].content.tiles.items[at.index];
+            return m.movePanelTile(id, .{ .x = pt.at.x + d.x, .y = pt.at.y + d.y });
+        }
+        if (m.locate(id)) |loc| switch (loc) {
+            .panel => |pi| return m.shiftPanel(pi, d),
+            .art => |l| {
+                const at = &m.panels.items[l.panel].content.art.items[l.index].at;
+                at.* = .{ .x = at.x + d.x, .y = at.y + d.y };
+                return;
+            },
+            .region => {},
+        };
+        const o = m.placeOf(id);
+        try m.setPlace(id, .{ .x = o.x + d.x, .y = o.y + d.y });
+    }
+
+    /// Moves panel `pi`, with the shapes drawn on it and what its outline is
+    /// made from.
+    fn shiftPanel(m: *Model, pi: usize, d: geom.Point) Error!void {
+        const o = m.posOf(m.panels.items[pi]);
+        try m.movePanel(pi, .{ .x = o.x + d.x, .y = o.y + d.y });
+        const p = m.panels.items[pi];
+        if (p.construction == null and p.sketch.obj() != null) p.sketch_at = .{ .x = p.sketch_at.x + d.x, .y = p.sketch_at.y + d.y };
     }
 
     /// The objects `id` stands for: itself; a group's members, nested; a
@@ -7447,17 +7682,18 @@ pub const Model = struct {
         return null;
     }
 
-    /// Takes object or group `id` to space `dest` (a copy with new IDs when
-    /// `copy`, each original and copy noted in `pairs`). Returns its ID
+    /// Takes object, group or panel tile `id` to `to` (a copy with new IDs
+    /// when `copy`, each original and copy noted in `pairs`). Returns its ID
     /// there.
-    fn carry(m: *Model, id: ObjectId, dest: usize, copy: bool, pairs: *std.ArrayList([2]ObjectId)) Error!ObjectId {
+    fn carry(m: *Model, id: ObjectId, to: Goes, copy: bool, pairs: *std.ArrayList([2]ObjectId)) Error!ObjectId {
+        const dest = to.space;
         if (m.findGroup(id)) |at| {
             const g = m.spaces.items[at.space].groups.items[at.index];
             var members: std.ArrayList(Geometry) = .empty;
-            for (g.members.items) |mb| try members.append(m.a(), .by(try m.carry(mb.id(), dest, copy, pairs)));
+            for (g.members.items) |mb| try members.append(m.a(), .by(try m.carry(mb.id(), to, copy, pairs)));
             if (copy) {
                 const nid = m.newId();
-                try m.spaces.items[dest].groups.append(m.a(), .{ .id = nid, .members = members });
+                try m.spaces.items[dest].groups.append(m.a(), .{ .id = nid, .members = members, .own = g.own });
                 try m.nameItem(m.spaces.items[dest].groups.items[m.spaces.items[dest].groups.items.len - 1], m.nameOf(g));
                 return nid;
             }
@@ -7468,15 +7704,69 @@ pub const Model = struct {
             try m.spaces.items[dest].groups.appendObject(m.a(), moved);
             return id;
         }
-        const loc = m.locate(id) orelse return error.NoSuchItem;
+        const face = m.panelIndex(to.face);
+        if (m.panelTileOf(id)) |at| {
+            const pi = face orelse return error.NoRoom;
+            const list = &m.panels.items[at.panel].content.tiles;
+            var pt = list.items[at.index];
+            pt.at = to.place(m, .{ .panel = at.panel }, pt.at);
+            if (copy) pt.tile = m.refFor(Tile, try m.copyTile(id)) else {
+                _ = list.orderedRemove(at.index);
+                if (at.panel != pi) try m.syncSketchPanelInk(at.panel);
+            }
+            try m.panels.items[pi].content.tiles.append(m.a(), pt);
+            try m.syncSketchPanelInk(pi);
+            return refId(pt.tile);
+        }
+        const loc = m.locate(id) orelse {
+            const si = m.spaceHolding(id) orelse return error.NoSuchItem;
+            inline for (loose_lists) |f| {
+                const list = &@field(m.spaces.items[si], f);
+                for (list.items, 0..) |x, k| if (x.id == id) {
+                    if (!copy) {
+                        try @field(m.spaces.items[dest], f).appendObject(m.a(), list.takeObject(k));
+                        return id;
+                    }
+                    var c = x.*;
+                    c.id = m.newId();
+                    try m.setPlace(c.id, m.placeOf(id));
+                    try m.setName(c.id, m.nameUid(id));
+                    try @field(m.spaces.items[dest], f).append(m.a(), c);
+                    try pairs.append(m.a(), .{ id, c.id });
+                    return c.id;
+                };
+            }
+            unreachable;
+        };
         switch (loc) {
-            // Line art is content: it goes only with its panel, never
-            // loose onto a workspace.
-            .art => return error.NoRoom,
+            // Line art is content: it goes only on a panel, never loose onto
+            // a workspace.
+            .art => |l| {
+                const pi = face orelse return error.NoRoom;
+                const list = &m.panels.items[l.panel].content.art;
+                const at = to.place(m, .{ .panel = l.panel }, list.items[l.index].at);
+                if (!copy) {
+                    const item = list.takeObject(l.index);
+                    item.at = at;
+                    try m.panels.items[pi].content.art.appendObject(m.a(), item);
+                    return id;
+                }
+                // (Made from a sketch or a tile, the copy is its own.)
+                var c = try m.copyArt(list.items[l.index].*);
+                if (c.sketch_ink) c.figure = .{};
+                c.sketch_ink = false;
+                c.tile = .{};
+                c.at = at;
+                try m.panels.items[pi].content.art.append(m.a(), c);
+                try pairs.append(m.a(), .{ id, c.id });
+                return c.id;
+            },
             .region => |l| {
+                const at = to.place(m, l.parent, m.posOf(m.regionsIn(l.parent)[l.index]));
                 const src = m.regionList(l.parent);
                 const item = if (copy) try space_list_.newObjectData(TileRegion, m.a(), try m.copyRegion(src.items[l.index].*)) else src.takeObject(l.index);
-                try m.spaces.items[dest].regions.appendObject(m.a(), item);
+                try m.regionList(to.parent(m)).appendObject(m.a(), item);
+                try m.setPlace(item.id, at);
                 try pairs.append(m.a(), .{ id, item.id });
                 return item.id;
             },
@@ -7489,11 +7779,42 @@ pub const Model = struct {
                 try pairs.append(m.a(), .{ orig.id, got.id });
                 for (orig.content.regions.items, got.content.regions.items) |o, n| try pairs.append(m.a(), .{ o.id, n.id });
                 for (orig.content.art.items, got.content.art.items) |o, n| try pairs.append(m.a(), .{ o.id, n.id });
+                // The shapes drawn on it go with it.
+                for (0..m.panels.items.len) |k| {
+                    const q = m.panels.items[k];
+                    if (refId(q.holder) != orig.id or k == target) continue;
+                    const n = try m.carry(q.id, .{ .space = dest }, copy, pairs);
+                    m.panels.items[m.panelIndex(n).?].holder = m.refFor(Face, got.id);
+                }
+                // A shape is drawn on what is under it.
+                if (to.seen and !orig.part.on) m.panels.items[target].holder = m.refFor(Face, to.face);
                 // Layers belong to their space: it lands on dest's base
                 // layer (`syncLogic` moves it there).
-                return m.panels.items[target].id;
+                return got.id;
             },
         }
+    }
+
+    /// A copy of line art, with a new ID.
+    fn copyArt(m: *Model, pa: PanelArt) Error!PanelArt {
+        var c = pa;
+        c.id = m.newId();
+        c.shapes = try art_.dupeShapes(m.a(), pa.shapes, .{ .x = 0, .y = 0 });
+        c.prim = try art_.dupePrimitive(m.a(), pa.prim);
+        return c;
+    }
+
+    /// A copy of tile `id` with its text, a designator of its own.
+    fn copyTile(m: *Model, id: TileId) Error!TileId {
+        const t = m.tileConst(id);
+        var buf: [48]u8 = undefined;
+        var pb: [48]u8 = undefined;
+        var c = t.*;
+        c.designator = m.freeDesignator(designatorPrefix(&pb, t.designator), &buf);
+        c.made = null;
+        c.params = .empty;
+        try c.params.appendSlice(m.a(), t.params.items);
+        return m.addTile(c);
     }
 
     fn memberParent(mb: Member) Parent {
@@ -7556,10 +7877,13 @@ pub const Model = struct {
         const p = m.panels.items[pi].*;
         var c = p;
         c.id = m.newId();
-        // Its name (and place) come with its core ID: `giveIds` gives
-        // the copy its own and copies them over.
+        try m.setPlace(c.id, m.posOf(p));
+        try m.setName(c.id, m.nameOf(p));
         c.content.regions = .empty;
         c.content.art = .empty;
+        c.content.tables = .empty;
+        c.content.tiles = .empty;
+        c.content.grids = .empty;
         for (p.content.regions.items) |r| try c.content.regions.append(m.a(), try m.copyRegion(r.*));
         // Its flows, among the copies: the copies of a flow's tracks on
         // the panel run through the flow of the first of them, in order.
@@ -7583,11 +7907,45 @@ pub const Model = struct {
             }
         }
         for (p.content.art.items) |pa| {
-            var ca = pa.*;
-            ca.id = m.newId();
-            ca.shapes = try art_.dupeShapes(m.a(), pa.shapes, .{ .x = 0, .y = 0 });
-            ca.prim = try art_.dupePrimitive(m.a(), pa.prim);
-            try c.content.art.append(m.a(), ca);
+            try c.content.art.append(m.a(), try m.copyArt(pa.*));
+        }
+        // Its tiles: more of the same, each with its own drawing.
+        for (p.content.tiles.items) |pt| {
+            var ct = pt;
+            ct.tile = m.refFor(Tile, try m.copyTile(refId(pt.tile)));
+            try c.content.tiles.append(m.a(), ct);
+            for (c.content.art.items) |x| if (refId(x.tile) == refId(pt.tile)) {
+                x.tile = ct.tile;
+            };
+        }
+        for (p.content.tables.items) |t| {
+            var ct = t.*;
+            ct.id = m.newId();
+            try m.setPlace(ct.id, m.posOf(t));
+            try m.setName(ct.id, m.nameOf(t));
+            try c.content.tables.append(m.a(), ct);
+        }
+        for (p.content.grids.items) |g| {
+            var cg = g.*;
+            cg.id = m.newId();
+            try m.setName(cg.id, m.nameOf(g));
+            cg.stamps = .empty;
+            for (g.stamps.items) |st| {
+                var cs = st.*;
+                cs.id = m.newId();
+                try cg.stamps.append(m.a(), cs);
+            }
+            cg.instances = .empty;
+            for (g.instances.items) |x| {
+                var ci = x.*;
+                ci.tile = m.refFor(Tile, try m.copyTile(refId(x.tile)));
+                for (g.stamps.items, cg.stamps.items) |o, n| if (refId(x.stamp) == o.id) {
+                    ci.stamp = space_list_.refTo(Stamp, n);
+                };
+                try cg.instances.append(m.a(), ci);
+            }
+            if (g.construction) |sk| cg.construction = try sk.clone(m.a());
+            try c.content.grids.append(m.a(), cg);
         }
         if (p.edge) |e| {
             var ce = e;
@@ -14715,13 +15073,62 @@ pub const Model = struct {
         };
     }
 
+    /// The fills of sketch `index`'s drawings whose whole boundary was
+    /// copied, as `copied` says, on the copies too.
+    fn fillAlso(m: *Model, index: usize, copied: *const sketch_.composite.Remap) Error!void {
+        const it = m.sketches.items[index];
+        const drafting = it.accepted != null;
+        const At = struct {
+            fn of(r: *const sketch_.composite.Remap, g: u32) ?u32 {
+                for (r.pairs.items) |p| if (p.from == g) return p.to;
+                return null;
+            }
+        };
+        for (m.figures.items) |f| if (refId(f.sketch) == it.id) {
+            const marks: figure_.Marks = if (drafting) (f.pending orelse .{ .inks = f.inks, .fills = f.fills }) else .{ .inks = f.inks, .fills = f.fills };
+            var fills: std.ArrayList(figure_.Fill) = .empty;
+            try fills.appendSlice(m.a(), marks.fills);
+            fill: for (marks.fills) |fl| {
+                if (fl.cell != null or fl.geoms.len + fl.pieces.len == 0) continue;
+                var copy = fl;
+                const gs = try m.a().dupe(u32, fl.geoms);
+                for (gs) |*g| g.* = At.of(copied, g.*) orelse continue :fill;
+                const ps = try m.a().dupe(figure_.Piece, fl.pieces);
+                for (ps) |*p| {
+                    p.geom = At.of(copied, p.geom) orelse continue :fill;
+                    if (p.from) |*x| x.geom = At.of(copied, x.geom) orelse continue :fill;
+                    if (p.to) |*x| x.geom = At.of(copied, x.geom) orelse continue :fill;
+                }
+                std.mem.sort(u32, gs, {}, std.sort.asc(u32));
+                copy.geoms = gs;
+                copy.pieces = ps;
+                try fills.append(m.a(), copy);
+            }
+            if (fills.items.len == marks.fills.len) continue;
+            if (drafting) f.pending = .{ .inks = marks.inks, .fills = fills.items } else f.fills = fills.items;
+        };
+    }
+
     /// What sketch `index`'s drawings mark follows changes `cuts` to its
     /// curves, made already: both parts of a curve cut in two have its
     /// strokes, and a fill's boundary goes on round what was changed.
     fn followCuts(m: *Model, index: usize, cuts: []const SketchCut) Error!void {
         const it = m.sketches.items[index];
         const drafting = it.accepted != null;
+        var copied: sketch_.composite.Remap = .{};
+        for (cuts) |c| if (c == .copied) {
+            try copied.pairs.append(m.a(), .{ .from = c.copied.from, .to = c.copied.to });
+            try m.inkAlso(index, c.copied.from, c.copied.to);
+        };
+        if (copied.pairs.items.len > 0) try m.fillAlso(index, &copied);
         for (cuts) |c| {
+            if (c == .copied) continue;
+            if (c == .replaced) {
+                var remap: sketch_.composite.Remap = .{};
+                try remap.pairs.append(m.a(), .{ .from = c.replaced.from, .to = c.replaced.to });
+                try m.followRemap(index, &remap);
+                continue;
+            }
             if (c == .cut) if (c.cut.second) |g2| try m.inkAlso(index, c.cut.g, g2);
             for (m.figures.items) |f| if (refId(f.sketch) == it.id) {
                 const marks: figure_.Marks = if (drafting) (f.pending orelse .{ .inks = f.inks, .fills = f.fills }) else .{ .inks = f.inks, .fills = f.fills };
@@ -14919,7 +15326,7 @@ pub const Model = struct {
                 m.revision += 1;
                 return 0;
             },
-            .trim, .extend, .split, .fillet => {
+            .trim, .extend, .split, .fillet, .explode, .remove_object, .paste => {
                 var cuts: std.ArrayList(SketchCut) = .empty;
                 const out = try applySketchStep(sk, al, gpa, edit, &cuts);
                 try m.followCuts(index, cuts.items);
@@ -14959,6 +15366,8 @@ pub const Model = struct {
         });
         defer held.drop(sk);
         const out = try sketchStep(sk, al, gpa, edit, cuts);
+        if (cuts) |l| for (sk.replaced.items) |x| try l.append(al, .{ .replaced = x });
+        sk.replaced.clearRetainingCapacity();
         try held.end(sk, al, gpa);
         return out;
     }
@@ -15196,6 +15605,24 @@ pub const Model = struct {
             .guide => |e| out = sketch_.guide.add(sk, al, e.c, e.to, e.spec) catch |err| return compositeError(err),
             .unlink => |g| if (!(sketch_.guide.unlink(sk, al, g) catch |err| return compositeError(err))) return error.WrongKind,
             .param_apply => |e| sketch_.library.apply(sk, al, gpa, e.object, e.param, e.value) catch |err| return libraryError(err),
+            .group => |gs| {
+                const obj = sketch_.composite.groupElements(sk, al, gs) catch |err| return compositeError(err);
+                var all: std.ArrayList(u32) = .empty;
+                defer all.deinit(gpa);
+                sk.groups.internalGeometry(gpa, obj, &all) catch |err| return compositeError(err);
+                out = all.items[0];
+            },
+            .paste => |e| {
+                if (e.clip.len != 1) return error.NoSuchItem;
+                var arena: std.heap.ArenaAllocator = .init(gpa);
+                defer arena.deinit();
+                const made = sketch_.clips.paste(sk, al, arena.allocator(), &e.clip[0], e.at, e.turn, e.own) catch |err| return switch (err) {
+                    error.NothingToCopy => error.NoSuchItem,
+                    else => |x| compositeError(x),
+                };
+                if (e.own) if (cuts) |l| for (made.pairs) |p| try l.append(al, .{ .copied = .{ .from = p.was, .to = p.g } });
+                out = made.first;
+            },
             .explode => |id| sketch_.library.explode(sk, al, id) catch |err| return libraryError(err),
             .object_transform => |e| sketch_.library.setTransform(sk, al, gpa, e.object, e.xf) catch |err| return libraryError(err),
             .object_pivot => |e| sketch_.library.setPivot(sk, e.object, e.point) catch |err| return libraryError(err),
@@ -20105,6 +20532,16 @@ pub const Model = struct {
     pub fn makeTileFromGroup(m: *Model, group_id: ObjectId, name: []const u8) Error!TileId {
         if (m.group(group_id) == null) return error.NoSuchItem;
         if (name.len == 0) return error.BadValue;
+        // Groups in it are dissolved: how they are turned goes into their
+        // members. How it is turned itself, and the groups it is in, the
+        // tile takes on.
+        while (for (m.group(group_id).?.members.items) |mb| {
+            if (m.group(mb.id()) != null) break mb.id();
+        } else null) |in| try m.ungroup(in);
+        const whole = blk: {
+            const t = m.turnable(group_id).?;
+            break :blk t.own.map(t.base, t.middle).then(m.groupsMap(group_id, .none));
+        };
         const al = m.a();
         var scratch: std.heap.ArenaAllocator = .init(m.arena.child_allocator);
         defer scratch.deinit();
@@ -20173,9 +20610,45 @@ pub const Model = struct {
         std.mem.sort(usize, arts.items, {}, std.sort.desc(usize));
         for (arts.items) |ai| m.removeArt(pi, ai);
         try m.panels.items[pi].content.tiles.append(al, .{ .tile = m.refFor(Tile, id), .at = centre });
+        if (!std.meta.eql(whole, geom.Affine.identity)) m.takeIn(id, whole);
         try m.syncSketchPanelInk(pi);
         m.revision += 1;
         return id;
+    }
+
+    /// Whether `makeTileFromGroup` can make group `id` a tile.
+    pub fn canBeTile(m: *const Model, id: ObjectId) bool {
+        var face: ObjectId = .none;
+        return m.tileCanHold(id, true, &face) and face != .none;
+    }
+
+    /// Whether a tile can hold what is in group `id` (`plain`: no group in
+    /// the outermost, down to it, is turned), all on one panel, `face`.
+    fn tileCanHold(m: *const Model, id: ObjectId, plain: bool, face: *ObjectId) bool {
+        const g = m.group(id) orelse return false;
+        for (g.members.items) |mb| {
+            if (m.group(mb.id())) |in| {
+                if (!m.tileCanHold(in.id, plain and in.own.plain(), face)) return false;
+                continue;
+            }
+            const pi = switch (m.locate(mb.id()) orelse return false) {
+                .panel => return false,
+                .art => |l| blk: {
+                    if (m.panels.items[l.panel].content.art.items[l.index].sketch_ink) return false;
+                    break :blk l.panel;
+                },
+                .region => |l| blk: {
+                    const pi = l.parent.panelIndex() orelse return false;
+                    const r = m.regionsIn(l.parent)[l.index];
+                    if (!plain or plainTrackBox(r.*, m.posOf(r)) == null) return false;
+                    if (m.trackFlow(l.parent, l.index)) |f| if (f.trackCount() > 1) return false;
+                    break :blk pi;
+                },
+            };
+            if (face.* != .none and face.* != m.panels.items[pi].id) return false;
+            face.* = m.panels.items[pi].id;
+        }
+        return g.members.items.len > 0;
     }
 
     /// Tracks `takes` of `parent` as a prototype's tracks, their face
@@ -20199,6 +20672,7 @@ pub const Model = struct {
                 .place = .{ .inset = .{ .left = measure.mm(b.x0 - area.x0), .right = measure.mm(area.x1 - b.x1), .bottom = measure.mm(b.y0 - area.y0), .top = measure.mm(area.y1 - b.y1) } },
                 .style = r.style,
                 .alignment = r.alignment,
+                .line = r.u,
             });
             // Its track: set once the prototype is made.
             var fl: TileFlow = .{};
@@ -20248,8 +20722,9 @@ pub const Model = struct {
             const b = tt.place.inset.inset(face);
             if (!(b.width() > 0 and b.height() > 0)) continue;
             const o = TileRegion.oriented(.row);
-            const ri = try m.addRegion(parent, tt.name, .{ .length = measure.mm(b.height()), .depth = measure.mm(b.height()), .u = measure.mm(b.height()), .direction = o.direction, .rotation = o.rotation, .stack = o.stack, .style = tt.style, .alignment = tt.alignment }, .{ .x = b.x0, .y = b.y1 });
-            m.regionsIn(parent)[ri].setWU(b.width() / b.height());
+            const line = if (tt.line) |l| measure.mmOf(l) else b.height();
+            const ri = try m.addRegion(parent, tt.name, .{ .length = measure.mm(line), .depth = measure.mm(b.height()), .u = measure.mm(line), .direction = o.direction, .rotation = o.rotation, .stack = o.stack, .style = tt.style, .alignment = tt.alignment }, .{ .x = b.x0, .y = b.y1 });
+            m.regionsIn(parent)[ri].setWU(b.width() / line);
             for (items) |it| try m.place(parent, ri, null, it);
             try members.append(sa, m.regionsIn(parent)[ri].id);
         }
@@ -21099,6 +21574,70 @@ test "frames are spaces: moving keeps coordinates and IDs, and arrives as one gr
     try std.testing.expectError(error.NoSuchItem, m.moveToSpace(&.{ pid, copy_id }, 0));
     try m.ungroup(g);
     try std.testing.expectEqual(null, m.group(g));
+}
+
+test "pasted: copies keep the constraints among them, a group's are of one tile, cut moves" {
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const c = try m.addPanel("Panel", 200, 200);
+    const d = try m.addPanel("Other", 100, 100);
+    try m.setPlace(m.panels.items[d].id, .{ .x = 300, .y = 0 });
+    const here = m.panels.items[c].id;
+    const there = m.panels.items[d].id;
+    const artOf = struct {
+        fn f(mm: *const Model, id: ObjectId) *PanelArt {
+            const l = mm.locate(id).?.art;
+            return mm.panels.items[l.panel].content.art.items[l.index];
+        }
+    }.f;
+    var ids: [3]ObjectId = undefined;
+    for (&ids, 0..) |*id, i| {
+        const li = try testDot(&m, c, "L", .{ .x = @floatFromInt(i * 10), .y = 0 });
+        id.* = m.panels.items[c].content.art.items[li].id;
+    }
+    _ = try m.addConstraint(.{ .a = .{ .object = .by(ids[1]), .feature = .origin_x }, .b = .{ .object = .by(ids[0]), .feature = .origin_x }, .value = 10 });
+    _ = try m.addConstraint(.{ .a = .{ .object = .by(ids[0]), .feature = .origin_x }, .b = .{ .feature = .origin_x } });
+    _ = try m.addConstraint(.{ .a = .{ .object = .by(ids[2]), .feature = .origin_x }, .b = .{ .object = .by(ids[1]), .feature = .origin_x }, .value = 10 });
+    // Two of them, onto the other panel: the constraint between them only.
+    const one = try m.pasteObjects(ids[0..2], 0, there, .{ .x = 320, .y = 5 }, false);
+    try std.testing.expectEqual(2, one.ids.len);
+    try std.testing.expectEqual(4, m.constraints.items.len);
+    try std.testing.expectEqual(d, m.locate(one.ids[1]).?.art.panel);
+    try std.testing.expectEqual(30, artOf(&m, one.ids[1]).at.x);
+    try std.testing.expectEqual(5, artOf(&m, one.ids[1]).at.y);
+    // Line art goes on a panel.
+    try std.testing.expectError(error.NoRoom, m.pasteObjects(ids[0..1], 0, .none, .{ .x = 0, .y = 0 }, false));
+    // A group: a tile, and another of it; exploded, the copy has its own.
+    const g = try m.makeGroup(ids[0..2], "Pair");
+    const n = m.panels.items[c].content.tiles.items.len;
+    const two = try m.pasteObjects(&.{g}, 0, here, .{ .x = 0, .y = 50 }, false);
+    try std.testing.expectEqual(1, two.linked);
+    try std.testing.expectEqual(n + 2, m.panels.items[c].content.tiles.items.len);
+    const tiles = m.panels.items[c].content.tiles.items;
+    try std.testing.expectEqual(refId(tiles[1].tile), two.ids[0]);
+    try std.testing.expectEqual(tiles[0].at.y + 50, tiles[1].at.y);
+    try std.testing.expectEqual(m.tileConst(refId(tiles[0].tile)).protoId(), m.tileConst(two.ids[0]).protoId());
+    const own = try m.explodePanelTile(two.ids[0]);
+    try std.testing.expectEqual(2, m.group(own).?.members.items.len);
+    try std.testing.expectEqual(1, m.panels.items[c].content.tiles.items.len);
+    // Cut: the same objects, elsewhere, their group with them.
+    const moved = try m.pasteObjects(&.{own}, 0, there, .{ .x = 300, .y = 0 }, true);
+    try std.testing.expectEqual(own, moved.ids[0]);
+    try std.testing.expectEqual(d, m.locate(m.group(own).?.members.items[0].id()).?.art.panel);
+    // A panel, with the shape drawn on it, and its tile.
+    const hole = try m.addShape(0, here, .circle, .{ .x0 = 20, .y0 = 20, .x1 = 40, .y1 = 40 }, 0);
+    _ = hole;
+    const panels = m.panels.items.len;
+    const three = try m.pasteObjects(&.{here}, 0, .none, .{ .x = 0, .y = 300 }, false);
+    try std.testing.expectEqual(panels + 2, m.panels.items.len);
+    const np = m.panels.items[m.panelIndex(three.ids[0]).?];
+    try std.testing.expectEqual(300, m.posOf(np).y);
+    try std.testing.expectEqual(1, np.content.tiles.items.len);
+    try std.testing.expect(refId(np.content.tiles.items[0].tile) != refId(m.panels.items[c].content.tiles.items[0].tile));
+    const shape = m.panels.items[m.panels.items.len - 1];
+    try std.testing.expectEqual(three.ids[0], refId(shape.holder));
+    try std.testing.expectApproxEqAbs(320, m.posOf(shape).y, 1e-9);
 }
 
 test "groups made in place nest, survive other objects going, move as one, and ungroup into their parent" {

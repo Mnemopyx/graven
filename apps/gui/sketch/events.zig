@@ -141,7 +141,7 @@ pub fn wants(e: *const dvui.Event) bool {
 /// The key of what is being drawn that `e` is, if there is something for it.
 fn adjusts(e: *const dvui.Event) ?keymap.Invocation {
     const inv = keymap.match1(e, kmode("drawing")) orelse return null;
-    const drawing = sketch_run.clicks().len > 0 or (inv.action == kact("drawing.adjust.count") and sketch_run.counted() != null);
+    const drawing = sketch_run.clicks().len > 0 or (inv.action == kact("drawing.adjust.turn") and sketch_run.turns()) or (inv.action == kact("drawing.adjust.count") and sketch_run.counted() != null);
     return if (drawing) inv else null;
 }
 
@@ -159,6 +159,7 @@ fn onKey(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, it: SkI
             sketch_draw.sk_summary = true;
         },
         kact("sketch.select-all") => sketch_select.skSelectAll(),
+        kact("edit.cut"), kact("edit.copy"), kact("edit.paste"), kact("edit.duplicate"), kact("edit.group"), kact("edit.explode") => used = app.runAction(inv),
         kact("sketch.delete") => sketch_select.skDeleteSelection(),
         kact("sketch.constraint.coincident") => sketch_constrain.skConstrain(.coincident, area),
         kact("sketch.constraint.horizontal") => sketch_constrain.skConstrain(.horizontal, area),

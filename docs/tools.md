@@ -74,6 +74,7 @@ A constraint an answer suggests is shown by the pointer and made only when it is
 | `lie = .turned` | `m.lie` | level (H) or upright (V); parallel (P) or square (N) to a line |
 | `lie = .any` | `m.lie` | those, and tangent (T) to a circle or an arc |
 | `like` | `m.like` | equal (E): a line's length, a circle's radius |
+| `meets` | `m.joinAll` | joined (C), every place where what is made meets what was there or itself: Paste, Mirror, Radial |
 
 `make` calls these whether or not anything was accepted: they do nothing unless the answer says so (`Answer.kept`). Accepting a point or a crossing leaves nothing of the place open, so it is the answer at once, with no click after (`tools.settles`, `sketch_run.accept`; Mnemopyx, 2026-12-25: a circle's centre accepted and moved away from was lost); accepted on a curve, the place keeps to the curve wherever the pointer goes, and a click says where along it. Something dragged is still let go by hand. The kit keeps what is accepted of the answer being placed (`Session.taken`): with what it is on, until it is on something else; a way to lie and a size, wherever the pointer goes, until the place is given. How a line nearly lies is worked out in `relate.zig` (`hints`), of the curves where it starts and the one the pointer touched last, and `relate.place` puts the answer where the relation accepted has it. What a question asks for by its kind (a curve's end) is not offered but held. The GUI draws the marks (`sigils.drawOffers`) and gives the constraint keys and ribbon buttons to the offer first (`skConstrain`); its settings (`sketch_place.SkAuto`: off, offered, applied) decide what is offered at all. A test over every tool checks that what a question offers is what accepting makes.
 
@@ -128,6 +129,8 @@ Every tool of the canvas (`lib/tools/canvas`), since 2026-12-23: shapes, arrays,
 **Tools of a 3D view** (2026-12-26): a question of kind `.face` is answered by a click on a face there: `Answer.on.face`, what the face is of and the plane touching it. Reference plane (`plane.zig`) and Project plane onto surface (`project.zig`) are the first. `apps/gui/view3d/face_tool.zig` finds the face under the pointer and gives the answer, for every such tool; what is drawn before the click is the plane or the sketch there, not a trial of the document, as that would build the 3D view again for every move. A click answers; a drag turns the view.
 
 **A sheet's grid** (`lib/tools/sheet`, 2026-12-26): cells chosen by a drag, or pointed at while a formula is typed; the fill handle; the block moved by its edge; a column or row sized. The sheet is not changed, nor copied, before the press is let go: what is under way is an outline or a width drawn over it, in every view of it, and then one block of edits, one undo step (before, a column being sized changed the document on every move of the pointer). Escape and undo let go of what is held.
+
+**Pasting on a canvas** (`canvas/paste.zig`, 2026-12-31): one place asked for, made there from the start (`Tool.pastes`); what is placed is `Conditions.chosen`, the clipboard's (`apps/gui/clipboard.zig`), not the selection.
 
 **Panel editing** (`canvas/stamp.zig`, 2026-12-26): a tile put at a point of a panel's grid, or across the points of a drag, is one canvas tool, in use as long as the mode is; the tile is shown laid out as it will be.
 

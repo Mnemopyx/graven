@@ -8,6 +8,7 @@
 //! command search finds what is on it. A new verb of a thing is a line
 //! here: no button in Properties, no menu of its own.
 
+const clipboard = @import("clipboard.zig");
 const std = @import("std");
 const layout = @import("graven_layout");
 const app = @import("main.zig");
@@ -305,8 +306,9 @@ fn sketching(l: *List) void {
     if (app.skSelectedObject(it)) |o| {
         const g = s.groups.get(o) catch return;
         l.when(g.kind == .offset, "object.other-side");
-        if (g.kind == .library or g.kind == .offset or g.kind == .symmetry) l.add("object.explode");
     }
+    l.when(clipboard.canGroup(), "edit.group");
+    l.when(clipboard.canExplode(), "edit.explode");
 }
 
 /// What the ribbon's Actions key offers, and on what.

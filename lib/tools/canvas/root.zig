@@ -55,6 +55,7 @@ pub const all = [_]*const Tool{
     &@import("transform.zig").tool,
     &@import("area.zig").tool,
     &@import("plane.zig").tool,
+    &@import("paste.zig").tool,
     &project,
     &stamp,
     &drag,

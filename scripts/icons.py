@@ -1270,6 +1270,43 @@ def app_help():
     return polygon(left, "paper") + polygon(right, "paper") + width([("ink", q)], 1.35) + dot(12, 16.4, 1.0)
 
 
+def edit_cut():
+    """Cut: scissors, open."""
+    return (line(6.2, 2, 15.2, 13.6) + line(17.8, 2, 8.8, 13.6)
+            + circle(7, 16, 2.9, "base") + circle(17, 16, 2.9, "base"))
+
+
+def edit_copy():
+    """Copy: a page and the one it is of."""
+    return rect(8.5, 2, 12, 12.5, "neutral", 1.4) + rect(3.5, 6.5, 12, 12.5, "paper", 1.4) + line(6.5, 11, 12.5, 11) + line(6.5, 14.5, 12.5, 14.5)
+
+
+def edit_paste():
+    """Paste: a page off the clipboard."""
+    return (rect(3, 3.5, 14.5, 15.5, "neutral", 1.4) + rect(7, 1.8, 6.5, 3.6, "base", 1.0)
+            + rect(10, 8.5, 11.5, 11, "paper", 1.0) + line(12.8, 12.2, 18.7, 12.2) + line(12.8, 15.8, 18.7, 15.8))
+
+
+def edit_duplicate():
+    """Duplicate: a shape there already, and its copy put beside it."""
+    return existing(rect(2.5, 2, 11, 9.5, "neutral", 0.8)) + rect(10, 9, 11.5, 9.5, "focus", 0.8)
+
+
+def edit_group():
+    """Group: two shapes held in one frame."""
+    return corners(2, 1.5, 22, 19, 4) + rect(5.5, 5, 7.5, 6, "subject", 0.6) + circle(15.2, 12.6, 3.4, "focus")
+
+
+def edit_explode():
+    """Explode: a shape's parts, come away from it."""
+    out = []
+    for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+        x, y = 12 + sx * 3.4, 10.5 + sy * 3.2
+        out += width(polyline([(x + sx * 5.2, y + sy * 0.4), (x + sx * 5.2, y + sy * 5.0), (x + sx * 0.4, y + sy * 5.0)]), 1.5)
+        out += line(12 + sx * 1.6, 10.5 + sy * 1.5, 12 + sx * 5.0, 10.5 + sy * 4.7)
+    return out
+
+
 def view_zoom_selection():
     """Zoom to selection: the chosen thing filling the view's frame."""
     return [("fill", [(3, 2), (21, 2), (21, 17), (3, 17)], "base")] + corners(3, 2, 21, 17, 4) + rect(5.5, 4.5, 13, 10, "focus", 0.8)
@@ -1490,6 +1527,12 @@ ICONS = {
     "app-undo": app_undo(),
     "app-redo": app_redo(),
     "app-help": app_help(),
+    "edit-cut": edit_cut(),
+    "edit-copy": edit_copy(),
+    "edit-paste": edit_paste(),
+    "edit-duplicate": edit_duplicate(),
+    "edit-group": edit_group(),
+    "edit-explode": edit_explode(),
     "view-zoom-selection": view_zoom_selection(),
     "view-depth": view_depth(),
     "view-split": view_split(),

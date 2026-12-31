@@ -9,6 +9,7 @@
 //! This first slice follows one workflow: open the PC keyboard sample, look
 //! around it, select tiles, edit their legends, and try other fonts.
 
+const clipboard = @import("clipboard.zig");
 const std = @import("std");
 const builtin = @import("builtin");
 const platform = @import("graven_platform");
@@ -286,7 +287,7 @@ pub const State = struct {
 
 /// The canvas's tools: picking and dragging things, or one of the kit's
 /// (`lib/tools/canvas`) by its name there.
-pub const Tool = enum { select, construction, add_tracks, add_art, select_area, constrain, join, insert_figure, add_array, transform, hole, reference_plane, project_plane, extension };
+pub const Tool = enum { select, construction, add_tracks, add_art, select_area, constrain, join, insert_figure, add_array, transform, hole, reference_plane, project_plane, paste, extension };
 
 /// The array tool's choices (its drop): the cell counts across and down.
 /// Apply arms the tool; a drag then lays the array's cells over the area
@@ -1903,6 +1904,7 @@ fn deinit(_: *dvui.Window) void {
     signals.forget();
     forgetInkAreas();
     sketch_run.deinit();
+    clipboard.deinit();
     canvas_run.deinit();
     sheet_view.run.deinit();
     sheet_view.entry.end();
@@ -4520,6 +4522,7 @@ pub fn runAction(inv: keymap.Invocation) bool {
     // A sheet's actions (from a menu or a button), on the sheet shown.
     if (std.mem.startsWith(u8, keymap.R.actionName(inv.action), "sheet.") and activeKind() == .sheet)
         return sheet_view.view.runSheet(inv);
+    if (clipboard.run(inv.action)) |done| return done;
     switch (inv.action) {
         kact("sketch.select-all") => {
             if (doc.sketch_edit == null) return false;
@@ -10443,6 +10446,12 @@ const handlers_shell = [_]ButtonHandler{
     keyHandler("file.save"),
     keyHandler("edit.undo"),
     keyHandler("edit.redo"),
+    keyHandler("edit.cut"),
+    keyHandler("edit.copy"),
+    keyHandler("edit.paste"),
+    keyHandler("edit.duplicate"),
+    keyHandler("edit.group"),
+    keyHandler("edit.explode"),
     keyHandler("help.guide"),
     keyHandler("view.zoom-selection"),
     keyHandler("view.depth"),
@@ -13219,6 +13228,7 @@ pub fn objectProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
         .library => "Library object",
         .external => "External geometry",
         .symmetry => "Symmetry: linked copies",
+        .linked => "Linked copy of a group",
         .guide => "Symmetry guide",
         .offset => "Offset: linked parallels",
     };
@@ -13227,7 +13237,7 @@ pub fn objectProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
     // as it is, its own constraints acting before it. Not a fillet's or a
     // chamfer's: the edges it joins place it.
     const placed_by_edges = g.kind == .library and (std.mem.eql(u8, g.typeName(), skl.fillet.fillet_type) or std.mem.eql(u8, g.typeName(), skl.fillet.chamfer_type));
-    if (!placed_by_edges and g.kind != .symmetry and g.kind != .offset) if (canvas_transform.transformProps(g.xf, 9740, 0, g.pivot != null)) |xf| {
+    if (!placed_by_edges and g.kind != .symmetry and g.kind != .offset and g.kind != .linked) if (canvas_transform.transformProps(g.xf, 9740, 0, g.pivot != null)) |xf| {
         if (sketch_session.skEdit(.{ .object_transform = .{ .object = obj, .xf = xf } }) == null) tell("A constraint outside the object holds its shape or its turn (a side held level, say): remove it to transform it so. ") else refreshProblems();
     };
     if (g.kind == .library) return libraryProperties(it, obj);
@@ -13235,6 +13245,7 @@ pub fn objectProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
     if (g.kind == .dial) return dialProperties(it, obj);
     if (g.kind == .symmetry) return symmetryProperties(it, obj);
     if (g.kind == .offset) return offsetProperties(it, obj);
+    if (g.kind == .linked) return linkedProperties(it, obj);
     const Field = struct { id: []const u8, label: []const u8, prop: []const u8, min: f64 };
     const fields = [_]Field{
         .{ .id = "object.sides", .label = comptime elements.get("object.sides").label, .prop = "sides", .min = 3 },
@@ -13552,6 +13563,21 @@ fn offsetProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
         const n: u32 = @intFromFloat(@round(v));
         if (n != copies and sketch_session.skEdit(.{ .object_prop = .{ .object = obj, .name = "copies", .value = @floatFromInt(n) } }) != null) reshow(obj, n);
         if (n != copies) return;
+    }
+}
+
+/// A linked copy's properties: where it is and how far it is turned; the
+/// rest is its group's.
+fn linkedProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
+    const l = (skl.linked.ofGroup(it.sketch, obj) orelse return).linked.?;
+    const at = [_]skl.VarId{ l.x, l.y, l.angle };
+    inline for (.{ "x", "y", "angle" }, 0..) |name, k| {
+        const per: f64 = if (k == 2) 180.0 / std.math.pi else 1;
+        const now = it.sketch.vars.items[at[k]] * per;
+        if (canvas_grids.numberProp(asElement("object.place-" ++ name), now, -1e9, 1e9, 9725 + k)) |v| if (@abs(v - now) > 1e-9) {
+            if (sketch_session.skEdit(.{ .object_prop = .{ .object = obj, .name = name, .value = v / per } }) != null) refreshProblems();
+            return;
+        };
     }
 }
 

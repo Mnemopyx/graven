@@ -16,6 +16,7 @@ const tools = @import("graven_tools");
 const app = @import("../main.zig");
 const doc = @import("../doc.zig");
 const writing = @import("../writing.zig");
+const clipboard = @import("../clipboard.zig");
 const following = @import("../following.zig");
 const off_thread = @import("../off_thread.zig");
 const gen_objects = @import("../gen_objects.zig");
@@ -260,7 +261,7 @@ pub fn settle() void {
 }
 
 fn view() kit.Session.View {
-    return .{ .of = truth(), .rev = truth().revision, .conditions = .{ .options = options(), .chosen = doc.selection.items } };
+    return .{ .of = truth(), .rev = truth().revision, .conditions = .{ .options = options(), .chosen = if (doc.state.tool == .paste) clipboard.placingObjects().ids else doc.selection.items } };
 }
 
 fn options() kit.Options {
@@ -295,6 +296,12 @@ fn options() kit.Options {
         .measure = canvas_pointer.constrain_measure,
         .reach = canvas_dims.dimReach(),
     };
+    if (doc.state.tool == .paste) {
+        const p = clipboard.placingObjects();
+        o.taken = p.at;
+        o.cut = p.cut;
+        o.copied = p.serial;
+    }
     switch (doc.state.context) {
         .panel => |pi| if (pi < truth().panels.items.len) {
             o.on = truth().panels.items[pi].id;
@@ -721,8 +728,8 @@ pub fn tick() void {
         app.tell(why);
     }
     // (An extension's is shown from before its first click: Graven does not
-    // know what it makes, to draw it itself.)
-    if (s.run.tool != null and (s.run.n > 0 or doc.state.tool == .extension) and !s.making) {
+    // know what it makes, to draw it itself. So is what is pasted.)
+    if (s.run.tool != null and (s.run.n > 0 or doc.state.tool == .extension or s.run.tool.?.pastes) and !s.making) {
         const v = view();
         const q = s.run.question(&v.conditions.options) orelse return;
         if (!s.run.tool.?.held or strayed)
@@ -799,6 +806,7 @@ fn chooseAfter(c: kit.Choice) void {
             doc.path_selected = id;
             doc.state.status = "";
         },
+        .pasted => |p| clipboard.pasted(p.ids, p.of, p.at),
         .area => |b| {
             canvas_groups.selectArea(b);
             doc.last_click = null;

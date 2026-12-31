@@ -2847,6 +2847,111 @@ test "sketch tools of the kit: accepting what is offered places it, and every to
     };
 }
 
+test "copy and paste in a sketch: elements by themselves, joined by C where they meet; a group's copies follow it; exploded, one is its own" {
+    var r = try Run.start(@src());
+    defer r.stop();
+    try r.key(.m, .none);
+    try r.key(.c, .none);
+    try r.frames(2);
+    try r.run("file.new-drawing");
+    try r.frames(4);
+    const S = struct {
+        fn at(x: f64, y: f64) dvui.Point.Physical {
+            return api.toScreen(.{ .x = x, .y = y }).?;
+        }
+        fn sk() *const @TypeOf(api.model().sketches.items[0].sketch) {
+            return &api.model().sketches.items[0].sketch;
+        }
+        fn n() usize {
+            var k: usize = 0;
+            for (sk().geometry.items) |g| k += @intFromBool(!g.removed);
+            return k;
+        }
+        fn end(g: u32, role: anytype) @TypeOf(sk().point(undefined) catch unreachable) {
+            return sk().point(.{ .geom = g, .role = role }) catch unreachable;
+        }
+        fn move(run: *Run, x: f64, y: f64) !void {
+            _ = try dvui.currentWindow().addEventMouseMotion(.{ .pt = at(x, y) });
+            try run.frames(4);
+        }
+    };
+    const none = S.n();
+    // An L: two lines from the origin's right, not joined by a click there.
+    api.chooseTool("polyline");
+    try r.clickAt(S.at(10, 10));
+    try r.clickAt(S.at(30, 10));
+    try r.clickAt(S.at(30, 20));
+    try r.frames(3);
+    while (api.toolOn()) try r.key(.escape, .none);
+    try r.frames(2);
+    const first: u32 = @intCast(none);
+    try std.testing.expectEqual(none + 2, S.n());
+    const a = S.end(first, .start);
+    const b = S.end(first + 1, .end);
+
+    // Copied by its start, pasted on its own end: joined there with C.
+    try r.run("sketch.select-all");
+    try S.move(&r, 10, 10);
+    try r.key(.c, .lcontrol);
+    try r.key(.v, .lcontrol);
+    try std.testing.expect(api.toolOn());
+    try S.move(&r, 30, 20);
+    const before = S.sk().constraints.items.len;
+    try r.key(.c, .none);
+    try r.frames(4);
+    try std.testing.expect(!api.toolOn());
+    try std.testing.expectEqual(none + 4, S.n());
+    try std.testing.expectEqual(before + 2, S.sk().constraints.items.len);
+    const c = S.end(first + 3, .end);
+    try std.testing.expectApproxEqAbs(b.x + (b.x - a.x), c.x, 1e-6);
+    try std.testing.expectApproxEqAbs(b.y + (b.y - a.y), c.y, 1e-6);
+    try r.run("edit.undo");
+    try std.testing.expectEqual(none + 2, S.n());
+
+    // Grouped, duplicated, turned a quarter with > and clicked down.
+    try r.run("sketch.select-all");
+    try r.key(.g, .lcontrol);
+    try std.testing.expectEqual(@as(@TypeOf(S.sk().groups.list.items[0].kind), .plain), S.sk().groups.list.items[S.sk().groups.list.items.len - 1].kind);
+    try S.move(&r, 10, 10);
+    try r.key(.d, .lcontrol);
+    try S.move(&r, 60, 10);
+    for (0..6) |_| try r.key(.period, .none);
+    try r.frames(3);
+    try r.clickAt(S.at(60, 10));
+    try r.frames(4);
+    try std.testing.expectEqual(none + 4, S.n());
+    const y = for (S.sk().symmetries.items) |*y| {
+        if (!y.removed and y.linked != null) break y;
+    } else return error.NotLinked;
+    const image = for (y.images.items) |im| {
+        if (im.of == first) break im.g;
+    } else return error.NotLinked;
+    const was = S.end(image, .end);
+    try std.testing.expectApproxEqAbs(S.end(image, .start).x, was.x, 1e-6);
+    // Its group's corner dragged: the copy follows.
+    try r.key(.escape, .none);
+    try r.drag(S.at(30, 20), S.at(30, 40));
+    try r.frames(4);
+    try std.testing.expect(@abs(S.end(first + 1, .end).y - b.y) > 5);
+    const tall = S.end(first + 1, .end).y - S.end(first + 1, .start).y;
+    const leg = for (y.images.items) |im| {
+        if (im.of == first + 1) break im.g;
+    } else unreachable;
+    try std.testing.expectApproxEqAbs(tall, @abs(S.end(leg, .end).x - S.end(leg, .start).x), 1e-6);
+    // Exploded: ordinary geometry, where it was.
+    api.selectCurve(image);
+    try r.run("edit.explode");
+    try r.frames(2);
+    try std.testing.expectEqual(none + 4, S.n());
+    for (S.sk().symmetries.items) |q| try std.testing.expect(q.removed or q.linked == null);
+    // Cut: gone in one step.
+    try r.run("sketch.select-all");
+    try r.run("edit.cut");
+    try std.testing.expectEqual(none, S.n());
+    try r.run("edit.undo");
+    try std.testing.expectEqual(none + 4, S.n());
+}
+
 test "a guide for symmetric drawing: an 80 mm fan grill drawn in it, turned, unlinked, given other sections, deleted" {
     var r = try Run.start(@src());
     defer r.stop();
@@ -4737,4 +4842,91 @@ test "zoom to where f64 ends: the same at any place, on curves and edges, near t
     const a = api.toScreen(.{ .x = at.x + far + 20, .y = 0 }).?;
     const b = api.toScreen(.{ .x = at.x + far + 21, .y = 0 }).?;
     try std.testing.expectApproxEqAbs(20, b.x - a.x, 1e-3);
+}
+
+test "copy and paste on a canvas: shapes by themselves, a group and its copy two of one tile, exploded its own; cut goes when pasted" {
+    var r = try Run.start(@src());
+    defer r.stop();
+    try r.key(.m, .none);
+    try r.key(.c, .none);
+    try r.frames(3);
+    const S = struct {
+        fn at(x: f64, y: f64) dvui.Point.Physical {
+            return api.toScreen(.{ .x = x, .y = y }).?;
+        }
+        fn move(run: *Run, x: f64, y: f64) !void {
+            _ = try dvui.currentWindow().addEventMouseMotion(.{ .pt = at(x, y) });
+            try run.frames(4);
+        }
+    };
+    const m = api.model();
+    const near = std.testing.expectApproxEqAbs;
+    const pi = try api.act(.addShape, .{ 0, .none, .round_rect, .{ .x0 = 0, .y0 = 0, .x1 = 40, .y1 = 30 }, 0 });
+    try api.act(.setPanelPromoted, .{ pi, true });
+    const panel = m.panels.items[pi].id;
+    try r.frames(3);
+    // A panel, copied by its corner and clicked down elsewhere.
+    try r.clickAt(S.at(20, 25));
+    try std.testing.expectEqual(pi, api.context().panel);
+    try S.move(&r, 1, 1);
+    try r.key(.c, .lcontrol);
+    try S.move(&r, 60, 0);
+    try r.key(.v, .lcontrol);
+    try r.frames(3);
+    try r.clickAt(S.at(60, 0));
+    try r.frames(6);
+    try std.testing.expectEqual(2, m.panels.items.len);
+    const other = m.panels.items[1].id;
+    try near(@as(f64, 60), m.placeOf(other).x, 1e-6);
+    try near(@as(f64, 0), m.placeOf(other).y, 1e-6);
+    try std.testing.expectEqual(1, api.context().panel);
+    // Two of a figure on it, grouped.
+    const f = try api.act(.addFigure, .{ @as([]const u8, "Square"), &.{.{ .subpaths = &.{.{ .segments = &.{
+        .{ .line = .{ .{ .x = 0, .y = 0 }, .{ .x = 4, .y = 0 } } },
+        .{ .line = .{ .{ .x = 4, .y = 0 }, .{ .x = 4, .y = 4 } } },
+        .{ .line = .{ .{ .x = 4, .y = 4 }, .{ .x = 0, .y = 4 } } },
+    }, .closed = true }}, .fill = .{ .r = 0, .g = 0, .b = 0 } }}, @as([]const u8, "") });
+    var ids: [2]layout.model.ObjectId = undefined;
+    for (&ids, 0..) |*id, i| {
+        const k = try api.act(.placeFigureOnPanel, .{ pi, f, .{ .x = 5 + 6 * @as(f64, @floatFromInt(i)), .y = 5 }, 4 });
+        id.* = m.panels.items[pi].content.art.items[k].id;
+    }
+    _ = try api.act(.makeGroup, .{ @as([]const layout.model.ObjectId, &ids), @as([]const u8, "Pair") });
+    try r.frames(3);
+    try r.clickAt(S.at(7, 7));
+    try std.testing.expect(api.context() == .group);
+    try S.move(&r, 5, 5);
+    try r.key(.d, .lcontrol);
+    // Off a panel it has nowhere to go; on one, two of one tile.
+    try S.move(&r, 5, 15);
+    try r.frames(3);
+    try r.clickAt(S.at(5, 15));
+    try r.frames(6);
+    const tiles = &m.panels.items[pi].content.tiles;
+    try std.testing.expectEqual(2, tiles.items.len);
+    try near(tiles.items[0].at.y + 10, tiles.items[1].at.y, 1e-6);
+    const copy = api.context().tile;
+    try std.testing.expectEqual(layout.model.refId(tiles.items[1].tile), copy);
+    try std.testing.expectEqual(m.tileConst(layout.model.refId(tiles.items[0].tile)).protoId(), m.tileConst(copy).protoId());
+    // Exploded: a group of its own; the other as it was.
+    try r.run("edit.explode");
+    try r.frames(3);
+    try std.testing.expect(api.context() == .group);
+    try std.testing.expectEqual(1, tiles.items.len);
+    // Cut, it stays until it is pasted: on the other panel, the same group.
+    const g = api.context().group;
+    try S.move(&r, 5, 15);
+    try r.key(.x, .lcontrol);
+    try r.frames(2);
+    try std.testing.expect(m.group(g) != null);
+    try r.key(.v, .lcontrol);
+    try S.move(&r, 70, 10);
+    try r.clickAt(S.at(70, 10));
+    try r.frames(6);
+    try std.testing.expectEqual(g, api.context().group);
+    const l = m.locate(m.group(g).?.members.items[0].id()).?.art;
+    try std.testing.expectEqual(other, m.panels.items[l.panel].id);
+    // One step each to undo.
+    for (0..2) |_| try r.run("edit.undo");
+    try std.testing.expectEqual(2, m.panels.items[m.panelIndex(panel).?].content.tiles.items.len);
 }

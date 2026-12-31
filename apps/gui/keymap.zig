@@ -40,7 +40,7 @@ pub const modes = [_]M{
     // A new part, before it is started with a canvas or a sketch.
     .{ .name = "part-start", .kind = .major, .parent = "global", .allows = &.{ "part-start", "views" } },
     // The canvas, and what nests in it.
-    .{ .name = "canvas", .kind = .major, .parent = "global", .allows = &.{ "canvas.object", "canvas.tile", "canvas.tool", "level", "tool", "ribbon", "views" } },
+    .{ .name = "canvas", .kind = .major, .parent = "global", .allows = &.{ "edit", "canvas.object", "canvas.tile", "canvas.tool", "level", "tool", "ribbon", "views" } },
     // A manufacturing plan's view: its program played back.
     .{ .name = "plan", .kind = .major, .parent = "global", .allows = &.{ "plan", "program", "views" } },
     // Engagement points near the pointer (or one locked onto).
@@ -74,7 +74,7 @@ pub const modes = [_]M{
     // A panel's grid instances being placed.
     .{ .name = "panel-edit", .kind = .major, .lifetime = .until_left, .parent = "global", .allows = &.{"panel-edit"} },
     // A sketch being drawn and constrained, and its summary.
-    .{ .name = "sketch", .kind = .major, .lifetime = .until_left, .parent = "global", .allows = &.{ "sketch.tab", "sketch.cancel", "sketch.finish", "sketch.delete", "sketch.select-all", "sketch.constraint", "sketch.tool", "sketch.ink", "sketch.stroke-tool", "sketch.fill-tool", "sketch.fill", "sketch.caption", "sketch.connect", "sketch.divide", "sketch.end", "sketch.show", "sketch.palette", "sketch.transform", "sketch.magnify", "polygon", "tessellate" } },
+    .{ .name = "sketch", .kind = .major, .lifetime = .until_left, .parent = "global", .allows = &.{ "sketch.tab", "sketch.cancel", "sketch.finish", "sketch.delete", "edit", "sketch.select-all", "sketch.constraint", "sketch.tool", "sketch.ink", "sketch.stroke-tool", "sketch.fill-tool", "sketch.fill", "sketch.caption", "sketch.connect", "sketch.divide", "sketch.end", "sketch.show", "sketch.palette", "sketch.transform", "sketch.magnify", "polygon", "tessellate" } },
     // Something being drawn, in a sketch or on the canvas: its keys come
     // before theirs and the view's, only while there is something for them.
     .{ .name = "drawing", .kind = .sub, .lifetime = .until_left, .parent = "global", .allows = &.{"drawing"} },
@@ -234,6 +234,13 @@ pub const action_defs = [_]A{
     .{ .name = "panes.use-layout", .param = .int },
     .{ .name = "panes.pin", .param = .int },
     .{ .name = "edit.undo", .repeat = true },
+    // What is drawn, chosen (clipboard.zig).
+    .{ .name = "edit.cut" },
+    .{ .name = "edit.copy" },
+    .{ .name = "edit.paste" },
+    .{ .name = "edit.duplicate" },
+    .{ .name = "edit.group" },
+    .{ .name = "edit.explode" },
     .{ .name = "edit.redo", .repeat = true },
 
     // Zoom to fit the context (the selection, else what holds it).
@@ -752,6 +759,12 @@ pub const binds = [_]B{
     .{ .mode = "plan", .chord = "home", .action = "program.to-start" },
     .{ .mode = "plan", .chord = "end", .action = "program.to-end" },
     .{ .mode = "canvas", .chord = "delete", .action = "canvas.object.delete" },
+    .{ .mode = "canvas", .chord = "primary+x", .action = "edit.cut" },
+    .{ .mode = "canvas", .chord = "primary+c", .action = "edit.copy" },
+    .{ .mode = "canvas", .chord = "primary+v", .action = "edit.paste" },
+    .{ .mode = "canvas", .chord = "primary+d", .action = "edit.duplicate" },
+    .{ .mode = "canvas", .chord = "primary+g", .action = "edit.group" },
+    .{ .mode = "canvas", .chord = "primary+shift+g", .action = "edit.explode" },
     .{ .mode = "canvas", .chord = "primary+backslash", .action = "canvas.tile.edit-text" },
     // A level out and in: the keys < and > are on, Shift or not.
     .{ .mode = "canvas", .chord = "primary+comma", .action = "level.up" },
@@ -1003,6 +1016,12 @@ pub const binds = [_]B{
     .{ .mode = "sketch", .chord = "eight", .action = "sketch.tool.variant", .arg = 8 },
     .{ .mode = "sketch", .chord = "nine", .action = "sketch.tool.variant", .arg = 9 },
     .{ .mode = "sketch", .chord = "primary+a", .action = "sketch.select-all" },
+    .{ .mode = "sketch", .chord = "primary+x", .action = "edit.cut" },
+    .{ .mode = "sketch", .chord = "primary+c", .action = "edit.copy" },
+    .{ .mode = "sketch", .chord = "primary+v", .action = "edit.paste" },
+    .{ .mode = "sketch", .chord = "primary+d", .action = "edit.duplicate" },
+    .{ .mode = "sketch", .chord = "primary+g", .action = "edit.group" },
+    .{ .mode = "sketch", .chord = "primary+shift+g", .action = "edit.explode" },
     .{ .mode = "sketch", .chord = "delete", .action = "sketch.delete" },
     .{ .mode = "sketch", .chord = "backspace", .action = "sketch.delete" },
     .{ .mode = "sketch", .chord = "m", .action = "sketch.tool.next" },

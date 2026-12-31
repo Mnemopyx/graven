@@ -146,6 +146,8 @@ pub fn Kit(comptime W: type) type {
             /// Changes only what is chosen, not what it works on: no undo
             /// step.
             only_chooses: bool = false,
+            /// Makes what was copied (`Conditions.clip`).
+            pastes: bool = false,
             /// Some question of it is `fine`: its options have Magnify.
             fine: bool = false,
             /// How many of something it makes: `by` more (less, negative), as

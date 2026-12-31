@@ -28,7 +28,17 @@ const Bench = struct {
         b.m = try example.document(gpa, &b.h);
         b.s = .init(gpa, &b.host);
     }
+    /// What the tool's example has chosen, or copied, for it.
+    fn chosenFor(b: *Bench, t: *const tools.Tool) !void {
+        b.conditions.chosen = t.example_chosen;
+        if (!t.pastes) return;
+        if (b.conditions.clip) |c| c.letGo();
+        b.conditions.clip = null;
+        b.conditions.clip = try .make(testing.allocator, &b.m.sketches.items[0].sketch, t.example_chosen, .{ .x = 5, .y = 20 });
+        b.conditions.own = true;
+    }
     fn deinit(b: *Bench) void {
+        if (b.conditions.clip) |c| c.letGo();
         b.s.deinit();
         b.m.deinit();
         b.h.deinit();
@@ -68,7 +78,7 @@ const Bench = struct {
     /// The tool taken as far as `n` answers of its example, a preview
     /// asked for before each.
     fn play(b: *Bench, t: *const tools.Tool, n: usize) !void {
-        b.conditions.chosen = t.example_chosen;
+        try b.chosenFor(t);
         b.s.choose(t);
         for (t.example[0..n]) |a| {
             b.s.aim(b.view(), a, 0);
@@ -216,7 +226,7 @@ test "every tool: an answer that will not do changes nothing, says why, and is a
         var b: Bench = undefined;
         try b.init();
         defer b.deinit();
-        b.conditions.chosen = t.example_chosen;
+        try b.chosenFor(t);
         b.s.choose(t);
         const why = b.s.answer(b.view(), .{ .at = .{ .x = 500, .y = 500 } });
         try testing.expect(why != null and (t.held or why.?.len > 0));
@@ -636,7 +646,7 @@ fn heldWith(t: *const tools.Tool, i: usize, curve: bool, kept: tools.Kept) !usiz
     var b: Bench = undefined;
     try b.init();
     defer b.deinit();
-    b.conditions.chosen = t.example_chosen;
+    try b.chosenFor(t);
     b.s.choose(t);
     for (t.example, 0..) |e, k| {
         var a = e;
@@ -796,7 +806,7 @@ test "every tool: a size typed to be kept is a dimension of what is made, of tha
             var b: Bench = undefined;
             try b.init();
             defer b.deinit();
-            b.conditions.chosen = t.example_chosen;
+            try b.chosenFor(t);
             b.s.choose(t);
             const from = t.example[n - 1].at;
             const first = b.view().of.constraints.items.len;
@@ -828,4 +838,55 @@ test "every tool: a size typed to be kept is a dimension of what is made, of tha
             try testing.expectEqual(!without, found);
         }
     }
+}
+
+test "paste, mirror and radial: where the copies meet is shown, and joined when that is accepted" {
+    const at: tools.Point = .{ .x = 12, .y = 20 };
+    const Case = struct { name: []const u8, chosen: []const tools.skl.GeomId, answers: []const tools.Answer };
+    const cases = [_]Case{
+        // Pasted by its start on the line's own end.
+        .{ .name = "paste", .chosen = &.{5}, .answers = &.{.{ .at = at }} },
+        // Reflected in the upright line, whose end the level one's middle
+        // is on: the crossing line's end is on the line.
+        .{ .name = "mirror", .chosen = &.{9}, .answers = &.{.{ .at = .{ .x = 12, .y = 21 }, .on = .{ .curve = 10 } }} },
+        // A hexagon's side, round the middle of the hexagon.
+        .{ .name = "radial", .chosen = &.{5}, .answers = &.{.{ .at = .{ .x = 8.5, .y = 20 + 3.5 * @sqrt(3.0) } }} },
+    };
+    for (cases) |c| for ([_]bool{ false, true }) |kept| {
+        errdefer std.debug.print("tool: {s}, joined {}\n", .{ c.name, kept });
+        var b: Bench = undefined;
+        try b.init();
+        defer b.deinit();
+        const t = tools.byName(c.name).?;
+        var edits = [_]tools.SketchEdit{
+            .{ .segment = .{ .a = .{ .x = 50, .y = 20 }, .b = at } },
+            .{ .segment = .{ .a = at, .b = .{ .x = 12, .y = 40 } } },
+        };
+        if (std.mem.eql(u8, c.name, "mirror")) for (&edits) |e| {
+            _ = try b.h.do(&b.m, .editSketch, .{ 0, e });
+        };
+        const s = &b.m.sketches.items[0].sketch;
+        try b.chosenFor(t);
+        b.conditions.chosen = if (std.mem.eql(u8, c.name, "mirror")) &.{@intCast(s.geometry.items.len - 2)} else c.chosen;
+        b.s.choose(t);
+        const before = s.constraints.items.len;
+        const dof = (try s.analyse(testing.allocator, b.m.arena.allocator())).dof;
+        for (c.answers) |x| {
+            var a = x;
+            if (std.mem.eql(u8, c.name, "mirror")) a.on = .{ .curve = @intCast(s.geometry.items.len - 1) };
+            a.kept.meets = kept;
+            b.s.aim(b.view(), a, 0);
+            _ = try b.settle();
+            if (b.s.wont) |w| std.debug.print("{s}\n", .{w});
+            try testing.expect(b.s.shown.?.meets.len > 0);
+            try testing.expectEqual(null, b.s.answer(b.view(), a));
+        }
+        try testing.expect((try b.settle()).? == .made);
+        const after = b.m.sketches.items[0].sketch.constraints.items.len;
+        const now = (try b.m.sketches.items[0].sketch.analyse(testing.allocator, b.m.arena.allocator())).dof;
+        if (kept) try testing.expect(after > before) else try testing.expect(after == before or t.pastes);
+        // (Radial makes its centre.)
+        const free: usize = if (t.pastes) dof + 4 else if (std.mem.eql(u8, c.name, "radial")) dof + 2 else dof;
+        if (kept) try testing.expect(now < free) else try testing.expectEqual(free, now);
+    };
 }

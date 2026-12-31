@@ -46,7 +46,7 @@ const kit = @import("graven_tools");
 const canvas_transform = @import("../canvas/transform.zig");
 const figure_tol = layout.model.figure_tolerance;
 
-pub const SkTool = enum { none, point, segment, polyline, bezier, arc_centre, arc_3pt, arc_tangent, ellipse_arc, circle, circle_2pt, circle_3pt, circle_tangent, ellipse_centre, ellipse_axis, line, ray, polar_grid, rect_array, polygon, tessellate, dial, rect_corners, rect_centre, round_rect_centre, round_rect_corners, slot, arc_slot, arc_slot_flat, fillet, chamfer, trim, extend, split, mirror, radial, offset, draw_offset, text, guide };
+pub const SkTool = enum { none, point, segment, polyline, bezier, arc_centre, arc_3pt, arc_tangent, ellipse_arc, circle, circle_2pt, circle_3pt, circle_tangent, ellipse_centre, ellipse_axis, line, ray, polar_grid, rect_array, polygon, tessellate, dial, rect_corners, rect_centre, round_rect_centre, round_rect_corners, slot, arc_slot, arc_slot_flat, fillet, chamfer, trim, extend, split, mirror, radial, offset, draw_offset, text, guide, paste };
 
 /// The geometry buttons, in order, and each one's sub-options (its tools),
 /// the first its default. A button remembers the sub-option last used.
@@ -124,6 +124,7 @@ pub fn skToolIcon(t: SkTool) icons.GIcon {
         .draw_offset => .draw_offset,
         .text => .tool_text,
         .guide => .tool_guide,
+        .paste => .edit_paste,
         else => .geo_point,
     };
 }

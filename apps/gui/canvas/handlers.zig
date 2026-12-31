@@ -673,16 +673,6 @@ const handlers_objects = [_]app.ButtonHandler{
             _ = sketch_properties.skOffsetFell(now.sketch, obj, had);
         }
     }.run),
-    app.handler("object.explode", struct {
-        fn f(_: i32) void {
-            const it = sketch_session.skItem() orelse return;
-            const obj = app.skSelectedObject(it) orelse return;
-            // A library object, a symmetry's copies or an offset's parallels.
-            if (!skl.library.isObject(it.sketch, obj) and skl.symmetry.ofGroup(it.sketch, obj) == null and skl.offset.ofGroup(it.sketch, obj) == null) return;
-            doc.sk_sel.clearRetainingCapacity();
-            if (sketch_session.skEdit(.{ .explode = obj }) != null) app.tell("Exploded: its geometry and constraints are ordinary now, as they were. ");
-        }
-    }.f),
     app.handler("references3d.add-a-3d-reference", struct {
         fn f(_: i32) void {
             prompts.ask(.import_model);

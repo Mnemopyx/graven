@@ -43,6 +43,11 @@ pub const Options = struct {
     memory: []const u8 = "",
     /// What an extension's tool is set to, as JSON.
     settings: []const u8 = "",
+    /// What is pasted (`Conditions.chosen`): the point it was taken by,
+    /// whether it was cut, and which it is of all that was copied.
+    taken: canvas.Point = .{ .x = 0, .y = 0 },
+    cut: bool = false,
+    copied: u32 = 0,
     /// The figure to insert.
     figure: ObjectId = .none,
     /// The sketch Project plane onto surface puts there.
@@ -97,6 +102,9 @@ pub const Choice = union(enum) {
     ref_plane: ObjectId,
     generated: ObjectId,
     tile: layout.model.TileId,
+    /// What was pasted, and what each is of now (`Model.Pasted`): in the
+    /// document's memory.
+    pasted: struct { ids: []const ObjectId, of: []const ObjectId, at: canvas.Point },
     /// What lies in this box.
     area: canvas.Box,
 };

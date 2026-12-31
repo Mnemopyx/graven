@@ -616,6 +616,15 @@ fn drawPlacing(area: dvui.Rect.Physical, it: sketch_session.SkPlace, px: f32) vo
             skDot(c, 4 * px, colours.now.removed);
         }
     }
+    // Where it meets what is there: a ring, filled where it will be joined.
+    if (to != null) {
+        const m = sketch_run.meets();
+        for (m.at) |p| {
+            const c = sketch_session.skPx(area, it, p);
+            skRing(c, 6 * px, colours.now.offer, 1.5 * px);
+            if (m.kept) skDot(c, 4 * px, colours.now.offer);
+        }
+    }
     if (to != null) for (clicks) |c| construction_style.point(sketch_session.skPx(area, it, c), colours.now.assist, 5);
     if (to) |p| if (sketch_pick.sk_pointer) |raw| if (doc.sk_lock == null and sketch_pick.skDist(raw, p) * doc.state.view.ppm > 0.5)
         construction_style.point(sketch_session.skPx(area, it, p), colours.now.assist, 5);
@@ -777,7 +786,7 @@ fn drawSelectionBox(area: dvui.Rect.Physical, it: sketch_session.SkPlace, px: f3
 /// V show on the ribbon's constraint keys.)
 fn drawValuesBox(area: dvui.Rect.Physical, near: @typeInfo(@TypeOf(values_box.draw)).@"fn".param_types[1].?, vals: [4]?f64, dname: []const u8, typeable: bool, px: f32) void {
     const boxed = std.mem.eql(u8, dname, "w");
-    const stepped = typeable and sketch_place.skBox() == .drawing and sketch_run.clicks().len > 0;
+    const stepped = typeable and sketch_place.skBox() == .drawing and (sketch_run.clicks().len > 0 or sketch_run.turns());
     const size = sketch_run.sized();
     values_box.draw(area, near, .{
         .now = vals,

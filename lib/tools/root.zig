@@ -54,6 +54,7 @@ pub const text = @import("text/root.zig");
 pub const writing = @import("writing/root.zig");
 pub const Made = @import("job.zig").Made;
 pub const Conditions = @import("job.zig").Conditions;
+pub const Clipped = @import("job.zig").Clipped;
 pub const Options = @import("job.zig").Options;
 pub const copies = @import("copies.zig");
 /// Drawing in a guide for symmetry.
@@ -93,6 +94,7 @@ pub const all = [_]*const Tool{
     &@import("symmetry.zig").mirror,
     &@import("symmetry.zig").radial,
     &@import("offset.zig").tool,
+    &@import("paste.zig").tool,
     &@import("guide.zig").tool,
     &@import("grids.zig").polar,
     &@import("grids.zig").rect,
@@ -173,7 +175,9 @@ pub const Answer = struct {
 /// The constraints an answer is given with: with what it is on; that the
 /// line to it lies as `Answer.lie` says; that it is of one size with
 /// `Answer.like`.
-pub const Kept = struct { on: bool = false, lie: bool = false, like: bool = false };
+/// And that what is made is joined wherever a point of it meets one that
+/// was there (`Offers.meets`).
+pub const Kept = struct { on: bool = false, lie: bool = false, like: bool = false, meets: bool = false };
 
 /// What a tool holds of an answer, if it is accepted (Mnemopyx: shown
 /// while you draw, accepted by a key, nothing applied silently).
@@ -198,6 +202,10 @@ pub const Offers = struct {
     /// Of one size with something there (`Maker.like`): a line's length,
     /// or a circle's radius.
     like: enum { nothing, length, radius } = .nothing,
+    /// Every place where what is made meets what was there, or itself
+    /// (`Maker.meets`), joined with one key (Mnemopyx, 2026-12-31: pasting
+    /// and the copying transforms have options for this alike).
+    meets: bool = false,
 };
 
 /// One constraint offered.
@@ -232,6 +240,8 @@ pub const Taken = struct {
     on: On = .nothing,
     lie: ?Lie = null,
     like: ?skl.GeomId = null,
+    /// All that meets there.
+    meets: bool = false,
 
     /// Accepts `what` of answer `a` to a question offering `o`, near to
     /// what `h` says, or, it being accepted, no longer; whether it is to be
@@ -239,7 +249,11 @@ pub const Taken = struct {
     pub fn accept(t: *Taken, o: Offers, a: Answer, h: Hints, what: Offer) bool {
         switch (what) {
             .join, .lie_on => {
-                if (offered(o, a) != what) return false;
+                if (offered(o, a) != what) {
+                    if (what != .join or !o.meets) return false;
+                    t.meets = !t.meets;
+                    return true;
+                }
                 t.on = if (sameOn(t.on, a.on)) .nothing else a.on;
             },
             .equal => {
@@ -276,6 +290,7 @@ pub const Taken = struct {
         if (t.on != .nothing) out.kept.on = true;
         if (t.lie != null and std.meta.eql(t.lie, a.lie)) out.kept.lie = true;
         if (t.like != null and t.like == a.like) out.kept.like = true;
+        if (t.meets) out.kept.meets = true;
         return out;
     }
 };
@@ -360,11 +375,11 @@ const World = struct {
     /// What a centred shape is held to.
     pub const About = skl.guide.Frame;
 
-    pub const Key = struct { construction: bool, copies: copies.Copies, options: job.Options };
+    pub const Key = struct { construction: bool, copies: copies.Copies, options: job.Options, clip: ?*const job.Clipped, own: bool };
 
     /// (A held tool's `chosen` cannot change under it.)
     pub fn key(c: *const job.Conditions) Key {
-        return .{ .construction = c.construction, .copies = c.copies, .options = c.options };
+        return .{ .construction = c.construction, .copies = c.copies, .options = c.options, .clip = c.clip, .own = c.own };
     }
 
     pub fn admits(k: @This().Kind, s: *const skl.Sketch, c: *const job.Conditions, a: @This().Answer) bool {

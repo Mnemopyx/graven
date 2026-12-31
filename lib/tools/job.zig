@@ -63,6 +63,41 @@ pub const Conditions = struct {
     /// The curves chosen, and the points that are geometry of their own.
     chosen: []const skl.GeomId = &.{},
     points: []const skl.GeomId = &.{},
+    /// What is pasted, and whether it was copied from this sketch.
+    clip: ?*Clipped = null,
+    own: bool = false,
+};
+
+/// What was cut or copied, kept until something else is, and while a job
+/// works from it. Only read.
+pub const Clipped = struct {
+    gpa: Allocator,
+    arena: std.heap.ArenaAllocator,
+    clip: skl.clips.Clip,
+    uses: std.atomic.Value(u32) = .init(1),
+
+    /// Geometry `gs` of `s`, to be pasted by `base`.
+    pub fn make(gpa: Allocator, s: *const skl.Sketch, gs: []const skl.GeomId, base: tools.Point) skl.clips.Error!*Clipped {
+        const c = try gpa.create(Clipped);
+        errdefer gpa.destroy(c);
+        c.* = .{ .gpa = gpa, .arena = .init(gpa), .clip = undefined };
+        errdefer c.arena.deinit();
+        var scratch: std.heap.ArenaAllocator = .init(gpa);
+        defer scratch.deinit();
+        c.clip = try skl.clips.take(c.arena.allocator(), scratch.allocator(), s, gs, base);
+        return c;
+    }
+
+    pub fn use(c: *Clipped) *Clipped {
+        _ = c.uses.fetchAdd(1, .monotonic);
+        return c;
+    }
+
+    pub fn letGo(c: *Clipped) void {
+        if (c.uses.fetchSub(1, .acq_rel) != 1) return;
+        c.arena.deinit();
+        c.gpa.destroy(c);
+    }
 };
 
 /// The sketch as it was at a revision of the document, copied once and
@@ -113,6 +148,11 @@ pub const Made = struct {
     gained: []const layout.geom.Segment = &.{},
     marks: []const layout.geom.Point = &.{},
     lit: []const skl.GeomId = &.{},
+    /// Where what was made meets what was there, or itself: offered to be
+    /// joined.
+    meets: []const layout.geom.Point = &.{},
+    /// All that is to be chosen now, where that is more than one thing.
+    picks: []const skl.GeomId = &.{},
     /// What `size` is of: from here to there.
     guide: ?[2]layout.geom.Point = null,
     /// Geometry of what is to be chosen now.
@@ -163,12 +203,14 @@ pub const Job = struct {
         c.chosen = try base.gpa.dupe(skl.GeomId, conditions.chosen);
         errdefer base.gpa.free(c.chosen);
         c.points = try base.gpa.dupe(skl.GeomId, conditions.points);
+        c.clip = if (conditions.clip) |x| x.use() else null;
         return .{ .base = base.use(), .tool = tool, .given = given, .n = n, .final = final, .conditions = c };
     }
 
     pub fn deinit(j: *Job) void {
         j.base.gpa.free(j.conditions.chosen);
         j.base.gpa.free(j.conditions.points);
+        if (j.conditions.clip) |x| x.letGo();
         j.base.letGo();
     }
 
@@ -190,7 +232,7 @@ pub fn make(j: *const Job, stop: @FieldType(skl.Sketch, "stop")) error{ OutOfMem
     out.sketch = try a.create(skl.Sketch);
     out.sketch.* = try j.base.sketch.clone(a);
     out.sketch.stop = stop;
-    var m: tools.Maker = .{ .sketch = out.sketch, .a = a, .n = j.n, .final = j.final, .first_new = out.first_new, .construction = j.conditions.construction, .options = j.conditions.options, .chosen = try a.dupe(skl.GeomId, j.conditions.chosen), .points = try a.dupe(skl.GeomId, j.conditions.points) };
+    var m: tools.Maker = .{ .sketch = out.sketch, .a = a, .n = j.n, .final = j.final, .first_new = out.first_new, .construction = j.conditions.construction, .options = j.conditions.options, .chosen = try a.dupe(skl.GeomId, j.conditions.chosen), .points = try a.dupe(skl.GeomId, j.conditions.points), .clip = if (j.conditions.clip) |c| &c.clip else null, .own = j.conditions.own };
     var given = j.given;
     m.about = if (j.n > 0 and !j.tool.held and !j.tool.only_chooses) tools.guides.of(m.sketch, j.tool, given[0]) else null;
     const done = made: {
@@ -215,6 +257,8 @@ pub fn make(j: *const Job, stop: @FieldType(skl.Sketch, "stop")) error{ OutOfMem
     out.gained = m.gained.items;
     out.marks = m.marks.items;
     out.lit = m.lit.items;
+    out.meets = m.meets.items;
+    out.picks = m.picks;
     out.guide = m.guide;
     out.choose = m.choose;
     out.chooses = m.chooses;

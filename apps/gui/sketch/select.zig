@@ -447,6 +447,10 @@ pub fn skSelectAll() void {
 /// Removes the selected constraints, then the selected geometry (with
 /// its constraints).
 pub fn skDeleteSelection() void {
+    @import("../clipboard.zig").oneStep(deleteSelection);
+}
+
+fn deleteSelection() void {
     const it = sketch_session.skItem() orelse return;
     var cons: std.ArrayList(skl.ConstraintId) = .empty;
     defer cons.deinit(doc.state.gpa);

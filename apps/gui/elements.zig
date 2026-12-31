@@ -69,6 +69,7 @@ pub const Group = struct {
 
 pub const groups = [_]Group{
     .{ .id = "menu", .label = "The menu bar" },
+    .{ .id = "edit", .label = "Cutting, copying, pasting and grouping what is drawn" },
     .{ .id = "fonts", .label = "The Fonts window" },
     .{ .id = "inspector", .label = "The object inspector (a developer tool)" },
     .{ .id = "tree", .label = "The Browser's tree" },
@@ -381,6 +382,18 @@ pub const all = [_]Element{
     .{ .id = "menu.fab.check", .kind = .item, .label = "Check fabrication" },
     .{ .id = "menu.edit.undo", .kind = .item, .label = "Undo" },
     .{ .id = "menu.edit.redo", .kind = .item, .label = "Redo" },
+    .{ .id = "menu.edit.cut", .kind = .item, .label = "Cut" },
+    .{ .id = "menu.edit.copy", .kind = .item, .label = "Copy" },
+    .{ .id = "menu.edit.paste", .kind = .item, .label = "Paste" },
+    .{ .id = "menu.edit.duplicate", .kind = .item, .label = "Duplicate" },
+    .{ .id = "menu.edit.group", .kind = .item, .label = "Group" },
+    .{ .id = "menu.edit.explode", .kind = .item, .label = "Explode" },
+    .{ .id = "edit.cut", .kind = .button, .label = "Cut", .tip = "Cut: what is chosen is taken away, to be pasted. On a canvas it goes when it is pasted" },
+    .{ .id = "edit.copy", .kind = .button, .label = "Copy", .tip = "Copy: what is chosen, by the point of it nearest the pointer" },
+    .{ .id = "edit.paste", .kind = .button, .label = "Paste", .tip = "Paste: click where it goes. A pasted group follows its original, or the two are one tile, until exploded. In a sketch, < and > turn it and C joins it where points meet" },
+    .{ .id = "edit.duplicate", .kind = .button, .label = "Duplicate", .tip = "Duplicate: copy what is chosen and place the copy at once" },
+    .{ .id = "edit.group", .kind = .button, .label = "Group", .tip = "Group: what is chosen moves as one, and copies of it follow it" },
+    .{ .id = "edit.explode", .kind = .button, .label = "Explode", .tip = "Explode: a group is taken apart, and a copy of one, a tile, or a sketch's shape gets its own geometry" },
     .{ .id = "menu.text.edit.cut", .kind = .item, .label = "Cut" },
     .{ .id = "menu.text.edit.copy", .kind = .item, .label = "Copy" },
     .{ .id = "menu.text.edit.paste", .kind = .item, .label = "Paste" },
@@ -1327,7 +1340,6 @@ pub const all = [_]Element{
     .{ .id = "object.column", .kind = .choice, .label = "Column" },
     .{ .id = "object.link-to-sheet", .kind = .button, .label = "Link to sheet", .tip = "Link to sheet: the parameter takes the chosen cell's value now, and again whenever the cell changes" },
     .{ .id = "object.parameter.*", .kind = .field, .label = "A parameter" },
-    .{ .id = "object.explode", .kind = .button, .label = "Explode", .tip = "Explode: the object and its parameters go; its geometry and constraints stay, ordinary and editable, as they are now" },
     .{ .id = "object.columns", .kind = .field, .label = "Columns" },
     .{ .id = "object.rows", .kind = .field, .label = "Rows" },
     .{ .id = "object.rings", .kind = .field, .label = "Rings" },
@@ -1346,6 +1358,9 @@ pub const all = [_]Element{
     .{ .id = "object.copies", .kind = .field, .label = "Copies" },
     .{ .id = "object.reflected", .kind = .toggle, .label = "Reflected within each" },
     .{ .id = "object.axis-angle", .kind = .field, .label = "Axis, °" },
+    .{ .id = "object.place-x", .kind = .field, .label = "X, mm" },
+    .{ .id = "object.place-y", .kind = .field, .label = "Y, mm" },
+    .{ .id = "object.place-angle", .kind = .field, .label = "Angle, °" },
     .{ .id = "object.distance", .kind = .field, .label = "Distance, mm" },
     .{ .id = "object.other-side", .kind = .button, .label = "Other side", .tip = "Other side: the parallels go over to the other side of their originals" },
     .{ .id = "object.labels-from", .kind = .choice, .label = "Labels from" },
@@ -1794,6 +1809,7 @@ pub const all = [_]Element{
     .{ .id = "sketch.tool.radial", .kind = .button, .action = "sketch.tool.*", .label = "Radial symmetry", .tip = "Radial symmetry: choose one sector's geometry, then click the center to repeat it round; the copies stay linked, and may be reflected within each sector as a snowflake is" },
     .{ .id = "sketch.tool.offset", .kind = .button, .action = "sketch.tool.*", .label = "Offset", .tip = "Offset: click an outline, or a run of lines and arcs, then where its parallel goes; the parallel stays linked to it, its distance in Properties" },
     .{ .id = "sketch.palette.guide", .kind = .button, .action = "sketch.palette.*", .label = "Symmetry guide", .tip = "Symmetry guide: a center and sections round it; what you start inside it is repeated in every section as you draw" },
+    .{ .id = "sketch.tool.paste", .kind = .button, .action = "sketch.tool.*", .label = "Paste", .tip = "Paste: click where what was copied goes" },
     .{ .id = "sketch.tool.guide", .kind = .button, .action = "sketch.tool.*", .label = "Symmetry guide", .tip = "Symmetry guide: click its center, then how far out it reaches; what you start inside it is repeated in every section, and a shape about its center is held to the symmetry. Its sections and mirror are in Properties" },
     .{ .id = "new-guide.sections", .kind = .field, .label = "Sections" },
     .{ .id = "new-guide.rotary-symmetry", .kind = .toggle, .label = "Rotary symmetry" },
@@ -1958,7 +1974,7 @@ fn groupDeclared(id: []const u8) bool {
 }
 
 comptime {
-    @setEvalBranchQuota(4_000_000);
+    @setEvalBranchQuota(5_000_000);
     for (groups) |g| {
         if (!validId(g.id)) @compileError("malformed group id: " ++ g.id);
         if (std.mem.lastIndexOfScalar(u8, g.id, '.')) |k| if (!groupDeclared(g.id[0..k])) @compileError("group " ++ g.id ++ " in an undeclared group");

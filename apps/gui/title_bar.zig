@@ -1,3 +1,4 @@
+const clipboard = @import("clipboard.zig");
 const std = @import("std");
 const redraw = @import("redraw.zig");
 const platform = @import("graven_platform");
@@ -332,6 +333,21 @@ var alt_alone: bool = false;
 var alt_menu_was_open: bool = false;
 
 /// Alt pressed and let go on its own: the hidden menu bar shown (again:
+/// Cut, copy and the rest for what is drawn (clipboard.zig), their keys as
+/// `mode` has them: whether one was chosen.
+fn drawnRows(comptime mode: []const u8) bool {
+    var done = false;
+    const none = !clipboard.canCopy();
+    if (menuAction("menu.edit.cut", null, mode, kact("edit.cut"), 0, none)) done = true;
+    if (menuAction("menu.edit.copy", null, mode, kact("edit.copy"), 0, none)) done = true;
+    if (menuAction("menu.edit.paste", null, mode, kact("edit.paste"), 0, !clipboard.canPaste())) done = true;
+    if (menuAction("menu.edit.duplicate", null, mode, kact("edit.duplicate"), 0, none)) done = true;
+    _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 92 });
+    if (menuAction("menu.edit.group", null, mode, kact("edit.group"), 0, !clipboard.canGroup())) done = true;
+    if (menuAction("menu.edit.explode", null, mode, kact("edit.explode"), 0, !clipboard.canExplode())) done = true;
+    return done;
+}
+
 /// hidden). A press outside it with no menu open, or Esc, hides it.
 fn altReveal() void {
     if (menu_bar) return;
@@ -420,7 +436,11 @@ fn menu() ?dvui.App.Result {
             if (menuAction("menu.sheet.clear", null, "sheet", kact("sheet.clear"), 0, false)) m.close();
             if (menuAction("menu.sheet.select-all", null, "sheet", kact("sheet.select-all"), 0, false)) m.close();
         } else if (doc.sketch_edit != null) {
+            if (drawnRows("sketch")) m.close();
+            _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 93 });
             if (menuAction("menu.sketch.select-all", null, "sketch", kact("sketch.select-all"), 0, false)) m.close();
+        } else if (app.activeKind() == .canvas and writing.flow() == null) {
+            if (drawnRows("canvas")) m.close();
         } else {
             // Text in a track, at the flow cursor.
             const no_sel = writing.flow() == null or writing.selection() == null;
