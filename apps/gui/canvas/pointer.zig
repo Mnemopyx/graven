@@ -2,6 +2,7 @@ const std = @import("std");
 const accepted = @import("../fields.zig");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
+const text_cursor = @import("../text_cursor.zig");
 const fitted = @import("../fitted.zig");
 const chrome = @import("../chrome.zig");
 const redraw = @import("../redraw.zig");
@@ -199,7 +200,7 @@ pub fn annunciate(area: dvui.Rect.Physical, q: dvui.Point.Physical, text: []cons
 /// in two colours that trade places, brightening and dimming quickly, so
 /// the eye finds it at once (the interface's sign for it).
 pub fn scintillate(q: dvui.Point.Physical, r: f32) void {
-    canvas_tracks.animate();
+    text_cursor.animate();
     const t: f32 = @floatCast(@as(f64, @floatFromInt(@divTrunc(dvui.frameTimeNS(), std.time.ns_per_ms))) / 1000);
     const ns = dvui.windowNaturalScale();
     const glow = spark.glow(t);

@@ -2229,3 +2229,11 @@ The same `edit.*` actions, keys, Edit menu, right-click lines and two ribbon key
 - **Cut** leaves things where they are until they are pasted, then moves them: the same objects, so what refers to them holds. What is copied is the document's own objects by ID, so a paste has them as they are then, in the same document only.
 - **Fixed on the way**: text moved up to 0.3 mm when its track became a tile's, whose line pitch was its style's (`TileTrack.line` keeps the track's own); a turned group lost its turn when made a tile; moving a group left behind a shape's construction and what is drawn on a panel in it; a copy of a panel shared its tiles and grids with the original.
 - **Not there**: joining (constraints offered) where a copy meets what is there; turning while pasting (Transform, after); arrays, guides, 3D models and insets; pasting between documents; tiles that hold shapes or panels.
+
+## One text cursor (2026-12-31)
+
+Mnemopyx: "flow editor should use the same cursor as the canvas by default"; "Cursor rendering and movement code needs to be shared across all text editing within spaces."
+
+- **Drawn in one place** (`apps/gui/text_cursor.zig`): the speckle, wider for bold and leaning for italic, on the canvas, in expressions, sketches' text, a flow's editor, its tables' cells and a sheet's cell. Fields in panes and dialogs keep DVUI's bar. Hints that stand by the caret (digraphs, cases) stand by it in the flow editor too.
+- **After 1.0**: cursor styles in the config (Mnemopyx).
+- **Not yet**: its movement, still each editor's own.

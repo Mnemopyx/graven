@@ -4,6 +4,7 @@
 //! galley's grid for it.
 const std = @import("std");
 const dvui = @import("dvui");
+const text_cursor = @import("../text_cursor.zig");
 const layout = @import("graven_layout");
 const keymap = @import("../keymap.zig");
 const kact = keymap.act;
@@ -143,7 +144,7 @@ fn shiftLine(ws: []GalleyTable.Word, used: f32, room: f32, alignment: layout.mod
 /// Table `g` drawn at `rs` (its top-left, the layout's scale): rules,
 /// its words in font `f` (the header bold), the cell with the caret
 /// tinted and the caret in it.
-pub fn drawGalleyTable(g: GalleyTable, t: FlowTable, rs: dvui.RectScale, f: dvui.Font, ink: dvui.Color, rule: dvui.Color, tint: dvui.Color, caret_col: dvui.Color, editing: ?writing.Cell) void {
+pub fn drawGalleyTable(g: GalleyTable, t: FlowTable, rs: dvui.RectScale, f: dvui.Font, ink: dvui.Color, rule: dvui.Color, tint: dvui.Color, editing: ?writing.Cell) void {
     const s = rs.s;
     const o = rs.r;
     const cols = g.xs.len - 1;
@@ -186,6 +187,8 @@ pub fn drawGalleyTable(g: GalleyTable, t: FlowTable, rs: dvui.RectScale, f: dvui
             if (ce.offset > wd.from + wd.len) cx += wf.textSize(text[wd.from + wd.len .. ce.offset]).w;
             cy = wd.y;
         };
-        (dvui.Rect.Physical{ .x = o.x + cx * s - lw, .y = o.y + cy * s, .w = 2 * lw, .h = wf.lineHeight() * s }).fill(.{}, .{ .color = .{ .color = caret_col } });
+        const x = o.x + cx * s;
+        const y = o.y + cy * s;
+        text_cursor.draw(.{ .x = x, .y = y + wf.lineHeight() * s }, .{ .x = x, .y = y }, .{});
     };
 }

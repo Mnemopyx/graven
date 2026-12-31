@@ -4,6 +4,7 @@ const wasm_widgets = @import("../wasm_widgets.zig");
 const title_bar = @import("../title_bar.zig");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
+const text_cursor = @import("../text_cursor.zig");
 const fitted = @import("../fitted.zig");
 const chrome = @import("../chrome.zig");
 const layout = @import("graven_layout");
@@ -1075,7 +1076,7 @@ pub fn sheetView(v: u8) void {
     sheet_editor_id = null;
     if (editor_r) |er| if (entry.in(id)) |d| {
         const nat: dvui.Rect = .{ .x = (er.x - rs.r.x) / s, .y = (er.y - rs.r.y) / s, .w = @max(er.w / s, 40), .h = @max(er.h / s, cell_font.lineHeight() + 4) };
-        var te = fitted.entry(@src(), .{}, .{ .rect = nat, .font = cell_font, .id_extra = v, .margin = .{}, .padding = .{ .x = 3, .w = 3 }, .border = .all(2), .color_border = .{ .color = focus }, .background = true, .color_fill = .{ .color = dvui.Color.white }, .color_text = .{ .color = cell_ink } });
+        var te = text_cursor.entry(@src(), .{}, .{ .rect = nat, .font = cell_font, .id_extra = v, .margin = .{}, .padding = .{ .x = 3, .w = 3 }, .border = .all(2), .color_border = .{ .color = focus }, .background = true, .color_fill = .{ .color = dvui.Color.white }, .color_text = .{ .color = cell_ink } });
         defer te.deinit();
         sheet_editor_id = te.data().id;
         const here = (@as(u64, d.row()) << 16) | d.col() | (@as(u64, @as(u32, @truncate(@backingInt(id)))) << 32);

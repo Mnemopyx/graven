@@ -3,6 +3,7 @@ const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const in_view = @import("../in_view.zig");
 const redraw = @import("../redraw.zig");
+const text_cursor = @import("../text_cursor.zig");
 const layout = @import("graven_layout");
 const construction_style = @import("construction.zig");
 const gen_objects = @import("../gen_objects.zig");
@@ -1297,28 +1298,13 @@ pub fn drawCursor(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.pl
         const over = 1.0;
         var p0: geom.Point = if (t.major == .row) .{ .x = b.x0 + pos, .y = b.y0 - over } else .{ .x = b.x0 - over, .y = b.y1 - pos };
         var p1: geom.Point = if (t.major == .row) .{ .x = b.x0 + pos, .y = b.y1 + over } else .{ .x = b.x1 + over, .y = b.y1 - pos };
-        // What typing here takes, shown by the caret: wider for bold,
-        // slanted (12°, about its middle) for italic.
-        const ar = dvui.currentWindow().arena();
-        const here = c.pos();
-        const bold = doc.state.model.emphasisOver(ar, c.parent, c.region, here, here, .bold) catch false;
-        const italic = doc.state.model.emphasisOver(ar, c.parent, c.region, here, here, .italic) catch false;
-        if (italic) {
-            const lean = std.math.tan(12.0 * std.math.pi / 180.0) * (if (t.major == .row) p1.y - p0.y else p1.x - p0.x) / 2;
-            if (t.major == .row) {
-                p0.x -= lean;
-                p1.x += lean;
-            } else {
-                p0.y += lean;
-                p1.y -= lean;
-            }
-        }
+        const look = text_cursor.lookAt(c);
+        if (look.italic) text_cursor.lean(&p0, &p1, 1);
         if (tm) |mx| {
             p0 = mx.apply(p0);
             p1 = mx.apply(p1);
         }
-        speckleCaretWide(doc.state.view.at(area, p0), doc.state.view.at(area, p1), if (bold) 2.5 else 1);
-        app.markCaret(doc.state.view.toPx(area, p0), doc.state.view.toPx(area, p1));
+        text_cursor.draw(doc.state.view.at(area, p0), doc.state.view.at(area, p1), look);
         return;
     }
 }
@@ -1355,87 +1341,14 @@ fn marchingQuad(pts: [4]in_view.Px, colour: dvui.Color, width: f32) void {
     // Under the dashes, a faint solid line, so the box reads between them.
     in_view.stroke(&pts, .{ .thickness = width, .color = .{ .color = colour.opacity(0.25) }, .closed = true });
     construction_style.dashed(&(pts ++ pts[0..1].*), &.{ 1, 1 }, dash, 2 * dash - phase, colour, width);
-    animate();
+    text_cursor.animate();
 }
 
 /// How strongly the flow cursor shows now, 0.55 to 1: a slow pulse.
-/// The caret drawn as laser speckle (decided 2026-11-21: in content
-/// editing the caret attracts the eye, and nothing is haloed): from `p0` to
-/// `p1` (device pixels), a faint core line under grains whose brightness
-/// follows laser speckle's statistics, negative exponential (most grains
-/// dim, a few blazing: I = −ln U), peaked across the bar, the pattern
-/// re-drawn 25 times a second so it boils as a laser spot does.
-pub fn speckleCaret(p0: in_view.Px, p1: in_view.Px) void {
-    speckleCaretWide(p0, p1, 1);
-}
-
-/// The caret `wide` times its usual width (a bold caret: 2.5).
-fn speckleCaretWide(q0: in_view.Px, q1: in_view.Px, wide: f32) void {
-    // (Its grains only where they show.)
-    const shown = geom.window.part(q0, q1, in_view.clip(16)) orelse return;
-    const p0 = in_view.physical(geom.window.along(q0, q1, shown[0]));
-    const p1 = in_view.physical(geom.window.along(q0, q1, shown[1]));
-    const Index = dvui.Vertex.Index;
-    animate();
-    const ns: f32 = dvui.windowNaturalScale();
-    const dx = p1.x - p0.x;
-    const dy = p1.y - p0.y;
-    const len = @sqrt(dx * dx + dy * dy);
-    if (!(len > 0)) return;
-    const u: [2]f32 = .{ dx / len, dy / len };
-    const nrm: [2]f32 = .{ -u[1], u[0] };
-    // The core: where the caret is, always legible.
-    dvui.Path.stroke(.{ .points = &.{ p0, p1 } }, .{ .thickness = 1.2 * ns * wide, .color = .{ .color = canvas_colours.now.caret.opacity(0.55) } });
-    const cell: f32 = 1.3 * ns;
-    const along: usize = @intFromFloat(@ceil(len / cell));
-    const across: usize = if (wide > 1) 9 else 5;
-    const sigma: f32 = 1.4 * ns * wide;
-    // The pattern: one per 40 ms, the same within a frame.
-    const tick: u64 = @intCast(@divTrunc(@max(0, platform.monotonicNs()), 40 * std.time.ns_per_ms));
-    var prng = std.Random.DefaultPrng.init(tick *% 0x9E3779B97F4A7C15 +% @as(u64, @intFromFloat(@abs(p0.x) * 7 + @abs(p0.y))));
-    const rnd = prng.random();
-    const n = along * across;
-    const lifo = dvui.currentWindow().lifo();
-    var tb = dvui.Triangles.Builder.init(lifo, 4 * n, 6 * n) catch return;
-    defer tb.deinit(lifo);
-    var k: usize = 0;
-    for (0..along) |i| for (0..across) |jj| {
-        const j: f32 = @as(f32, @floatFromInt(jj)) - @as(f32, @floatFromInt(across - 1)) / 2.0;
-        const off = j * cell * 0.8;
-        const env = @exp(-(off * off) / (2 * sigma * sigma));
-        const intensity: f32 = -@log(1 - rnd.float(f32) * 0.999);
-        const a = std.math.clamp(0.75 * intensity * env, 0, 1);
-        if (a < 0.04) continue;
-        const t = (@as(f32, @floatFromInt(i)) + 0.5 + (rnd.float(f32) - 0.5) * 0.6) * cell;
-        if (t > len) continue;
-        const cx = p0.x + u[0] * t + nrm[0] * (off + (rnd.float(f32) - 0.5) * 0.5 * cell);
-        const cy = p0.y + u[1] * t + nrm[1] * (off + (rnd.float(f32) - 0.5) * 0.5 * cell);
-        const h = 0.5 * cell * (0.6 + 0.4 * @min(1, intensity / 2));
-        const col: dvui.Color.PMA = .fromColor(canvas_colours.now.caret.opacity(a));
-        const base: Index = @intCast(4 * k);
-        tb.appendVertex(.{ .pos = .{ .x = cx - h, .y = cy - h }, .col = col });
-        tb.appendVertex(.{ .pos = .{ .x = cx + h, .y = cy - h }, .col = col });
-        tb.appendVertex(.{ .pos = .{ .x = cx + h, .y = cy + h }, .col = col });
-        tb.appendVertex(.{ .pos = .{ .x = cx - h, .y = cy + h }, .col = col });
-        const v = tb.vertexes.items;
-        tb.appendTriangles(&canvas_paint.ccw(v[base].pos, v[base + 1].pos, v[base + 2].pos, base, base + 1, base + 2));
-        tb.appendTriangles(&canvas_paint.ccw(v[base].pos, v[base + 2].pos, v[base + 3].pos, base, base + 2, base + 3));
-        k += 1;
-    };
-    if (k > 0) dvui.renderTriangles(tb.build_unowned(), null) catch {};
-}
-
 fn pulse() f32 {
-    animate();
+    text_cursor.animate();
     const t: f64 = @as(f64, @floatFromInt(@divTrunc(dvui.frameTimeNS(), std.time.ns_per_ms))) / 1000;
     return @floatCast(0.775 + 0.225 * @sin(t * 2 * std.math.pi / 1.4));
-}
-
-/// Keeps the canvas redrawing about 25 times a second while something on
-/// it moves.
-pub fn animate() void {
-    const id = flow_view.caret.canvas_id orelse return;
-    if (dvui.timerDoneOrNone(id)) dvui.timer(id, 40_000);
 }
 
 pub fn guideBox(area: dvui.Rect.Physical, b: geom.Box, colour: dvui.Color, px: f32) void {

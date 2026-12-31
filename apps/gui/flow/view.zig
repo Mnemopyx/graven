@@ -5,6 +5,7 @@ const table_view = @import("table.zig");
 const flow_caret = @import("caret.zig");
 const title_bar = @import("../title_bar.zig");
 const dvui = @import("dvui");
+const text_cursor = @import("../text_cursor.zig");
 const redraw = @import("../redraw.zig");
 const glyphic = @import("graven_glyphic");
 const layout = @import("graven_layout");
@@ -811,19 +812,19 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
         const asc = font.size * headingScale(tg.level) * 0.95;
         rs.* = tl.screenRectScale(.{ .x = -sz.w - 8, .y = tg.y + asc - sz.h * 0.6, .w = sz.w, .h = sz.h });
     }
-    // The cursor, as a text entry draws it.
+    // The cursor, as the canvas draws it.
     if (active and in_galley and galley_sel.empty() and writing.cell() == null) {
         var cr = tl.cursor_rect.plus(.{ .x = -1 });
         cr.y += caret_dy;
         cr.w = 2;
-        tl.screenRectScale(cr).r.fill(.{}, .{ .color = .{ .color = canvas_colours.now.selected } });
+        text_cursor.down(tl.screenRectScale(cr).r, text_cursor.lookAt(writing.flow().?));
     }
     tl.deinit();
     // The tables' grids, over the lines that hold them.
     const shown_tables = @min(table_k, tables.items.len, table_rs.len);
     for (tables.items[0..shown_tables], table_rs[0..shown_tables]) |tg, rs| {
         const editing: ?writing.Cell = if (writing.cell()) |ce| (if (ce.parent.eql(g) and ce.region == 0 and ce.index == tg.index) ce else null) else null;
-        table_view.drawGalleyTable(tg, items[tg.index].what.table, rs, font, ink, ink.opacity(0.45), canvas_colours.now.selected.opacity(0.14), canvas_colours.now.selected, if (active) editing else null);
+        table_view.drawGalleyTable(tg, items[tg.index].what.table, rs, font, ink, ink.opacity(0.45), canvas_colours.now.selected.opacity(0.14), if (active) editing else null);
     }
     for (tags[0..n_tags], tag_rs[0..n_tags]) |tg, rs| {
         var buf: [4]u8 = undefined;

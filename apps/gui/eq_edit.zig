@@ -1,5 +1,6 @@
 const std = @import("std");
 const dvui = @import("dvui");
+const text_cursor = @import("text_cursor.zig");
 const in_view = @import("in_view.zig");
 const redraw = @import("redraw.zig");
 const layout = @import("graven_layout");
@@ -785,8 +786,7 @@ pub fn drawCanvasEq(area: dvui.Rect.Physical, pi: Parent, l: layout.place.Placed
     const c = canvas_tracks.caretAt(r, local) orelse return;
     const p0 = doc.state.view.at(area, eqPt(l.lin, at, .{ .x = c.x, .y = c.y0 }));
     const p1 = doc.state.view.at(area, eqPt(l.lin, at, .{ .x = c.x, .y = c.y1 }));
-    app.markCaret(in_view.physical(p0), in_view.physical(p1));
-    canvas_tracks.speckleCaret(p0, p1);
+    text_cursor.draw(p0, p1, .{});
 }
 
 /// The selection in an expression edited on the canvas, over what piece
