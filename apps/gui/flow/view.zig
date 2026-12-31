@@ -851,6 +851,26 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
         }
         break;
     };
+    // Held and moved, it selects in the cell it went into.
+    const in_cell = cell_drag;
+    for (dvui.events()) |*e| if (cell_drag and e.evt == .mouse) switch (e.evt.mouse.action) {
+        .release => cell_drag = false,
+        .motion => if (writing.cell()) |ce| {
+            for (tables.items[0..shown_tables], table_rs[0..shown_tables]) |tg, rs| {
+                if (tg.index != ce.index or ce.cell >= (tg.ys.len - 1) * (tg.xs.len - 1)) continue;
+                const p = e.evt.mouse.p;
+                writing.act(.{ .byte = .{ .at = table_view.offsetAt(tg, items[tg.index].what.table, font, ce.cell, (p.x - rs.r.x) / rs.s, (p.y - rs.r.y) / rs.s), .select = true } });
+            }
+            redraw.ask();
+        },
+        else => {},
+    };
+    if (in_cell) {
+        // (The layout under the table would select too.)
+        galley_sel.cursor = galley_set_byte;
+        galley_sel.start = galley_set_byte;
+        galley_sel.end = galley_set_byte;
+    }
     // A click in a table's grid: the caret into the cell clicked (not
     // where the layout put its cursor). Elsewhere: out of the table.
     for (dvui.events()) |e| if (e.evt == .mouse and e.evt.mouse.action == .press and area.contains(e.evt.mouse.p)) {
@@ -859,7 +879,11 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
         for (tables.items[0..shown_tables], table_rs[0..shown_tables]) |tg, rs| {
             if (!rs.r.contains(p)) continue;
             const cell = tg.cellAt((p.x - rs.r.x) / rs.s, (p.y - rs.r.y) / rs.s) orelse continue;
-            writing.enterCell(.{ .parent = g, .region = 0, .index = tg.index, .cell = @intCast(cell), .offset = std.math.maxInt(u32) });
+            const at = table_view.offsetAt(tg, items[tg.index].what.table, font, @intCast(cell), (p.x - rs.r.x) / rs.s, (p.y - rs.r.y) / rs.s);
+            // Shift: from where the caret is, in the same cell.
+            const same = if (writing.cell()) |ce| ce.index == tg.index and ce.cell == cell else false;
+            if (same and e.evt.mouse.mod.shift()) writing.act(.{ .byte = .{ .at = at, .select = true } }) else writing.enterCell(.{ .parent = g, .region = 0, .index = tg.index, .cell = @intCast(cell), .offset = at });
+            cell_drag = true;
             hit = true;
         }
         if (hit) {
@@ -927,6 +951,9 @@ pub fn galleyLastLines() [2]usize {
     while (lines.next()) |_| {}
     return .{ lines.line, galley_line };
 }
+
+/// The pointer went down in a table's cell, and is held.
+var cell_drag = false;
 
 /// The caret's byte when it was last drawn.
 var galley_seen_byte: usize = 0;

@@ -113,7 +113,21 @@ pub const InFlow = struct {
 
 /// The table (item `index` of the caret's flow), its cell, row by row, and
 /// the byte in the cell's markup.
-pub const InCell = struct { index: usize, cell: u32, offset: u32 = 0 };
+pub const InCell = struct {
+    index: usize,
+    cell: u32,
+    offset: u32 = 0,
+    /// The selection's other end, in the same cell.
+    anchor: ?u32 = null,
+    /// Where Up and Down keep it, along the line.
+    column: ?f64 = null,
+
+    /// What is selected, in order.
+    pub fn selection(c: InCell) ?[2]u32 {
+        const a = c.anchor orelse return null;
+        return if (a == c.offset) null else .{ @min(a, c.offset), @max(a, c.offset) };
+    }
+};
 
 /// What is edited as an expression.
 pub const Target = union(enum) {
@@ -229,7 +243,7 @@ pub const Act = union(enum) {
     /// Out of the table, after it.
     leave_table,
 
-    // In an expression.
+    // In a cell or an expression.
 
     /// To a byte of its source, selecting on the way or not; `inside` a
     /// field without braces that ends there.
@@ -272,6 +286,10 @@ pub const Text = struct {
     /// the last layout. (Worked out when asked for: a long flow's take
     /// time.)
     stops: *const fn (Parent, usize) []const Stop,
+    /// Places the stops of a cell's text, each on its line there and how
+    /// far along (from the table's edge, so columns agree from cell to
+    /// cell). Left as they are, when it does not show.
+    lines: *const fn (InFlow, InCell, []Stop) void,
     /// Where each place in an expression (its source and its regions
     /// given) shows, from the last layout. What does not show is left.
     seen: *const fn (Allocator, Target, []const u8, regions.Rows, []const regions.Place, []regions.Seen) void,

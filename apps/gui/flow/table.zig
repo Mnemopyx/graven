@@ -9,6 +9,9 @@ const layout = @import("graven_layout");
 const keymap = @import("../keymap.zig");
 const kact = keymap.act;
 const app = @import("../main.zig");
+const doc = @import("../doc.zig");
+const canvas_colours = @import("../canvas/colours.zig");
+const kit = @import("graven_tools").writing;
 const writing = @import("../writing.zig");
 const Parent = layout.model.Parent;
 const FlowTable = layout.model.FlowTable;
@@ -24,7 +27,8 @@ pub fn insertTable() void {
     writing.act(.{ .table = .{ .cols = 3, .cells = &empty, .header = true } });
 }
 
-/// An action of mode `canvas.flow.table`; whether it was one.
+/// An action of mode `canvas.flow.table` (the caret's motions, erasing and
+/// selecting are the flow's, `edit.flowAction`); whether it was one.
 pub fn tableAction(inv: keymap.Invocation) bool {
     if (writing.cell() == null) return false;
     writing.act(switch (inv.action) {
@@ -35,14 +39,6 @@ pub fn tableAction(inv: keymap.Invocation) bool {
         kact("text.table.remove-column") => .{ .reshape = .{ .add = false, .column = true } },
         kact("text.table.next-cell") => .{ .cell = if (inv.arg == 1) .prev else .next },
         kact("text.table.next-row") => .{ .cell = .next_row },
-        kact("text.table.row-up") => .{ .cell = .above },
-        kact("text.table.row-down") => .{ .cell = .below },
-        kact("text.table.caret-left") => .{ .go = .{ .by = .char_prev } },
-        kact("text.table.caret-right") => .{ .go = .{ .by = .char_next } },
-        kact("text.table.caret-start") => .{ .go = .{ .by = .line_start } },
-        kact("text.table.caret-end") => .{ .go = .{ .by = .line_end } },
-        kact("text.table.delete-back") => .{ .erase = .{ .by = .char_prev } },
-        kact("text.table.delete-forward") => .{ .erase = .{ .by = .char_next } },
         else => return false,
     });
     return true;
@@ -154,6 +150,8 @@ pub fn drawGalleyTable(g: GalleyTable, t: FlowTable, rs: dvui.RectScale, f: dvui
         const c = ce.cell % cols;
         const cr: dvui.Rect.Physical = .{ .x = o.x + g.xs[c] * s, .y = o.y + g.ys[r] * s, .w = (g.xs[c + 1] - g.xs[c]) * s, .h = (g.ys[r + 1] - g.ys[r]) * s };
         cr.fill(.{}, .{ .color = .{ .color = tint } });
+        if (writing.cellSelection()) |sel| drawSelection(g, t, rs, f, ce.cell, sel, canvas_colours.now.selected.opacity(0.28));
+        laid = .{ .index = g.index, .font = f, .width = g.xs[cols] };
     };
     const lw = @max(1, s);
     const w = g.xs[cols] * s;
@@ -172,23 +170,99 @@ pub fn drawGalleyTable(g: GalleyTable, t: FlowTable, rs: dvui.RectScale, f: dvui
         const r: dvui.Rect.Physical = .{ .x = o.x + wd.x * s, .y = o.y + wd.y * s, .w = wd.w * s, .h = wf.lineHeight() * s };
         dvui.renderText(.{ .font = wf, .text = text, .rs = .{ .r = r, .s = s }, .color = ink }) catch {};
     }
-    // The caret: after the last word that starts before it, or at the
-    // cell's start.
+    // The caret, or what is selected.
     if (editing) |ce| if (ce.cell < rows * cols) {
-        const row = ce.cell / cols;
-        const col = ce.cell % cols;
-        const wf = if (row == 0 and t.header) f.withWeight(.bold) else f;
-        const text = cellText(t, ce.cell);
-        var cx: f32 = g.xs[col] + galley_pad;
-        var cy: f32 = g.ys[row] + galley_pad;
-        for (g.words) |wd| if (wd.cell == ce.cell and wd.from <= ce.offset) {
-            const upto = @min(ce.offset, wd.from + wd.len);
-            cx = wd.x + wf.textSize(text[wd.from..upto]).w;
-            if (ce.offset > wd.from + wd.len) cx += wf.textSize(text[wd.from + wd.len .. ce.offset]).w;
-            cy = wd.y;
-        };
-        const x = o.x + cx * s;
-        const y = o.y + cy * s;
+        const wf = fontOf(t, cols, ce.cell, f);
+        if (writing.cellSelection() != null) return;
+        const p = placeOf(g, t, f, ce.cell, ce.offset);
+        const x = o.x + p.x * s;
+        const y = o.y + p.y * s;
         text_cursor.draw(.{ .x = x, .y = y + wf.lineHeight() * s }, .{ .x = x, .y = y }, .{ .bold = wf.weight == .bold, .stem = text_cursor.stemOf(wf, s) });
     };
+}
+
+fn fontOf(t: FlowTable, cols: usize, cell: usize, f: dvui.Font) dvui.Font {
+    return if (cell < cols and t.header) f.withWeight(.bold) else f;
+}
+
+/// Where byte `offset` of cell `cell` is, in the table's units, and its
+/// line there: after the last word that starts before it, or at the cell's
+/// start.
+fn placeOf(g: GalleyTable, t: FlowTable, f: dvui.Font, cell: u32, offset: u32) struct { x: f32, y: f32, line: usize } {
+    const cols = g.xs.len - 1;
+    const wf = fontOf(t, cols, cell, f);
+    const text = cellText(t, cell);
+    const at = @min(offset, text.len);
+    const top = g.ys[cell / cols] + galley_pad;
+    var x: f32 = g.xs[cell % cols] + galley_pad;
+    var y: f32 = top;
+    for (g.words) |wd| if (wd.cell == cell and wd.from <= at) {
+        const end = wd.from + wd.len;
+        x = wd.x + wf.textSize(text[wd.from..@min(at, end)]).w;
+        if (at > end) x += wf.textSize(text[end..at]).w;
+        y = wd.y;
+    };
+    return .{ .x = x, .y = y, .line = @intFromFloat(@round((y - top) / f.lineHeight())) };
+}
+
+/// What is selected of cell `cell`, tinted, a piece a line.
+fn drawSelection(g: GalleyTable, t: FlowTable, rs: dvui.RectScale, f: dvui.Font, cell: u32, sel: [2]u32, tint: dvui.Color) void {
+    const text = cellText(t, cell);
+    var from: ?@TypeOf(placeOf(g, t, f, cell, 0)) = null;
+    var to: f32 = 0;
+    var k = sel[0];
+    while (true) {
+        const p = placeOf(g, t, f, cell, k);
+        if (from == null or p.line != from.?.line) {
+            if (from) |a| fillLine(rs, a.x, a.y, to, f, tint);
+            from = p;
+        }
+        to = p.x;
+        if (k >= sel[1] or k >= text.len) break;
+        k += std.unicode.utf8ByteSequenceLength(text[k]) catch 1;
+    }
+    fillLine(rs, from.?.x, from.?.y, to, f, tint);
+}
+
+fn fillLine(rs: dvui.RectScale, x0: f32, y: f32, x1: f32, f: dvui.Font, tint: dvui.Color) void {
+    (dvui.Rect.Physical{ .x = rs.r.x + x0 * rs.s, .y = rs.r.y + y * rs.s, .w = (x1 - x0) * rs.s, .h = f.lineHeight() * rs.s }).fill(.{}, .{ .color = .{ .color = tint } });
+}
+
+/// The byte of cell `cell` nearest (`x`, `y`), the table's units.
+pub fn offsetAt(g: GalleyTable, t: FlowTable, f: dvui.Font, cell: u32, x: f32, y: f32) u32 {
+    const text = cellText(t, cell);
+    const h = f.lineHeight();
+    var best: u32 = 0;
+    var least = std.math.inf(f32);
+    var k: u32 = 0;
+    while (true) {
+        const p = placeOf(g, t, f, cell, k);
+        // On its own line first.
+        const d = @abs(p.x - x) + 1e4 * @max(0, @max(p.y - y, y - p.y - h));
+        if (d < least) {
+            least = d;
+            best = k;
+        }
+        if (k >= text.len) return best;
+        k += std.unicode.utf8ByteSequenceLength(text[k]) catch 1;
+    }
+}
+
+/// The table the caret was drawn in last: how it is laid out again, for
+/// the lines its text is on.
+var laid: ?struct { index: usize, font: dvui.Font, width: f32 } = null;
+
+/// Places stops `sts` of cell `e` of a table in flow `f` as the flow's
+/// editor shows them (`writing.zig` gives the caret's motions this).
+pub fn cellLines(f: kit.InFlow, e: kit.InCell, sts: []kit.Stop) void {
+    const l = laid orelse return;
+    if (l.index != e.index) return;
+    const t = kit.cell.tableOf(&doc.state.model, .{ .flow = f, .cell = e }) orelse return;
+    const g = layGalleyTable(dvui.currentWindow().arena(), t, e.index, l.font, l.width) catch return;
+    if (e.cell >= (g.ys.len - 1) * (g.xs.len - 1)) return;
+    for (sts) |*st| {
+        const p = placeOf(g, t, l.font, e.cell, st.offset);
+        st.segment = p.line;
+        st.along = p.x;
+    }
 }

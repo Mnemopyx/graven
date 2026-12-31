@@ -58,7 +58,7 @@ fn handOf(h: *?Hand) *Hand {
 var subject: kit.Text = undefined;
 
 fn view(style: ?layout.model.StyleId) kit.Session.View {
-    subject = .{ .m = &doc.state.model, .stops = caret.shownStops, .seen = @import("eq_edit.zig").seenPlaces };
+    subject = .{ .m = &doc.state.model, .stops = caret.shownStops, .seen = @import("eq_edit.zig").seenPlaces, .lines = @import("flow/table.zig").cellLines };
     return .{ .of = &subject, .rev = doc.state.model.revision, .conditions = .{ .options = .{ .style = style } } };
 }
 
@@ -84,6 +84,11 @@ pub fn cell() ?Cell {
     const e = c.cell orelse return null;
     const f = c.flow orelse return null;
     return .{ .parent = f.parent, .region = f.region, .index = e.index, .cell = e.cell, .offset = e.offset };
+}
+
+/// What is selected in the table's cell the caret is in, its bytes.
+pub fn cellSelection() ?[2]u32 {
+    return (now().cell orelse return null).selection();
 }
 
 pub fn expression() ?Expression {

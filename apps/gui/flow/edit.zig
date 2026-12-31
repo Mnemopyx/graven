@@ -29,7 +29,7 @@ pub fn flowAction(inv: keymap.Invocation) bool {
         kact("text.edit.cut") => {
             copyFlowSelection();
             writing.apart();
-            if (writing.selection() != null) act(.{ .erase = .{ .by = .char_prev } });
+            if (writing.selection() != null or writing.cellSelection() != null) act(.{ .erase = .{ .by = .char_prev } });
             writing.apart();
         },
         kact("text.edit.paste"), kact("text.edit.paste-plain") => {
@@ -173,6 +173,12 @@ var flow_clip: struct {
 /// is kept too, for Paste.
 fn copyFlowSelection() void {
     const c = writing.flow() orelse return;
+    if (writing.cell()) |e| {
+        const sel = writing.cellSelection() orelse return;
+        const t = doc.state.model.flowItems(e.parent, e.region)[e.index].what.table;
+        dvui.clipboardTextSet(t.cells[e.cell][sel[0]..sel[1]]);
+        return;
+    }
     const sel = writing.selection() orelse return;
     const text = doc.state.model.flowText(doc.state.gpa, c.parent, c.region, sel[0], sel[1]) catch return;
     defer doc.state.gpa.free(text);
@@ -326,11 +332,11 @@ pub var last_case: usize = 0;
 /// The text-mark keys as ribbon buttons: the same actions their keys run.
 pub const handlers = blk: {
     const names = [_][]const u8{
-        "text.style.bold",             "text.style.italic",          "text.style.underline",        "text.style.strike",
-        "text.style.superscript",      "text.style.subscript",       "text.paragraph.heading-1",    "text.paragraph.heading-2",
-        "text.paragraph.heading-3",    "text.paragraph.body",        "text.insert-table",           "text.table.add-row",
-        "text.table.add-column",       "text.table.remove-row",      "text.table.remove-column",
-        "text.edit.case-upper",        "text.edit.case-lower",       "text.edit.case-title",
+        "text.style.bold",          "text.style.italic",     "text.style.underline",     "text.style.strike",
+        "text.style.superscript",   "text.style.subscript",  "text.paragraph.heading-1", "text.paragraph.heading-2",
+        "text.paragraph.heading-3", "text.paragraph.body",   "text.insert-table",        "text.table.add-row",
+        "text.table.add-column",    "text.table.remove-row", "text.table.remove-column", "text.edit.case-upper",
+        "text.edit.case-lower",     "text.edit.case-title",
     };
     var out: [names.len]app.ButtonHandler = undefined;
     for (names, &out) |n, *h| h.* = app.handler(n, struct {

@@ -45,7 +45,7 @@ const Bench = struct {
         const S = struct {
             var text: w.Text = undefined;
         };
-        S.text = .{ .m = &b.m, .stops = stops, .seen = seen };
+        S.text = .{ .m = &b.m, .stops = stops, .seen = seen, .lines = lines };
         return .{ .of = &S.text, .rev = b.m.revision, .conditions = .{ .options = .{ .style = b.style } } };
     }
 
@@ -70,6 +70,14 @@ const Bench = struct {
         out.append(a, .{ .index = shown.m.flowItems(p, region).len, .parent = p, .segment = at.segment, .along = at.along }) catch unreachable;
         layout.caret.mark(out.items, shown.m.flowItems(p, region));
         return out.items;
+    }
+
+    /// A cell's text six to a line.
+    fn lines(_: w.InFlow, _: w.InCell, sts: []w.Stop) void {
+        for (sts, 0..) |*s, k| {
+            s.segment = k / 6;
+            s.along = @floatFromInt(k % 6);
+        }
     }
 
     /// A byte a mm wide, a field a mm above or below what it is on.
@@ -273,4 +281,40 @@ test "writing an expression: from region to region" {
     try b.act(.{ .source = .{ .text = "cd", .then = .{ .byte = 1 } } });
     for ([_][]const u8{ "^", "2" }) |t| try b.act(.{ .type = t });
     try testing.expectEqualStrings("c^2d", b.source());
+}
+
+test "writing in a table's cell: words, lines and selections as in any text; up and down through its lines, then the cells" {
+    var b: Bench = undefined;
+    try b.init();
+    defer b.deinit();
+    const cells = [_][]const u8{ "one two three", "b", "cde", "d" };
+    try b.act(.{ .table = .{ .cols = 2, .cells = &cells, .header = true } });
+    const at = struct {
+        fn f(x: *Bench, cell: u32, offset: u32) !void {
+            const c = x.hand.caret().cell.?;
+            try testing.expectEqual([2]u32{ cell, offset }, [2]u32{ c.cell, c.offset });
+        }
+    }.f;
+    try b.act(.{ .byte = .{ .at = 3 } });
+    try b.act(.{ .go = .{ .by = .word_next } });
+    try at(&b, 0, 4);
+    try b.act(.{ .go = .{ .by = .line_down } });
+    try at(&b, 0, 10);
+    try b.act(.{ .go = .{ .by = .line_down } });
+    try at(&b, 0, 13);
+    // Out below, in the column it began in, and back.
+    try b.act(.{ .go = .{ .by = .line_down } });
+    try at(&b, 2, 3);
+    try b.act(.{ .go = .{ .by = .line_up } });
+    try at(&b, 0, 13);
+    try b.act(.{ .go = .{ .by = .line_up } });
+    try at(&b, 0, 10);
+    try b.act(.{ .go = .{ .by = .word_prev } });
+    try b.act(.{ .go = .{ .by = .word_prev, .select = true } });
+    try testing.expectEqual([2]u32{ 4, 8 }, b.hand.caret().cell.?.selection().?);
+    try b.act(.{ .type = "2 " });
+    try testing.expectEqualStrings("one 2 three", w.cell.tableOf(&b.m, b.hand.caret()).?.cells[0]);
+    try b.act(.{ .erase = .{ .by = .word_prev } });
+    try testing.expectEqualStrings("one three", w.cell.tableOf(&b.m, b.hand.caret()).?.cells[0]);
+    try at(&b, 0, 4);
 }

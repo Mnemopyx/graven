@@ -41,44 +41,39 @@ pub fn make(m: *Maker, act: w.Act) Maker.Error!void {
     const text = textOf(t, e.cell);
     const at = @min(e.offset, @as(u32, @intCast(text.len)));
     const total = t.rows() * t.cols;
+    const picked = e.selection();
+    const over = picked orelse [2]u32{ at, at };
     switch (act) {
-        .type => |s| try put(m, text, .{ at, at }, s),
+        .type => |s| try put(m, text, over, s),
         .paste => |p| {
             // A cell is one line.
             const line = try m.a.dupe(u8, p.text);
             std.mem.replaceScalar(u8, line, '\n', ' ');
-            try put(m, text, .{ at, at }, line);
+            try put(m, text, over, line);
             m.moved = true;
         },
         .erase => |x| {
-            const r: [2]u32 = switch (x) {
-                .by => |by| switch (by) {
-                    .char_prev => .{ before(text, at), at },
-                    .char_next => .{ at, after(text, at) },
-                    .line_start => .{ 0, at },
-                    else => return,
+            const r: [2]u32 = if (picked) |p| p else switch (x) {
+                .by => |by| blk: {
+                    const sts = try stopsOf(m, e.*, text);
+                    const to = sts[layout.caret.motion(sts, find(sts, at), by, null)].offset;
+                    break :blk .{ @min(at, to), @max(at, to) };
                 },
                 .line => .{ 0, @intCast(text.len) },
                 .line_end => .{ at, @intCast(text.len) },
             };
             if (r[0] != r[1]) try put(m, text, r, "");
         },
-        // On out of the cell's end, into the one beside it.
-        .go => |g| switch (g.by) {
-            .char_prev => if (at > 0) {
-                e.offset = before(text, at);
-            } else if (e.cell > 0) toCell(m, t, e.cell - 1),
-            .char_next => if (at < text.len) {
-                e.offset = after(text, at);
-            } else if (e.cell + 1 < total) {
-                toCell(m, t, e.cell + 1);
-                e.offset = 0;
-            },
-            .line_start => e.offset = 0,
-            .line_end => e.offset = @intCast(text.len),
-            .line_up => return make(m, .{ .cell = .above }),
-            .line_down => return make(m, .{ .cell = .below }),
-            else => {},
+        .go => |g| try go(m, t, text, g.by, g.select),
+        .select_all => {
+            to_(e, @intCast(text.len));
+            if (text.len > 0) e.anchor = 0;
+        },
+        .unselect => e.anchor = null,
+        .byte => |b| {
+            const from = e.anchor orelse at;
+            to_(e, @min(b.at, @as(u32, @intCast(text.len))));
+            if (b.select) e.anchor = from;
         },
         .cell => |to| switch (to) {
             .prev => if (e.cell > 0) toCell(m, t, e.cell - 1),
@@ -100,7 +95,7 @@ pub fn make(m: *Maker, act: w.Act) Maker.Error!void {
             const nrow = if (r.add and !r.column) row + 1 else @min(row, nt.rows() - 1);
             const ncol = if (r.add and r.column) col + 1 else @min(col, nt.cols - 1);
             e.cell = @intCast(nrow * nt.cols + ncol);
-            e.offset = 0;
+            to_(e, 0);
         },
         .leave_table => return leave(m, t),
         else => {},
@@ -115,7 +110,7 @@ fn textOf(t: FlowTable, cell: usize) []const u8 {
 fn put(m: *Maker, text: []const u8, r: [2]u32, s: []const u8) Maker.Error!void {
     const e = &m.caret.cell.?;
     try m.edit(.{ .set_cell = .{ .index = e.index, .cell = e.cell, .text = try std.mem.concat(m.a, u8, &.{ text[0..r[0]], s, text[r[1]..] }) } });
-    e.offset = r[0] + @as(u32, @intCast(s.len));
+    to_(e, r[0] + @as(u32, @intCast(s.len)));
     m.joins = true;
 }
 
@@ -123,7 +118,85 @@ fn put(m: *Maker, text: []const u8, r: [2]u32, s: []const u8) Maker.Error!void {
 fn toCell(m: *Maker, t: FlowTable, cell: u32) void {
     const e = &m.caret.cell.?;
     e.cell = cell;
-    e.offset = @intCast(textOf(t, cell).len);
+    to_(e, @intCast(textOf(t, cell).len));
+}
+
+/// The caret at byte `at` of its cell, nothing selected.
+fn to_(e: *w.InCell, at: u32) void {
+    e.offset = at;
+    e.anchor = null;
+    e.column = null;
+}
+
+/// The motions every text's caret has, over the cell's own stops, as it
+/// shows; past the cell's ends, into the cell beside, above or below.
+fn go(m: *Maker, t: FlowTable, text: []const u8, by: w.Motion, select: bool) Maker.Error!void {
+    const e = &m.caret.cell.?;
+    // Without selecting, a selection falls to its start or its end first.
+    if (!select and (by == .char_prev or by == .char_next)) if (e.selection()) |r| return to_(e, if (by == .char_prev) r[0] else r[1]);
+    const sts = try stopsOf(m, e.*, text);
+    const i = find(sts, e.offset);
+    const j = layout.caret.motion(sts, i, by, e.column);
+    if (!select) switch (by) {
+        .char_prev, .word_prev => if (i == 0) {
+            if (e.cell > 0) toCell(m, t, e.cell - 1);
+            return;
+        },
+        .char_next, .word_next => if (i + 1 == sts.len) {
+            if (e.cell + 1 < t.rows() * t.cols) {
+                toCell(m, t, e.cell + 1);
+                to_(e, 0);
+            }
+            return;
+        },
+        .line_up, .line_down => {
+            const column = e.column orelse sts[i].along;
+            const last = sts[if (by == .line_up) 0 else sts.len - 1].segment;
+            if (sts[i].segment != last) {
+                to_(e, sts[j].offset);
+            } else {
+                const was = e.cell;
+                try make(m, .{ .cell = if (by == .line_up) .above else .below });
+                if (m.caret.cell == null) return;
+                // (There is none above the first row.)
+                if (e.cell == was) return;
+                const there = try stopsOf(m, e.*, textOf(t, e.cell));
+                const line = there[if (by == .line_up) there.len - 1 else 0].segment;
+                var best: ?w.Stop = null;
+                for (there) |st| {
+                    if (st.segment != line) continue;
+                    if (best == null or @abs(st.along - column) < @abs(best.?.along - column)) best = st;
+                }
+                to_(e, best.?.offset);
+            }
+            e.column = column;
+            return;
+        },
+        else => {},
+    };
+    const from = e.anchor orelse e.offset;
+    const column = if (by == .line_up or by == .line_down) e.column orelse sts[i].along else null;
+    to_(e, sts[j].offset);
+    e.column = column;
+    if (select) e.anchor = from;
+}
+
+/// Every place for the caret in the text of cell `e`, as it shows.
+fn stopsOf(m: *Maker, e: w.InCell, text: []const u8) Maker.Error![]w.Stop {
+    const f = m.caret.flow.?;
+    var out: std.ArrayList(w.Stop) = .empty;
+    var k: u32 = 0;
+    while (true) : (k = after(text, k)) {
+        try out.append(m.a, .{ .index = 0, .offset = k, .parent = f.parent, .along = @floatFromInt(out.items.len) });
+        if (k >= text.len) break;
+    }
+    layout.caret.mark(out.items, &.{.{ .what = .{ .run = .{ .content = text } } }});
+    m.text.lines(f, e, out.items);
+    return out.items;
+}
+
+fn find(sts: []const w.Stop, at: u32) usize {
+    return layout.caret.at(sts, .{ .index = 0, .offset = at }).?;
 }
 
 /// Out of the table, after the break that follows it. A last row left
@@ -141,13 +214,6 @@ fn leave(m: *Maker, t: FlowTable) Maker.Error!void {
     }
     f.* = f.at(.{ .index = @min(e.index + 2, m.text.m.flowItems(f.parent, f.region).len) });
     m.caret.cell = null;
-}
-
-fn before(s: []const u8, at: u32) u32 {
-    if (at == 0) return 0;
-    var k = at - 1;
-    while (k > 0 and (s[k] & 0xC0) == 0x80) k -= 1;
-    return k;
 }
 
 fn after(s: []const u8, at: u32) u32 {
