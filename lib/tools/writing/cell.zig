@@ -184,15 +184,9 @@ fn go(m: *Maker, t: FlowTable, text: []const u8, by: w.Motion, select: bool) Mak
 /// Every place for the caret in the text of cell `e`, as it shows.
 fn stopsOf(m: *Maker, e: w.InCell, text: []const u8) Maker.Error![]w.Stop {
     const f = m.caret.flow.?;
-    var out: std.ArrayList(w.Stop) = .empty;
-    var k: u32 = 0;
-    while (true) : (k = after(text, k)) {
-        try out.append(m.a, .{ .index = 0, .offset = k, .parent = f.parent, .along = @floatFromInt(out.items.len) });
-        if (k >= text.len) break;
-    }
-    layout.caret.mark(out.items, &.{.{ .what = .{ .run = .{ .content = text } } }});
-    m.text.lines(f, e, out.items);
-    return out.items;
+    const out = try layout.caret.textStops(m.a, text, f.parent);
+    m.text.lines(f, e, out);
+    return out;
 }
 
 fn find(sts: []const w.Stop, at: u32) usize {
@@ -214,13 +208,6 @@ fn leave(m: *Maker, t: FlowTable) Maker.Error!void {
     }
     f.* = f.at(.{ .index = @min(e.index + 2, m.text.m.flowItems(f.parent, f.region).len) });
     m.caret.cell = null;
-}
-
-fn after(s: []const u8, at: u32) u32 {
-    if (at >= s.len) return @intCast(s.len);
-    var k = at + 1;
-    while (k < s.len and (s[k] & 0xC0) == 0x80) k += 1;
-    return k;
 }
 
 /// Table `t` with a row or a column put in at `at`, or taken out; null:

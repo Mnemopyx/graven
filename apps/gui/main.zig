@@ -69,6 +69,7 @@ const section3d = @import("section3d.zig");
 const ao3d = @import("ao.zig");
 const keymap = @import("keymap.zig");
 const digraphs = @import("digraphs.zig");
+const text_cursor = @import("text_cursor.zig");
 const kact = keymap.act;
 const kmode = keymap.mode;
 comptime {
@@ -4504,7 +4505,7 @@ pub fn mergeKey(parts: anytype) u64 {
 fn historyKeys(wd: *dvui.WidgetData) void {
     if (prompts.isOpen() or leave_prompt != null) return;
     for (dvui.events()) |*e| {
-        if (keymap.shadowed(e, kmode("global"))) continue;
+        if (keymap.shadowed(e, kmode("global")) or text_cursor.takes(e)) continue;
         const inv = keymap.match1(e, kmode("global")) orelse continue;
         // Taken even where it does nothing (Ctrl+S with no document).
         _ = runAction(inv);
@@ -9077,7 +9078,7 @@ fn digraphEvents() void {
         if (e.handled) continue;
         if (!dg_entry.active()) {
             if (text_wanted == null) continue;
-            if (keymap.takenByEditor(e, kmode("text-entry"))) continue;
+            if (keymap.takenByEditor(e, kmode("text-entry")) or text_cursor.takes(e)) continue;
             const inv = keymap.match1(e, kmode("text-entry")) orelse continue;
             if (inv.action != kact("text.digraph")) continue;
             e.handled = true;

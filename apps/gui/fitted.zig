@@ -92,10 +92,19 @@ pub fn label(src: std.builtin.SourceLocation, area: dvui.Rect.Physical, place: P
 /// A text entry with room for a line of the font it is in. Nothing else
 /// makes one (`zig build checks`).
 pub fn entry(src: std.builtin.SourceLocation, init_opts: dvui.TextEntryWidget.InitOptions, opts: dvui.Options) *dvui.TextEntryWidget {
+    return entryBy(src, init_opts, opts, dvui.TextEntryWidget.processEvents);
+}
+
+/// `entry`, its keys and typing taken by `events`.
+pub fn entryBy(src: std.builtin.SourceLocation, init_opts: dvui.TextEntryWidget.InitOptions, opts: dvui.Options, events: *const fn (*dvui.TextEntryWidget) void) *dvui.TextEntryWidget {
     const f = dvui.TextEntryWidget.defaults.override(opts).fontGet();
     const line = f.sizeM(dvui.TextEntryWidget.defaultMWidth, 1);
     var o = opts;
     const least = opts.min_size_content orelse line;
     o.min_size_content = .{ .w = least.w, .h = @max(least.h, line.h) };
-    return dvui.textEntry(src, init_opts, o);
+    const te = dvui.widgetAlloc(dvui.TextEntryWidget);
+    te.init(src, init_opts, o);
+    events(te);
+    te.draw();
+    return te;
 }

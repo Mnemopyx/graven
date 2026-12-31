@@ -175,7 +175,7 @@ pub fn stops(a: Allocator, m: *const model.Model, solved: []const place.Placed, 
             };
             // Only this piece's characters (they are in order), and the one
             // a piece may start inside.
-            const cs = all_cs[charsFrom(all_cs, r.from) -| 1 .. charsFrom(all_cs, piece_end)];
+            const cs = all_cs[charsFrom(all_cs, r.from) -| 1..charsFrom(all_cs, piece_end)];
             for (l.render.items) |ri| switch (ri) {
                 .glyph => |g| {
                     if (g.source < r.from or g.source >= piece_end) continue;
@@ -253,6 +253,19 @@ pub fn stops(a: Allocator, m: *const model.Model, solved: []const place.Placed, 
     }
     mark(out, items);
     return out;
+}
+
+/// The stops of a text of its own, a cell's: each character's start, and
+/// its end, all on one line (who shows it on several moves them).
+pub fn textStops(a: Allocator, text: []const u8, parent: Parent) Allocator.Error![]Stop {
+    var out: std.ArrayList(Stop) = .empty;
+    for (text, 0..) |ch, k| {
+        if (ch & 0xC0 == 0x80) continue;
+        try out.append(a, .{ .index = 0, .offset = @intCast(k), .parent = parent, .along = @floatFromInt(out.items.len) });
+    }
+    try out.append(a, .{ .index = 0, .offset = @intCast(text.len), .parent = parent, .along = @floatFromInt(out.items.len) });
+    mark(out.items, &.{.{ .what = .{ .run = .{ .content = text } } }});
+    return out.items;
 }
 
 pub const Motion = enum {
