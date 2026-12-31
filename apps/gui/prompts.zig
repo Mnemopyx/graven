@@ -54,6 +54,7 @@ pub const Dialog = struct {
     cancel: bool = false,
 
     pub const Options = struct {
+        /// The least it is: it grows to hold what is in it.
         w: f32 = 460,
         h: f32 = 185,
         /// From the top of the window's middle region; null: in its middle.
@@ -70,8 +71,12 @@ pub const Dialog = struct {
     pub fn begin(d: *Dialog, src: std.builtin.SourceLocation, group: []const u8, title: []const u8, o: Options) bool {
         const c = app.region_rect;
         if (c.w <= 0 or c.h <= 0) return false;
-        d.* = .{ .rect = .{ .x = c.x + (c.w - o.w) / 2, .y = c.y + (o.top orelse (c.h - o.h) / 2), .w = o.w, .h = o.h }, .group = app.pushGroup(group), .fw = undefined, .body = undefined };
-        d.fw = dvui.floatingWindow(src, .{ .rect = &d.rect, .resize = .none, .modal = o.modal }, app.overlayOptions(o.overlay).override(.{ .color_fill = .{ .color = dvui.themeGet().color(.window, .fill) } }));
+        const opts = app.overlayOptions(o.overlay).override(.{ .color_fill = .{ .color = dvui.themeGet().color(.window, .fill) } });
+        const least = fitted.needed(src, opts) orelse dvui.Size{};
+        const w = @max(o.w, least.w);
+        const h = @max(o.h, least.h);
+        d.* = .{ .rect = .{ .x = c.x + (c.w - w) / 2, .y = c.y + (o.top orelse (c.h - h) / 2), .w = w, .h = h }, .group = app.pushGroup(group), .fw = undefined, .body = undefined };
+        d.fw = dvui.floatingWindow(src, .{ .rect = &d.rect, .resize = .none, .modal = o.modal }, opts);
         shown = d.fw.data().id;
         d.body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .padding = .all(12) });
         dvui.labelNoFmt(@src(), title, .{}, .{ .font = dvui.Font.theme(.heading) });

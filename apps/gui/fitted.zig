@@ -34,7 +34,7 @@ pub const Place = struct {
 };
 
 /// What a box needed when last drawn, natural; null: not drawn yet.
-fn needed(src: std.builtin.SourceLocation, opts: dvui.Options) ?dvui.Size {
+pub fn needed(src: std.builtin.SourceLocation, opts: dvui.Options) ?dvui.Size {
     return dvui.minSizeGet(dvui.parentGet().extendId(src, opts.idExtra()));
 }
 
