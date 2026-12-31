@@ -25,6 +25,7 @@ pub const flowAction = edit.flowAction;
 pub const flowItems = caret.flowItems;
 pub const flowProperties = props.flowProperties;
 pub const flowStops = caret.flowStops;
+pub const shownStops = caret.shownStops;
 pub const flowStyleClear = styles.flowStyleClear;
 pub const flowStyleProperties = styles.flowStyleProperties;
 pub const flowStyleSaveTemplate = styles.flowStyleSaveTemplate;

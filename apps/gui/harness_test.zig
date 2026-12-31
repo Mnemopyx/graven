@@ -1501,7 +1501,7 @@ test "a slot edited on the canvas outlines its objects; a click chooses one, mea
     try std.testing.expect(api.eqMeasured());
 }
 
-test "objects chosen and nudged on the canvas: Up chooses, Tab steps, arrows nudge from the neighbour and the baseline, o steps out, 0 clears, Esc types again" {
+test "objects chosen and nudged on the canvas: Ctrl+> chooses, Tab steps, arrows nudge from the neighbour and the baseline, o steps out, 0 clears, Esc types again" {
     var r = try Run.start(@src());
     defer r.stop();
     try r.key(.m, .none);
@@ -1552,12 +1552,12 @@ test "objects chosen and nudged on the canvas: Up chooses, Tab steps, arrows nud
     const back = try api.model().tileTrackText(std.testing.allocator, tile, track);
     defer std.testing.allocator.free(back);
     try std.testing.expectEqualStrings("$\\sqrt{x}$", back);
-    // Esc: typing again, the caret after it; Up chooses what is there.
+    // Esc: typing again, the caret after it; Ctrl+> chooses what is there.
     try r.key(.escape, .none);
     try r.frames(2);
     try std.testing.expect(!api.eqPicking());
     try r.key(.left, .none);
-    try r.key(.up, .none);
+    try r.key(.period, .lcontrol);
     try r.frames(2);
     try std.testing.expect(api.eqPicking());
 }
@@ -1822,6 +1822,16 @@ test "a click puts the caret anywhere inside an expression's braces: between a w
     try dvui.testing.writeText("x");
     try r.frames(2);
     try std.testing.expectEqualStrings("$\\mathrm{SxIN}^{-12}$", api.eqText().?);
+    // Up into the script, by where it shows; Down out of it.
+    try r.key(.up, .none);
+    try dvui.testing.writeText("3");
+    try r.frames(2);
+    try std.testing.expectEqualStrings("$\\mathrm{SxIN}^{3-12}$", api.eqText().?);
+    try r.key(.home, .none);
+    try r.key(.down, .none);
+    try dvui.testing.writeText("y");
+    try r.frames(2);
+    try std.testing.expectEqualStrings("$\\mathrm{SxINy}^{3-12}$", api.eqText().?);
 }
 
 test "a window's tabs: + adds a context from its pop-up (by a click, or by typing and Enter), × takes a tab off, the split button splits; a split's grip swaps sides, stacks, evens it out" {

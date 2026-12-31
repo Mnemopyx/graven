@@ -173,6 +173,11 @@ pub const Caret = struct {
     y0: f64,
     y1: f64,
 
+    /// By text whose capitals are `cap` high, on a baseline at `y`.
+    pub fn by(x: f64, y: f64, cap: f64) Caret {
+        return .{ .x = x, .y0 = y - 0.25 * cap, .y1 = y + 1.15 * cap };
+    }
+
     fn at(e: Element, x: f64) Caret {
         return .{ .x = x, .y0 = e.origin.y - 0.25 * e.cap_height, .y1 = e.origin.y + 1.15 * e.cap_height };
     }
@@ -273,10 +278,14 @@ pub const Render = struct {
             lo = b.start;
             hi = b.end;
         }
-        return self.stemIn(faces, offset, lo, hi) orelse self.stemIn(faces, offset, 0, std.math.maxInt(u32));
+        const t = self.setIn(faces, offset, lo, hi) orelse self.setIn(faces, offset, 0, std.math.maxInt(u32)) orelse return null;
+        return t.stem;
     }
 
-    fn stemIn(self: Render, faces: []const *Face, offset: u32, lo: u32, hi: u32) ?f64 {
+    /// How the text between source bytes `lo` and `hi` is set, for a caret
+    /// at `offset`: its stems' width and its capitals' height, label-frame
+    /// mm.
+    pub fn setIn(self: Render, faces: []const *Face, offset: u32, lo: u32, hi: u32) ?struct { stem: f64, cap: f64 } {
         var best: ?GlyphItem = null;
         var best_size: f64 = 0;
         for (self.items) |item| {
@@ -299,8 +308,11 @@ pub const Render = struct {
             best_size = size;
         }
         const g = best orelse return null;
-        const units = (faces[g.face].weightOf(.stem) catch null) orelse return null;
-        return units * best_size / @as(f64, @floatFromInt(faces[g.face].upem)) + 2 * g.grow;
+        const face = faces[g.face];
+        const upem: f64 = @floatFromInt(face.upem);
+        const stem = (face.weightOf(.stem) catch null) orelse return null;
+        const cap = (face.capHeight() catch null) orelse 0.7 * upem;
+        return .{ .stem = stem * best_size / upem + 2 * g.grow, .cap = cap * best_size / upem };
     }
 
     /// Where offset `offset` falls inside a text glyph whose cluster holds

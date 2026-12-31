@@ -15,6 +15,7 @@ const canvas_colours = @import("canvas/colours.zig");
 const doc = @import("doc.zig");
 const writing = @import("writing.zig");
 const source = writing.source;
+const regions = writing.regions;
 const canvas_tracks = @import("canvas/tracks.zig");
 const flow_view = @import("flow/root.zig");
 const canvas_paint = @import("canvas/paint.zig");
@@ -193,7 +194,7 @@ fn inlineMathAt(c: flow_view.TrackCursor) ?struct { item: usize, offset: u32 } {
 /// Equation mode, at the flow cursor.
 pub fn enterEquation() void {
     const c = writing.flow() orelse return;
-    const how = "type into it; Shift+arrows or a drag select; Tab: heads and fields; Up or a click chooses an object: arrows nudge it, Tab the next, o out, = - [ ] 0 i u b style it, l a large operator's limits, Esc back to typing; Esc leaves. ";
+    const how = "type into it; Shift+arrows or a drag select; Up and Down: the numerator, the scripts; Tab: heads and fields; Ctrl+> or a click chooses an object: arrows nudge it, Tab the next, o out, = - [ ] 0 i u b style it, l a large operator's limits, Esc back to typing; Esc leaves. ";
     // In a text run's math (between dollars): that run, its source edited
     // on the canvas as a legend.
     if (inlineMathAt(c)) |at| {
@@ -214,7 +215,7 @@ pub fn enterTileTrack(id: TileId) void {
     const target: writing.Target = .{ .tile_track = .{ .tile = id, .track = tr } };
     const src = target.source(dvui.currentWindow().arena(), &doc.state.model) orelse return;
     writing.enterExpression(.{ .target = target, .math = false, .offset = @intCast(src.len) });
-    app.tell("Tile text: type into it ($ starts math); Shift+arrows or a drag select; Tab: heads and fields; Up or a click chooses an object: arrows nudge it, Tab the next, o out, = - [ ] 0 i u b style it, l a large operator's limits, Esc back to typing; Esc leaves. ");
+    app.tell("Tile text: type into it ($ starts math); Shift+arrows or a drag select; Up and Down: the numerator, the scripts; Tab: heads and fields; Ctrl+> or a click chooses an object: arrows nudge it, Tab the next, o out, = - [ ] 0 i u b style it, l a large operator's limits, Esc back to typing; Esc leaves. ");
 }
 
 /// Leaves the equation: one with nothing in it goes; the flow cursor goes
@@ -543,7 +544,7 @@ pub fn eqAction(inv: keymap.Invocation) bool {
             const on: ?glyphic.Id = if (q.head) |h| headAt(&p, h) else null;
             const to = (glyphic.stops.tabStop(a, &r, p.spans, q.offset, on, back) catch null) orelse return true;
             const off: u32 = @intCast(glyphic.stops.offset(p.spans, to) orelse return true);
-            if (to == .head) writing.act(.{ .object = .{ .from = off, .to = null } }) else moveTo(off);
+            if (to == .head) writing.act(.{ .object = .{ .from = off, .to = null } }) else writing.act(.{ .byte = .{ .at = off, .inside = true } });
             return true;
         },
         kact("canvas.equation.select.all") => writing.act(.select_all),
@@ -556,6 +557,8 @@ pub fn eqAction(inv: keymap.Invocation) bool {
         kact("canvas.equation.paste") => writing.act(.{ .paste = .{ .text = dvui.clipboardText() } }),
         kact("canvas.equation.caret.left") => go(.char_prev, false),
         kact("canvas.equation.caret.right") => go(.char_next, false),
+        kact("canvas.equation.caret.up") => goVertical(.line_up),
+        kact("canvas.equation.caret.down") => goVertical(.line_down),
         kact("canvas.equation.caret.start") => go(.line_start, false),
         kact("canvas.equation.caret.end") => go(.line_end, false),
         kact("canvas.equation.select.left") => go(.char_prev, true),
@@ -753,14 +756,18 @@ pub fn drawCanvasEq(area: dvui.Rect.Physical, pi: Parent, l: layout.place.Placed
         const mine = eqBoxOf(r, c.object, piece.base);
         const before = eqBoxOf(r, c.prev, piece.base);
         const after = eqBoxOf(r, c.next, piece.base);
-        if (before) |b| strokeQuad(area, b.corners, at, l.lin, canvas_colours.now.selected.opacity(0.6), 1.5 * px);
-        if (after) |b| strokeQuad(area, b.corners, at, l.lin, canvas_colours.now.selected.opacity(0.6), 1.5 * px);
+        // (Drawn while it is chosen: while typing, the caret's region is.)
+        if (q.head != null) for ([_]?layout.render.ObjectBox{ before, after }) |x| if (x) |b| {
+            strokeQuad(area, b.corners, at, l.lin, canvas_colours.now.selected.opacity(0.6), 1.5 * px);
+        };
         if (mine) |b| {
-            strokeQuad(area, b.corners, at, l.lin, canvas_colours.now.selected, 2 * px);
-            // Its own baseline, where it stands.
-            const p0 = doc.state.view.at(area, eqPt(l.lin, at, b.baseline[0]));
-            const p1 = doc.state.view.at(area, eqPt(l.lin, at, b.baseline[1]));
-            in_view.stroke(&.{ p0, p1 }, .{ .thickness = 2 * px, .color = .{ .color = canvas_colours.now.measure_baseline } });
+            if (q.head != null) {
+                strokeQuad(area, b.corners, at, l.lin, canvas_colours.now.selected, 2 * px);
+                // Its own baseline, where it stands.
+                const p0 = doc.state.view.at(area, eqPt(l.lin, at, b.baseline[0]));
+                const p1 = doc.state.view.at(area, eqPt(l.lin, at, b.baseline[1]));
+                in_view.stroke(&.{ p0, p1 }, .{ .thickness = 2 * px, .color = .{ .color = canvas_colours.now.measure_baseline } });
+            }
             const bb = boxBounds(b);
             const cap: f64 = if (b.element < r.elements.len) r.elements[b.element].cap_height else 1;
             const m: EqMeasure = .{
@@ -780,13 +787,123 @@ pub fn drawCanvasEq(area: dvui.Rect.Physical, pi: Parent, l: layout.place.Placed
     }
     if (q.selection()) |sel| drawEqSelection(area, r, piece, sel, at, l.lin);
     if (q.head != null) return;
-    if (q.offset < piece.base) return;
-    const local = q.offset - piece.base;
-    if (piece.len > 0 and (local < piece.from or local > piece.from + piece.len)) return;
-    const c = canvas_tracks.caretAt(r, local) orelse return;
-    const p0 = doc.state.view.at(area, eqPt(l.lin, at, .{ .x = c.x, .y = c.y0 }));
-    const p1 = doc.state.view.at(area, eqPt(l.lin, at, .{ .x = c.x, .y = c.y1 }));
-    text_cursor.draw(p0, p1, .{ .stem = text_cursor.stemInRender(r, l.lin, local) });
+    const src = eqContent(q) orelse return;
+    const place: regions.Place = .{ .at = q.offset, .inside = q.inside };
+    if (!inPiece(piece, place.at)) return;
+    const rows = regions.Rows.of(a, src, q.math) catch return;
+    const in = rows.at(place);
+    // The region it is in, over the rest.
+    if (in != 0) for (r.boxes) |b| {
+        const row = rows.list[in];
+        if (b.kind == .field and b.start + piece.base == row.from and b.end + piece.base == row.to)
+            strokeQuad(area, b.corners, at, l.lin, canvas_colours.now.selected, 2 * px);
+    };
+    const c = caretIn(r, piece, rows, place) orelse return;
+    const p0 = doc.state.view.at(area, eqPt(l.lin, at, .{ .x = c.caret.x, .y = c.caret.y0 }));
+    const p1 = doc.state.view.at(area, eqPt(l.lin, at, .{ .x = c.caret.x, .y = c.caret.y1 }));
+    text_cursor.draw(p0, p1, .{ .stem = text_cursor.onCanvas(c.stem, l.lin) });
+}
+
+/// Whether piece `p` draws the caret at source byte `at`.
+fn inPiece(p: EqPiece, at: u32) bool {
+    if (at < p.base) return false;
+    return p.len == 0 or (at - p.base >= p.from and at - p.base <= p.from + p.len);
+}
+
+/// Where the caret at `p` stands in render `r` (`piece` of what is edited,
+/// its regions `rows`): as high as the text of its region, on its
+/// baseline, by what is there: after what ends there, else before what
+/// starts there; a word before a structure.
+fn caretIn(r: *const layout.render.Render, piece: EqPiece, rows: regions.Rows, p: regions.Place) ?struct { caret: layout.render.Caret, rise: f64, stem: f64 } {
+    const in = rows.at(p);
+    const row = rows.list[in];
+    const local = p.at -| piece.base;
+    const faces = app.faceTable();
+    const set = r.setIn(faces, local, row.from -| piece.base, row.to -| piece.base);
+    const any = r.setIn(faces, local, 0, std.math.maxInt(u32));
+    // (An empty field's is as a script's would be.)
+    const cap = if (set) |s| s.cap else if (any) |s| 0.7 * s.cap else 1;
+    const stem = if (set) |s| s.stem else if (any) |s| 0.7 * s.stem else 0;
+    var best: u8 = 0;
+    var x: f64 = 0;
+    var y: f64 = 0;
+    for (r.boxes) |b| {
+        const from = b.start + piece.base;
+        const to = b.end + piece.base;
+        if (p.at < from or p.at > to) continue;
+        const bb = boxBounds(b);
+        const rank: u8, const bx: f64 = if (b.kind == .field) blk: {
+            if (from != to or from != row.from or to != row.to) continue;
+            break :blk .{ 6, (bb.x0 + bb.x1) / 2 };
+        } else blk: {
+            if (rows.holding(.{ from, to }) != in) continue;
+            // A leaf's edges are its characters' (inside \mathrm{…}'s braces).
+            if (b.kind == .leaf) {
+                if (local == b.inner_end) break :blk .{ 5, bb.x1 };
+                if (local == b.inner_start) break :blk .{ 3, bb.x0 };
+                if (local < b.inner_start or local > b.inner_end) continue;
+                break :blk .{ 4, (r.caret(local) orelse continue).x };
+            }
+            break :blk if (p.at == to) .{ 2, bb.x1 } else if (p.at == from) .{ 1, bb.x0 } else continue;
+        };
+        if (rank <= best) continue;
+        best = rank;
+        x = bx;
+        y = b.baseline[0].y;
+    }
+    if (best == 0) {
+        const c = r.caret(local) orelse return null;
+        return .{ .caret = c, .rise = 0, .stem = stem };
+    }
+    return .{ .caret = .by(x, y, cap), .rise = y, .stem = stem };
+}
+
+/// Where each place in the expression `target` shows on the canvas
+/// (`writing.zig` gives the caret's motions this).
+pub fn seenPlaces(a: std.mem.Allocator, target: writing.Target, _: []const u8, rows: regions.Rows, places: []const regions.Place, out: []regions.Seen) void {
+    _ = a;
+    const q = writing.expression() orelse return;
+    if (!std.meta.eql(q.target, target)) return;
+    for (doc.state.solved, 0..) |placed, k| {
+        const pi = doc.state.model.parentAt(k);
+        for (placed.labels) |l| {
+            const piece = eqPiece(pi, l) orelse continue;
+            // Its line by where its baseline is, square to the way it runs.
+            const run = eqPt(l.lin, .{ .x = 0, .y = 0 }, .{ .x = 1, .y = 0 });
+            const long = @max(1e-12, @sqrt(run.x * run.x + run.y * run.y));
+            const u: geom.Point = .{ .x = run.x / long, .y = run.y / long };
+            const across = l.origin.y * u.x - l.origin.x * u.y;
+            const line = std.hash.Wyhash.hash(k, std.mem.asBytes(&@as(i64, @intFromFloat(@round(across * 1000)))));
+            for (places, out) |p, *o| {
+                if (o.line != null or !inPiece(piece, p.at)) continue;
+                const c = caretIn(l.render, piece, rows, p) orelse continue;
+                o.* = .{ .along = l.origin.x * u.x + l.origin.y * u.y + c.caret.x * long, .rise = c.rise, .line = line };
+            }
+        }
+    }
+}
+
+/// Up or Down: to the region above or below, or on the line of the
+/// expression's own text there; with neither, out of it to the next line
+/// of the track.
+fn goVertical(by: layout.caret.Motion) void {
+    const was = writing.expression() orelse return;
+    go(by, false);
+    const q = writing.expression() orelse return;
+    if (q.offset != was.offset or q.inside != was.inside) return;
+    const r = switch (q.target) {
+        .run => |r| r,
+        .tile_track => return,
+    };
+    const stops = flow_view.shownStops(r.parent, r.region);
+    const i = layout.caret.at(stops, .{ .index = r.item, .offset = q.offset }) orelse return;
+    const to = stops[layout.caret.motion(stops, i, by, null)];
+    if (to.parent.eql(stops[i].parent) and to.segment == stops[i].segment) return;
+    const rev = doc.state.model.revision;
+    leaveCanvasEquation();
+    // (One left empty has gone, and the caret is where it was.)
+    if (doc.state.model.revision != rev) return;
+    writing.put(.{ .parent = r.parent, .region = r.region, .index = to.index, .offset = to.offset });
 }
 
 /// The selection in an expression edited on the canvas, over what piece

@@ -32,6 +32,7 @@ pub const Stop = layout.caret.Stop;
 pub const flow = @import("flow.zig");
 pub const cell = @import("cell.zig");
 pub const expression = @import("expression.zig");
+pub const regions = @import("regions.zig");
 pub const Hand = @import("hand.zig").Hand;
 
 pub const Session = @import("../session.zig").Session(World);
@@ -161,6 +162,11 @@ pub const InExpression = struct {
     math: bool,
     /// A byte offset in the source.
     offset: u32,
+    /// At the end of a field written without braces, and in it
+    /// (`regions.Place`).
+    inside: bool = false,
+    /// Where Up and Down keep it, along the line.
+    column: ?f64 = null,
     /// An object chosen (a head reached by Tab, or any object chosen by a
     /// click, Up or Tab among objects): its source start (the caret's
     /// offset), and its end when known (a structure and its base can start
@@ -225,8 +231,9 @@ pub const Act = union(enum) {
 
     // In an expression.
 
-    /// To a byte of its source, selecting on the way or not.
-    byte: struct { at: u32, select: bool = false },
+    /// To a byte of its source, selecting on the way or not; `inside` a
+    /// field without braces that ends there.
+    byte: struct { at: u32, select: bool = false, inside: bool = false },
     /// The object from one byte to another chosen; its end may not be
     /// known.
     object: struct { from: u32, to: ?u32 },
@@ -265,6 +272,9 @@ pub const Text = struct {
     /// the last layout. (Worked out when asked for: a long flow's take
     /// time.)
     stops: *const fn (Parent, usize) []const Stop,
+    /// Where each place in an expression (its source and its regions
+    /// given) shows, from the last layout. What does not show is left.
+    seen: *const fn (Allocator, Target, []const u8, regions.Rows, []const regions.Place, []regions.Seen) void,
 };
 
 pub const Options = struct {

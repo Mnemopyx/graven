@@ -420,6 +420,8 @@ pub const action_defs = [_]A{
     .{ .name = "canvas.equation.tab", .repeat = true, .param = .int },
     .{ .name = "canvas.equation.caret.left", .repeat = true },
     .{ .name = "canvas.equation.caret.right", .repeat = true },
+    .{ .name = "canvas.equation.caret.up", .repeat = true },
+    .{ .name = "canvas.equation.caret.down", .repeat = true },
     .{ .name = "canvas.equation.caret.start", .repeat = true },
     .{ .name = "canvas.equation.caret.end", .repeat = true },
     .{ .name = "canvas.equation.select.left", .repeat = true },
@@ -948,7 +950,8 @@ pub const binds = [_]B{
 } ++ enters("canvas.equation", "canvas.equation.leave") ++ [_]B{
     .{ .mode = "canvas.equation", .chord = "tab", .action = "canvas.equation.tab", .arg = 0 },
     .{ .mode = "canvas.equation", .chord = "shift+tab", .action = "canvas.equation.tab", .arg = 1 },
-    .{ .mode = "canvas.equation", .chord = "up", .action = "canvas.equation.choose" },
+    .{ .mode = "canvas.equation", .chord = "up", .action = "canvas.equation.caret.up" },
+    .{ .mode = "canvas.equation", .chord = "down", .action = "canvas.equation.caret.down" },
     .{ .mode = "canvas.equation", .chord = "left", .action = "canvas.equation.caret.left" },
     .{ .mode = "canvas.equation", .chord = "right", .action = "canvas.equation.caret.right" },
     .{ .mode = "canvas.equation", .chord = "home", .action = "canvas.equation.caret.start" },

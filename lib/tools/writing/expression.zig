@@ -5,6 +5,7 @@ const std = @import("std");
 const layout = @import("graven_layout");
 const glyphic = @import("graven_glyphic");
 const w = @import("root.zig");
+const regions = @import("regions.zig");
 const Maker = w.Maker;
 const Allocator = std.mem.Allocator;
 
@@ -31,7 +32,12 @@ pub fn make(m: *Maker, act: w.Act) Maker.Error!void {
             if (src.len > 0) q.anchor = 0;
         },
         .unselect => q.anchor = null,
-        .byte => |b| if (b.select) extend(q, b.at) else to(q, b.at),
+        .byte => |b| {
+            if (b.select) return extend(q, b.at);
+            to(q, b.at);
+            const rows = try regions.Rows.of(m.a, src, q.math);
+            q.inside = rows.ends(b.at, false) or (b.inside and rows.ends(b.at, true));
+        },
         .object => |o| choose(q, o.from, o.to),
         .source => |s| {
             try m.edit(.{ .set_source = .{ .target = q.target, .text = s.text } });
@@ -70,6 +76,9 @@ fn typeIn(m: *Maker, was: []const u8, t: []const u8) Maker.Error!void {
     if (q.selection()) |sel| {
         src = try without(m.a, src, sel, q.math);
         at = sel[0];
+    } else if (try regions.braced(m.a, src, q.math, .{ .at = at, .inside = q.inside }, t)) |b| {
+        try m.edit(.{ .set_source = .{ .target = q.target, .text = b.text } });
+        return to(q, b.at);
     }
     const eql = std.mem.eql;
     const in_math = !q.math and layout.edit.mathAt(src, at) != null;
@@ -124,21 +133,44 @@ fn go(m: *Maker, src: []const u8, by: w.Motion, select: bool) void {
         .char_next => return to(q, sel[1]),
         else => {},
     };
-    var at = q.offset;
-    switch (by) {
-        .line_start => at = 0,
-        .line_end => at = @intCast(src.len),
-        .char_prev => for (places(m.a, src, q.math)) |x| {
-            if (x >= q.offset) break;
-            at = x;
+    const rows = regions.Rows.of(m.a, src, q.math) catch return;
+    const all = rows.places(m.a, src, q.math) catch return;
+    if (all.len == 0) return;
+    const seen = m.a.alloc(regions.Seen, all.len) catch return;
+    @memset(seen, .{});
+    // (Left and Right go by what is written alone.)
+    if (by != .char_prev and by != .char_next) m.text.seen(m.a, q.target, src, rows, all, seen);
+    const s: regions.Shown = .{ .rows = rows, .places = all, .seen = seen };
+    const i = s.find(.{ .at = q.offset, .inside = q.inside });
+    var column: ?f64 = null;
+    const j = switch (by) {
+        .char_prev, .char_next => blk: {
+            var k = i;
+            // (A selection ends at a byte, not at one of the places there.)
+            while (if (by == .char_prev) k > 0 else k + 1 < all.len) {
+                if (by == .char_prev) k -= 1 else k += 1;
+                if (!select or all[k].at != q.offset) break;
+            }
+            break :blk k;
         },
-        .char_next => for (places(m.a, src, q.math)) |x| if (x > q.offset) {
-            at = x;
-            break;
+        // The region's ends; there already, the whole expression's.
+        .line_start, .line_end => blk: {
+            const k = s.end(i, by == .line_end);
+            if (k != i) break :blk k;
+            break :blk if (by == .line_end) all.len - 1 else 0;
         },
+        .line_up, .line_down => blk: {
+            column = q.column orelse seen[i].along;
+            break :blk s.vertical(i, by == .line_up, column.?) orelse i;
+        },
+        .flow_start => 0,
+        .flow_end => all.len - 1,
         else => return,
-    }
-    if (select) extend(q, at) else to(q, at);
+    };
+    if (select) return extend(q, all[j].at);
+    to(q, all[j].at);
+    q.inside = all[j].inside;
+    q.column = column;
 }
 
 // What its source says ------------------------------------------------------
@@ -227,9 +259,21 @@ fn placesOf(a: Allocator, src: []const u8, math: bool) Allocator.Error![]const u
     };
     for (try layout.edit.chars(a, src, math)) |c| try out.appendSlice(a, &.{ c.start, c.end });
     if (parse(a, src, math)) |p| for (p.e.nodes.items, 0..) |n, k| {
-        if (!n.live or n.kind != .row or k == @backingInt(p.e.root)) continue;
+        if (!n.live or k == @backingInt(p.e.root)) continue;
         const sp = p.spans.get(@fromBackingInt(@intCast(k)));
         if (sp.start == glyphic.entry.Span.none.start) continue;
+        if (n.kind != .row) {
+            // A word in a command's braces (`\mathrm{SIN}`): between its
+            // letters.
+            if (n.kind.isStructure() or n.text.len == 0) continue;
+            const i = std.mem.indexOf(u8, src[sp.start..sp.end], n.text) orelse continue;
+            if (i == 0 or src[sp.start + i - 1] != '{') continue;
+            for (0..n.text.len + 1) |j| {
+                if (j < n.text.len and n.text[j] & 0xC0 == 0x80) continue;
+                try out.append(a, @intCast(sp.start + i + j));
+            }
+            continue;
+        }
         try out.appendSlice(a, &.{ @intCast(sp.start), @intCast(sp.end) });
     };
     std.mem.sort(u32, out.items, {}, std.sort.asc(u32));

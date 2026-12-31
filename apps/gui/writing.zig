@@ -22,6 +22,7 @@ pub const FlowPos = kit.FlowPos;
 pub const Target = kit.Target;
 pub const Expression = kit.InExpression;
 pub const source = kit.expression;
+pub const regions = kit.regions;
 pub const TrackCursor = caret.TrackCursor;
 /// The caret in a table's cell, and the flow the table is in.
 pub const Cell = struct { parent: Parent, region: usize, index: usize, cell: u32, offset: u32 = 0 };
@@ -57,7 +58,7 @@ fn handOf(h: *?Hand) *Hand {
 var subject: kit.Text = undefined;
 
 fn view(style: ?layout.model.StyleId) kit.Session.View {
-    subject = .{ .m = &doc.state.model, .stops = caret.shownStops };
+    subject = .{ .m = &doc.state.model, .stops = caret.shownStops, .seen = @import("eq_edit.zig").seenPlaces };
     return .{ .of = &subject, .rev = doc.state.model.revision, .conditions = .{ .options = .{ .style = style } } };
 }
 

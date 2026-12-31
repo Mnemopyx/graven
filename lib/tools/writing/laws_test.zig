@@ -45,7 +45,7 @@ const Bench = struct {
         const S = struct {
             var text: w.Text = undefined;
         };
-        S.text = .{ .m = &b.m, .stops = stops };
+        S.text = .{ .m = &b.m, .stops = stops, .seen = seen };
         return .{ .of = &S.text, .rev = b.m.revision, .conditions = .{ .options = .{ .style = b.style } } };
     }
 
@@ -70,6 +70,20 @@ const Bench = struct {
         out.append(a, .{ .index = shown.m.flowItems(p, region).len, .parent = p, .segment = at.segment, .along = at.along }) catch unreachable;
         layout.caret.mark(out.items, shown.m.flowItems(p, region));
         return out.items;
+    }
+
+    /// A byte a mm wide, a field a mm above or below what it is on.
+    fn seen(_: std.mem.Allocator, _: w.Target, src: []const u8, rows: w.regions.Rows, places: []const w.regions.Place, out: []w.regions.Seen) void {
+        for (places, out) |p, *o| {
+            var rise: f64 = 0;
+            var r = rows.at(p);
+            while (r != 0) : (r = rows.list[r].holder) {
+                const x = rows.list[r];
+                const second = x.kind == .fraction and x.from > x.structure[0] + 6;
+                rise += if (second or (x.kind == .scripts and std.mem.lastIndexOfScalar(u8, src[0..x.from], '_') orelse 0 > std.mem.lastIndexOfScalar(u8, src[0..x.from], '^') orelse 0)) -1 else 1;
+            }
+            o.* = .{ .along = @floatFromInt(p.at), .rise = rise, .line = 0 };
+        }
     }
 
     pub fn do(b: *Bench, comptime tag: layout.history.Tag, args: layout.history.Args(@tagName(tag)), key: u64) !layout.history.Result(@tagName(tag)) {
@@ -211,4 +225,52 @@ test "writing an expression: braces paired and passed, objects taken whole, its 
     while (try b.h.undo(&b.m)) {}
     try b.act(.{ .type = "x" });
     try testing.expectEqual(null, b.hand.caret().expression);
+}
+
+test "writing an expression: from region to region" {
+    var b: Bench = undefined;
+    try b.init();
+    defer b.deinit();
+    try b.act(.equation);
+    //                                    0123456789012345678901
+    try b.act(.{ .source = .{ .text = "ax^2+\\frac{bc}{d_{e}}", .then = .{ .byte = 1 } } });
+    const Way = struct { by: w.Motion, at: u32, inside: bool = false };
+    for ([_]Way{
+        // Into the exponent, to its end, out past it, and back.
+        .{ .by = .char_next, .at = 2 },
+        .{ .by = .line_up, .at = 3, .inside = true },
+        .{ .by = .char_next, .at = 4, .inside = true },
+        .{ .by = .char_next, .at = 4 },
+        .{ .by = .char_prev, .at = 4, .inside = true },
+        .{ .by = .line_down, .at = 4 },
+        .{ .by = .line_start, .at = 0 },
+        .{ .by = .line_end, .at = 21 },
+        // In the fraction: from its top to its bottom, and a script there.
+        .{ .by = .line_up, .at = 13 },
+        .{ .by = .line_down, .at = 20 },
+        .{ .by = .line_down, .at = 19 },
+        .{ .by = .line_up, .at = 20 },
+        .{ .by = .line_up, .at = 13 },
+        .{ .by = .line_start, .at = 11 },
+        .{ .by = .line_start, .at = 0 },
+        // Nothing above: it stays.
+        .{ .by = .line_up, .at = 0 },
+    }, 0..) |x, k| {
+        try b.act(.{ .go = .{ .by = x.by } });
+        const q = b.hand.caret().expression.?;
+        testing.expectEqual(w.regions.Place{ .at = x.at, .inside = x.inside }, w.regions.Place{ .at = q.offset, .inside = q.inside }) catch |err| {
+            std.debug.print("step {d}\n", .{k});
+            return err;
+        };
+    }
+    // Typed at the end of an exponent with no braces, it is in it.
+    try b.act(.{ .byte = .{ .at = 4 } });
+    try b.act(.{ .go = .{ .by = .char_prev } });
+    try b.act(.{ .type = "n" });
+    try testing.expectEqualStrings("ax^{2n}+\\frac{bc}{d_{e}}", b.source());
+    try testing.expectEqual(6, b.hand.caret().expression.?.offset);
+    // Written before something else, it takes what is typed alone.
+    try b.act(.{ .source = .{ .text = "cd", .then = .{ .byte = 1 } } });
+    for ([_][]const u8{ "^", "2" }) |t| try b.act(.{ .type = t });
+    try testing.expectEqualStrings("c^2d", b.source());
 }

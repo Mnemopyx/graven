@@ -69,10 +69,10 @@ fn scaleOf(m: geom.Affine) f64 {
     return @sqrt(@abs(m.a * m.d - m.b * m.c));
 }
 
-/// A stem of `r`'s text at source byte `offset`, on the canvas, device
-/// pixels (`lin`: what its label is turned and scaled by).
-pub fn stemInRender(r: *const layout.render.Render, lin: geom.Affine, offset: u32) f64 {
-    return (r.stemAt(app.faceTable(), offset) orelse return 0) * scaleOf(lin) * doc.state.view.ppm;
+/// A stem `mm` wide in a label on the canvas, device pixels (`lin`: what
+/// the label is turned and scaled by).
+pub fn onCanvas(mm: f64, lin: geom.Affine) f64 {
+    return mm * scaleOf(lin) * doc.state.view.ppm;
 }
 
 /// The stem of text the interface sets in `font` (a flow's editor, a cell),
