@@ -76,7 +76,7 @@ pub const geom = @import("graven_geom");
 pub const Face = font.Face;
 
 /// Graven's version, recorded with the files it writes.
-pub const version = "0.3.0";
+pub const version = "0.4.0";
 
 pub const Model = model.Model;
 pub const TileId = model.TileId;

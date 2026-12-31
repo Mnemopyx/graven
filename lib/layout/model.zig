@@ -5056,7 +5056,7 @@ pub const Metadata = struct {
     /// When it was first saved, and last saved.
     created: i64 = 0,
     modified: i64 = 0,
-    /// The Graven that last saved it (`Graven 0.3.0`).
+    /// The Graven that last saved it (`Graven 0.4.0`).
     application: []const u8 = "",
 
     /// Whether anything is set (dates and the application aside).
