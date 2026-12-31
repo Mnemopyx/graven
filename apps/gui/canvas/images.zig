@@ -2,6 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
+const in_view = @import("../in_view.zig");
 const redraw = @import("../redraw.zig");
 const prompts = @import("../prompts.zig");
 const layout = @import("graven_layout");
@@ -475,7 +476,10 @@ pub fn drawImages(area: dvui.Rect.Physical, space: usize, layer: layout.model.Ob
         dvui.alphaSet(1);
         // The display's white level dims it; its gamma cannot reach pixels.
         if (canvas_select.moves(map)) {
-            dvui.renderTexture(tex, .{ .r = r, .s = px }, .{ .colormod = app.pictureColor().opacity(a) }) catch {};
+            const b = layout.model.mappedBox(own, map);
+            const lo = doc.state.view.at(area, .{ .x = b.x0, .y = b.y0 });
+            const hi = doc.state.view.at(area, .{ .x = b.x1, .y = b.y1 });
+            in_view.picture(.{ lo, .{ .x = hi.x, .y = lo.y }, hi, .{ .x = lo.x, .y = hi.y } }, tex, app.pictureColor().opacity(a));
         } else turned(area, tex, own, map, app.pictureColor().opacity(a));
         dvui.alphaSet(a);
         const sel = switch (doc.state.context) {
@@ -488,15 +492,7 @@ pub fn drawImages(area: dvui.Rect.Physical, space: usize, layer: layout.model.Ob
 
 /// An image turned, skewed or mirrored: its rectangle `b` as `map` puts it.
 fn turned(area: dvui.Rect.Physical, tex: dvui.Texture, b: geom.Box, map: geom.Affine, colour: dvui.Color) void {
-    const lifo = dvui.currentWindow().lifo();
-    var tb = dvui.Triangles.Builder.init(lifo, 4, 6) catch return;
-    defer tb.deinit(lifo);
-    const q = canvas_tracks.mappedBoxPx(area, map, b);
-    const uv = [4][2]f32{ .{ 0, 1 }, .{ 1, 1 }, .{ 1, 0 }, .{ 0, 0 } };
-    for (q[0..4], uv) |p, u| tb.appendVertex(.{ .pos = p, .col = .fromColor(colour), .uv = u });
-    tb.appendTriangles(&canvas_paint.ccw(q[0], q[1], q[2], 0, 1, 2));
-    tb.appendTriangles(&canvas_paint.ccw(q[0], q[2], q[3], 0, 2, 3));
-    dvui.renderTriangles(tb.build_unowned(), tex) catch {};
+    in_view.picture(canvas_tracks.mappedBoxAt(area, map, b)[0..4].*, tex, colour);
 }
 
 /// The top-most image of the shown space under `at` on an open layer.

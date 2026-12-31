@@ -1,5 +1,6 @@
 const std = @import("std");
 const dvui = @import("dvui");
+const in_view = @import("in_view.zig");
 const redraw = @import("redraw.zig");
 const layout = @import("graven_layout");
 const glyphic = @import("graven_glyphic");
@@ -711,9 +712,9 @@ pub fn eqLocal(l: layout.place.PlacedLabel, o: geom.Point, p: geom.Point) geom.P
 }
 
 pub fn strokeQuad(area: dvui.Rect.Physical, c: [4]geom.Point, at: geom.Point, lin: geom.Affine, colour: dvui.Color, width: f32) void {
-    var pts: [4]dvui.Point.Physical = undefined;
-    for (c, &pts) |q, *o| o.* = doc.state.view.toPx(area, eqPt(lin, at, q));
-    dvui.Path.stroke(.{ .points = &pts }, .{ .thickness = width, .color = .{ .color = colour }, .closed = true });
+    var pts: [4]in_view.Px = undefined;
+    for (c, &pts) |q, *o| o.* = doc.state.view.at(area, eqPt(lin, at, q));
+    in_view.stroke(&pts, .{ .thickness = width, .color = .{ .color = colour }, .closed = true });
 }
 
 /// The equation in placed label `l` of panel `pi`, while it is edited:
@@ -737,9 +738,9 @@ pub fn drawCanvasEq(area: dvui.Rect.Physical, pi: Parent, l: layout.place.Placed
             x0 = @min(x0, b.baseline[0].x);
             x1 = @max(x1, b.baseline[1].x);
         }
-        const p0 = doc.state.view.toPx(area, eqPt(l.lin, at, .{ .x = x0, .y = 0 }));
-        const p1 = doc.state.view.toPx(area, eqPt(l.lin, at, .{ .x = x1, .y = 0 }));
-        dvui.Path.stroke(.{ .points = &.{ p0, p1 } }, .{ .thickness = px, .color = .{ .color = canvas_colours.now.measure_baseline.opacity(0.7) } });
+        const p0 = doc.state.view.at(area, eqPt(l.lin, at, .{ .x = x0, .y = 0 }));
+        const p1 = doc.state.view.at(area, eqPt(l.lin, at, .{ .x = x1, .y = 0 }));
+        in_view.stroke(&.{ p0, p1 }, .{ .thickness = px, .color = .{ .color = canvas_colours.now.measure_baseline.opacity(0.7) } });
     }
     // Every object's box: fields faintest, then leaves and structures.
     for (r.boxes) |b| {
@@ -756,9 +757,9 @@ pub fn drawCanvasEq(area: dvui.Rect.Physical, pi: Parent, l: layout.place.Placed
         if (mine) |b| {
             strokeQuad(area, b.corners, at, l.lin, canvas_colours.now.selected, 2 * px);
             // Its own baseline, where it stands.
-            const p0 = doc.state.view.toPx(area, eqPt(l.lin, at, b.baseline[0]));
-            const p1 = doc.state.view.toPx(area, eqPt(l.lin, at, b.baseline[1]));
-            dvui.Path.stroke(.{ .points = &.{ p0, p1 } }, .{ .thickness = 2 * px, .color = .{ .color = canvas_colours.now.measure_baseline } });
+            const p0 = doc.state.view.at(area, eqPt(l.lin, at, b.baseline[0]));
+            const p1 = doc.state.view.at(area, eqPt(l.lin, at, b.baseline[1]));
+            in_view.stroke(&.{ p0, p1 }, .{ .thickness = 2 * px, .color = .{ .color = canvas_colours.now.measure_baseline } });
             const bb = boxBounds(b);
             const cap: f64 = if (b.element < r.elements.len) r.elements[b.element].cap_height else 1;
             const m: EqMeasure = .{
@@ -782,9 +783,9 @@ pub fn drawCanvasEq(area: dvui.Rect.Physical, pi: Parent, l: layout.place.Placed
     const local = q.offset - piece.base;
     if (piece.len > 0 and (local < piece.from or local > piece.from + piece.len)) return;
     const c = canvas_tracks.caretAt(r, local) orelse return;
-    const p0 = doc.state.view.toPx(area, eqPt(l.lin, at, .{ .x = c.x, .y = c.y0 }));
-    const p1 = doc.state.view.toPx(area, eqPt(l.lin, at, .{ .x = c.x, .y = c.y1 }));
-    app.markCaret(p0, p1);
+    const p0 = doc.state.view.at(area, eqPt(l.lin, at, .{ .x = c.x, .y = c.y0 }));
+    const p1 = doc.state.view.at(area, eqPt(l.lin, at, .{ .x = c.x, .y = c.y1 }));
+    app.markCaret(in_view.physical(p0), in_view.physical(p1));
     canvas_tracks.speckleCaret(p0, p1);
 }
 
@@ -832,9 +833,9 @@ fn drawEqSelection(area: dvui.Rect.Physical, r: *const layout.render.Render, pie
 }
 
 fn fillQuad(area: dvui.Rect.Physical, c: [4]geom.Point, at: geom.Point, lin: geom.Affine, colour: dvui.Color) void {
-    var pts: [4]dvui.Point.Physical = undefined;
-    for (c, &pts) |q, *o| o.* = doc.state.view.toPx(area, eqPt(lin, at, q));
-    dvui.Path.fillConvex(.{ .points = &pts }, .{ .color = .{ .color = colour } });
+    var pts: [4]in_view.Px = undefined;
+    for (c, &pts) |q, *o| o.* = doc.state.view.at(area, eqPt(lin, at, q));
+    in_view.fillConvex(&pts, .{ .color = .{ .color = colour } });
 }
 
 // Pointing (decided 2026-11-20): near a container's outline the

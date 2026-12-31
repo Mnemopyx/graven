@@ -1,6 +1,7 @@
 const std = @import("std");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
+const in_view = @import("in_view.zig");
 const layout = @import("graven_layout");
 const words = @import("words.zig");
 const skl = layout.model.sketch_;
@@ -158,10 +159,7 @@ fn sketchPreview(id: layout.model.PrototypeId, ps: layout.model.PrototypeSketch)
     dvui.Path.stroke(.{ .points = &cp }, .{ .thickness = px, .color = .{ .color = canvas_colours.now.name.opacity(0.5) }, .closed = true });
     const a = dvui.currentWindow().arena();
     for (shapes) |sh| for (sh.outline.wires) |c| {
-        const pts = curves.ring(a, c.segments, .{ .tol = curves.at(k) }) catch return;
-        const phys = a.alloc(dvui.Point.Physical, pts.len) catch return;
-        for (pts, phys) |p, *o| o.* = toPx(p, k, ox, oy);
-        dvui.Path.stroke(.{ .points = phys }, .{ .thickness = 1.5 * px, .color = .{ .color = canvas_colours.now.ink }, .closed = true });
+        in_view.stroke(curves.ring(a, c.segments, .{ .to = .{ .a = k, .d = -k, .e = ox, .f = oy } }) catch return, .{ .thickness = 1.5 * px, .color = .{ .color = canvas_colours.now.ink }, .closed = true });
     };
 }
 

@@ -1,6 +1,7 @@
 const std = @import("std");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
+const in_view = @import("../in_view.zig");
 const layout = @import("graven_layout");
 const skl = layout.model.sketch_;
 const construction_style = @import("../canvas/construction.zig");
@@ -166,7 +167,7 @@ pub fn skDrawWires(area: dvui.Rect.Physical, it: sketch_session.SkPlace) void {
             skl.pieces.appendSegments(s, ar, p, &segs) catch continue;
             for (segs.items) |sg| {
                 const phys = sketch_draw.skCurve(area, it, &.{sg});
-                dvui.Path.stroke(.{ .points = phys }, .{ .thickness = 5 * px, .color = .{ .color = colours.now.selected.opacity(0.25) } });
+                in_view.stroke(phys, .{ .thickness = 5 * px, .color = .{ .color = colours.now.selected.opacity(0.25) } });
             }
         };
         const ms = skl.wires.marks(s, ar, w) catch continue;
@@ -177,9 +178,9 @@ pub fn skDrawWires(area: dvui.Rect.Physical, it: sketch_session.SkPlace) void {
             if (!mk.major and mk.index % step != 0) continue;
             const half: f64 = @as(f64, if (mk.major) 8 else 5) * per_px;
             const n: geom.Point = .{ .x = -mk.dir.y * half, .y = mk.dir.x * half };
-            const a = sketch_session.skPx(area, it, .{ .x = mk.at.x - n.x, .y = mk.at.y - n.y });
-            const b = sketch_session.skPx(area, it, .{ .x = mk.at.x + n.x, .y = mk.at.y + n.y });
-            dvui.Path.stroke(.{ .points = &.{ a, b } }, .{ .thickness = @as(f32, if (mk.major or chosen) 1.6 else 1.2) * px, .color = .{ .color = colour } });
+            const a = sketch_session.skAt(area, it, .{ .x = mk.at.x - n.x, .y = mk.at.y - n.y });
+            const b = sketch_session.skAt(area, it, .{ .x = mk.at.x + n.x, .y = mk.at.y + n.y });
+            in_view.stroke(&.{ a, b }, .{ .thickness = @as(f32, if (mk.major or chosen) 1.6 else 1.2) * px, .color = .{ .color = colour } });
         }
     }
 }

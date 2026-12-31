@@ -1,5 +1,6 @@
 const std = @import("std");
 const dvui = @import("dvui");
+const in_view = @import("../in_view.zig");
 const chrome = @import("../chrome.zig");
 const layout = @import("graven_layout");
 const icons = @import("../icons.zig");
@@ -404,7 +405,7 @@ pub fn drawConstraintMarks(area: dvui.Rect.Physical) void {
 
 fn strokeFeature(area: dvui.Rect.Physical, h: canvas_select.FeatureHit, colour: dvui.Color, width: f32) void {
     const px = dvui.windowNaturalScale();
-    dvui.Path.stroke(.{ .points = &.{ doc.state.view.toPx(area, h.p0), doc.state.view.toPx(area, h.p1) } }, .{ .thickness = width * px, .color = .{ .color = colour } });
+    in_view.stroke(&.{ doc.state.view.at(area, h.p0), doc.state.view.at(area, h.p1) }, .{ .thickness = width * px, .color = .{ .color = colour } });
 }
 
 fn layConstraintIcon(c: layout.model.Constraint) icons.GIcon {
@@ -450,10 +451,10 @@ fn drawLayFlash(area: dvui.Rect.Physical) void {
     const px = dvui.windowNaturalScale();
     if (c.kind == .equal_size) {
         const pts = [_]geom.Point{ .{ .x = box.x0, .y = box.y0 }, .{ .x = box.x1, .y = box.y0 }, .{ .x = box.x1, .y = box.y1 }, .{ .x = box.x0, .y = box.y1 }, .{ .x = box.x0, .y = box.y0 } };
-        var q: [5]dvui.Point.Physical = undefined;
-        for (pts, &q) |p, *o| o.* = doc.state.view.toPx(area, to.apply(.{ .x = p.x - off.x, .y = p.y - off.y }));
-        dvui.Path.stroke(.{ .points = &q }, .{ .thickness = 8 * px, .color = .{ .color = canvas_colours.now.listed.opacity(0.35) } });
-        dvui.Path.stroke(.{ .points = &q }, .{ .thickness = 2.5 * px, .color = .{ .color = canvas_colours.now.listed } });
+        var q: [5]in_view.Px = undefined;
+        for (pts, &q) |p, *o| o.* = doc.state.view.at(area, to.apply(.{ .x = p.x - off.x, .y = p.y - off.y }));
+        in_view.stroke(&q, .{ .thickness = 8 * px, .color = .{ .color = canvas_colours.now.listed.opacity(0.35) } });
+        in_view.stroke(&q, .{ .thickness = 2.5 * px, .color = .{ .color = canvas_colours.now.listed } });
         return;
     }
     const pos = (constrain.featureAt(m, parent, end) orelse return) + if (end.feature.vertical()) off.y else off.x;
@@ -677,16 +678,21 @@ pub fn drawTrackPath(area: dvui.Rect.Physical) void {
     if (!doc.state.model.hasParent(t.parent) or t.region >= doc.state.model.regionsIn(t.parent).len) return;
     const r = doc.state.model.regionsIn(t.parent)[t.region];
     const px = dvui.windowNaturalScale();
-    const reach = pathReach(t.parent, t.region);
-    var pts: std.ArrayList(dvui.Point.Physical) = .empty;
     const a = dvui.currentWindow().arena();
-    const steps: usize = @intFromFloat(@min(2000, @ceil(reach * 8)));
-    for (0..steps + 1) |k| {
-        const across = reach * @as(f64, @floatFromInt(k)) / @as(f64, @floatFromInt(@max(1, steps)));
-        pts.append(a, doc.state.view.toPx(area, tools.canvas.path.toCanvas(&doc.state.model, t.parent, t.region, .{ .along = r.pathAt(across), .across = across }))) catch return;
-    }
+    const Path = struct {
+        parent: @TypeOf(t.parent),
+        region: usize,
+        r: @TypeOf(r),
+        reach: f64,
+        fn at(p: @This(), k: f64) geom.Point {
+            return tools.canvas.path.toCanvas(&doc.state.model, p.parent, p.region, .{ .along = p.r.pathAt(p.reach * k), .across = p.reach * k });
+        }
+    };
+    const path = curves.followed(a, area, Path{ .parent = t.parent, .region = t.region, .r = r, .reach = pathReach(t.parent, t.region) }, Path.at, 64) catch return;
+    const pts = a.alloc(in_view.Px, path.len) catch return;
+    for (path, pts) |p, *o| o.* = doc.state.view.at(area, p);
     const ink: dvui.ColorOrGradient = .{ .color = canvas_colours.now.path_mark.opacity(0.85) };
-    if (pts.items.len >= 2) dvui.Path.stroke(.{ .points = pts.items }, .{ .thickness = 1.5 * px, .color = ink });
+    in_view.stroke(pts, .{ .thickness = 1.5 * px, .color = ink });
     for (r.path.items) |cp| {
         const at = tools.canvas.path.toCanvas(&doc.state.model, t.parent, t.region, .{ .along = cp.along, .across = cp.across });
         const q = doc.state.view.toPx(area, at);

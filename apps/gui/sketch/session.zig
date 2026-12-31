@@ -3,6 +3,7 @@ const signals = @import("../signals.zig");
 const builtin = @import("builtin");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
+const in_view = @import("../in_view.zig");
 const redraw = @import("../redraw.zig");
 const layout = @import("graven_layout");
 const canvas_select = @import("../canvas/select.zig");
@@ -196,9 +197,15 @@ pub fn skLocal(it: SkPlace, p: geom.Point) geom.Point {
     return .{ .x = p.x - it.at.x, .y = p.y - it.at.y };
 }
 
+/// Where point `p` of sketch `it` is on the screen, however far off it.
+pub fn skAt(area: dvui.Rect.Physical, it: anytype, p: geom.Point) in_view.Px {
+    if (@TypeOf(it) == SkPlace) if (it.map) |m| return doc.state.view.at(area, m.apply(p));
+    return doc.state.view.at(area, .{ .x = p.x + it.at.x, .y = p.y + it.at.y });
+}
+
+/// The same for a mark of the screen's own size (`View.toPx`).
 pub fn skPx(area: dvui.Rect.Physical, it: anytype, p: geom.Point) dvui.Point.Physical {
-    if (@TypeOf(it) == SkPlace) if (it.map) |m| return doc.state.view.toPx(area, m.apply(p));
-    return doc.state.view.toPx(area, .{ .x = p.x + it.at.x, .y = p.y + it.at.y });
+    return in_view.physical(skAt(area, it, p));
 }
 
 pub fn skAnalysis() ?skl.solver.Analysis {

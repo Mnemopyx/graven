@@ -4690,3 +4690,51 @@ test "canvas values typed: a shape's width and height, a circle's one for both, 
     try r.frames(2);
     try std.testing.expectEqual(steps + 2, api.history().stepCount());
 }
+
+test "zoom to where f64 ends: the same at any place, on curves and edges, near the origin and half a world away" {
+    var r = try Run.start(@src());
+    defer r.stop();
+    const doc = @import("doc.zig");
+    const navigate = @import("canvas/navigate.zig");
+    const S = struct {
+        /// The view asked for nearer than there is to see at (`x`, `y`), the
+        /// pointer in its middle: held to what f64 shows there, and drawn.
+        fn look(run: *Run, x: f64, y: f64) !void {
+            api.setView(x, y, 1e30);
+            const mid = api.toScreen(.{ .x = x, .y = y }).?;
+            _ = try dvui.currentWindow().addEventMouseMotion(.{ .pt = .{ .x = mid.x + 1, .y = mid.y } });
+            try run.frames(3);
+            const v = doc.state.view;
+            try std.testing.expectApproxEqRel(navigate.nearest(x, y), v.ppm, 1e-9);
+            // A pixel there is still ten places an f64 tells apart.
+            const px = 1 / v.ppm;
+            const away = @max(100, @abs(x), @abs(y));
+            try std.testing.expect(px >= 9 * std.math.floatEpsAt(f64, away) / 2);
+        }
+    };
+    for ([_][]const u8{ "hp15c", "shapes", "turned" }) |name| {
+        api.openNamed(name);
+        try r.frames(5);
+        // On its panels' outlines and the shapes'.
+        const m = api.model();
+        for (m.panels.items) |p| {
+            const o = m.posOf(p);
+            try S.look(&r, o.x, o.y);
+            try S.look(&r, o.x + p.wMm(), o.y + p.hMm() / 2);
+        }
+        try S.look(&r, 20, 30);
+    }
+    api.openNamed("hp15c");
+    try r.frames(5);
+    const far = 1.3e10;
+    const at = api.model().posOf(api.model().panels.items[0]);
+    _ = try api.act(.movePanel, .{ @as(usize, 0), .{ .x = at.x + far, .y = at.y } });
+    try r.frames(5);
+    try S.look(&r, at.x + far, at.y);
+    api.setView(at.x + far + 20, at.y + 20, 20);
+    try r.frames(3);
+    try std.testing.expectEqual(20, doc.state.view.ppm);
+    const a = api.toScreen(.{ .x = at.x + far + 20, .y = 0 }).?;
+    const b = api.toScreen(.{ .x = at.x + far + 21, .y = 0 }).?;
+    try std.testing.expectApproxEqAbs(20, b.x - a.x, 1e-3);
+}

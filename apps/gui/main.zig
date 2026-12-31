@@ -13,6 +13,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
+const in_view = @import("in_view.zig");
 const fitted_box = @import("fitted.zig");
 const clipped = @import("clipped.zig");
 const redraw = @import("redraw.zig");
@@ -526,11 +527,18 @@ pub const View = struct {
     /// look: `originView`), in the part of it the panes leave clear.
     origin: bool = false,
 
-    pub fn toPx(v: View, area: dvui.Rect.Physical, p: geom.Point) dvui.Point.Physical {
+    /// Where a place is on the screen, however far off it (`in_view.Px`).
+    pub fn at(v: View, area: dvui.Rect.Physical, p: geom.Point) in_view.Px {
         return .{
-            .x = @floatCast(area.x + area.w / 2 + (p.x - v.cx) * v.ppm),
-            .y = @floatCast(area.y + area.h / 2 - (p.y - v.cy) * v.ppm),
+            .x = area.x + area.w / 2 + (p.x - v.cx) * v.ppm,
+            .y = area.y + area.h / 2 - (p.y - v.cy) * v.ppm,
         };
+    }
+
+    /// The same as the renderer's pixels, for a mark of the screen's own
+    /// size there. A line's ends go through `in_view.stroke`.
+    pub fn toPx(v: View, area: dvui.Rect.Physical, p: geom.Point) dvui.Point.Physical {
+        return in_view.physical(v.at(area, p));
     }
 
     pub fn toMm(v: View, area: dvui.Rect.Physical, p: dvui.Point.Physical) geom.Point {
@@ -540,10 +548,19 @@ pub const View = struct {
         };
     }
 
+    /// An edge far off the view brought to where an f32 still holds the
+    /// others to a thirtieth of a pixel: it is out of sight either way.
+    fn held(x: f64, from: f32, size: f32) f64 {
+        const far = 1 << 18;
+        return std.math.clamp(x, from - far, @as(f64, from) + size + far);
+    }
+
     pub fn rect(v: View, area: dvui.Rect.Physical, b: geom.Box) dvui.Rect.Physical {
-        const tl = v.toPx(area, .{ .x = b.x0, .y = b.y1 });
-        const br = v.toPx(area, .{ .x = b.x1, .y = b.y0 });
-        return .{ .x = tl.x, .y = tl.y, .w = br.x - tl.x, .h = br.y - tl.y };
+        const tl = v.at(area, .{ .x = b.x0, .y = b.y1 });
+        const br = v.at(area, .{ .x = b.x1, .y = b.y0 });
+        const x0 = held(tl.x, area.x, area.w);
+        const y0 = held(tl.y, area.y, area.h);
+        return .{ .x = @floatCast(x0), .y = @floatCast(y0), .w = @floatCast(held(br.x, area.x, area.w) - x0), .h = @floatCast(held(br.y, area.y, area.h) - y0) };
     }
 };
 
@@ -553,7 +570,7 @@ const PieceKind = enum { ink, faint, placeholder };
 
 /// One item's outline, flattened and resolved: its overlaps removed, as
 /// simple loops and the triangles that fill them.
-const Piece = struct { region: geom.fill.Region, kind: PieceKind };
+const Piece = struct { drawn: curves.Drawn, kind: PieceKind };
 
 /// Outlines as they are drawn (`curves.Shown`), kept per render and per
 /// tile's art, each made again when it is seen from nearer; all of them
@@ -599,12 +616,12 @@ const Flat = struct {
         };
         const out = try dvui.currentWindow().arena().alloc(Piece, items.len);
         for (r.items, items, out) |item, *it, *piece| {
-            piece.* = .{ .region = .{ .loops = &.{}, .triangles = &.{} }, .kind = it.kind };
+            piece.* = .{ .drawn = .{}, .kind = it.kind };
             if (item == .glyph) {
                 if (paths_only) continue;
                 if (it.shown == null) it.shown = .of(try layout.render.glyphOutline(a, faces[item.glyph.face], item.glyph));
             }
-            piece.region = it.shown.?.get(a, seen).region;
+            piece.drawn = it.shown.?.get(a, seen);
         }
         return out;
     }
@@ -628,8 +645,7 @@ pub fn flatTile(f: *Flat, shapes: []const layout.art.Shape, seen: curves.Seen) !
 pub fn tilePieces(a: std.mem.Allocator, shapes: []const layout.art.Shape, kept: []curves.Shown, seen: curves.Seen) ![]const TilePiece {
     const out = try dvui.currentWindow().arena().alloc(TilePiece, shapes.len);
     for (shapes, kept, out) |*s, *k, *piece| {
-        const got = k.get(a, seen);
-        piece.* = .{ .shape = s, .region = got.region, .lines = got.lines };
+        piece.* = .{ .shape = s, .drawn = k.get(a, seen) };
     }
     return out;
 }
@@ -638,26 +654,27 @@ pub fn tilePieces(a: std.mem.Allocator, shapes: []const layout.art.Shape, kept: 
 /// contours as drawn for the edge.
 pub const TilePiece = struct {
     shape: *const layout.art.Shape,
-    region: geom.fill.Region,
-    lines: []const []const geom.Point,
+    drawn: curves.Drawn,
 };
 
 /// Strokes an outline's contours placed at worksheet point `at`.
 pub fn strokeOutline(area: dvui.Rect.Physical, o: geom.Region, at: geom.Point, width: f32, color: dvui.Color) void {
     const arena = dvui.currentWindow().arena();
     const seen = curves.view(area, at);
-    for (o.wires) |c| strokeLoop(area, curves.ring(arena, c.segments, seen) catch return, at, width, color);
+    for (o.wires) |c| strokeLoop(curves.ring(arena, c.segments, seen) catch return, width, color);
 }
 
-/// Strokes a closed polyline placed at worksheet point `at`.
-pub fn strokeLoop(area: dvui.Rect.Physical, line: []const geom.Point, at: geom.Point, width: f32, color: dvui.Color) void {
+/// Strokes a closed line on the screen.
+pub fn strokeLoop(line: []const in_view.Px, width: f32, color: dvui.Color) void {
     if (line.len < 2) return;
-    const lifo = dvui.currentWindow().lifo();
-    const pts = lifo.alloc(dvui.Point.Physical, line.len) catch return;
-    defer lifo.free(pts);
-    for (line, pts) |q, *out| out.* = doc.state.view.toPx(area, .{ .x = q.x + at.x, .y = q.y + at.y });
-    glowUnder(pts, true, width, color);
-    dvui.Path.stroke(.{ .points = pts }, .{ .thickness = width, .color = .{ .color = color }, .closed = true });
+    glowUnder(line, true, width, color);
+    in_view.stroke(line, .{ .thickness = width, .color = .{ .color = color }, .closed = true });
+}
+
+/// Strokes an outline's lines, kept from frame to frame.
+pub fn strokeDrawn(d: curves.Drawn, width: f32, color: dvui.Color) void {
+    const arena = dvui.currentWindow().arena();
+    for (d.lines) |l| strokeLoop(d.line(arena, l), width, color);
 }
 
 fn sq(x: f64) f64 {
@@ -2673,6 +2690,16 @@ fn frame() !dvui.App.Result {
         open_sketch_pending = null;
         if (act(.homeSpace, .{ski})) |home| sketch_session.openHome(home) else |_| tell("The sketch's own space was not made. ");
     }
+    // GRAVEN_PANEL_FAR=mm: every panel of the document moved that far across
+    // and up (how what is far from the origin is drawn; with GRAVEN_VIEW).
+    if (!panel_far_done) if (platform.env("GRAVEN_PANEL_FAR")) |v| {
+        const by = std.fmt.parseFloat(f64, v) catch 0;
+        for (doc.state.model.panels.items, 0..) |p, i| {
+            panel_far_done = true;
+            const at = doc.state.model.posOf(p);
+            act(.movePanel, .{ i, geom.Point{ .x = at.x + by, .y = at.y + by } }) catch {};
+        }
+    };
     // GRAVEN_PANEL_TURN=degrees: every panel of the document turned whole.
     if (!panel_turn_done) if (platform.env("GRAVEN_PANEL_TURN")) |v| {
         const deg = std.fmt.parseFloat(f64, v) catch 0;
@@ -2869,6 +2896,9 @@ fn frame() !dvui.App.Result {
             doc.state.view.cy = vals[1];
             doc.state.view.ppm = vals[2];
             doc.state.view.fit = null;
+            // (Over the example's own first look.)
+            doc.state.view.origin = false;
+            if (!vl.isEmpty()) fit_content[vl.active] = false;
         }
     }
     // The canvas's tools followed, before what they show is laid out.
@@ -6827,11 +6857,12 @@ pub fn revealIn(look: *View, b: geom.Box, area: dvui.Rect.Physical, central: dvu
     const need = @min((x1 - x0) / @max(b.width(), 1e-9), (y1 - y0) / @max(b.height(), 1e-9));
     const zoomed = need < look.ppm;
     if (zoomed) look.ppm = need;
-    const r = look.rect(area, b);
-    const rx0: f64 = r.x;
-    const ry0: f64 = r.y;
-    const rx1: f64 = r.x + r.w;
-    const ry1: f64 = r.y + r.h;
+    const tl = look.at(area, .{ .x = b.x0, .y = b.y1 });
+    const br = look.at(area, .{ .x = b.x1, .y = b.y0 });
+    const rx0 = tl.x;
+    const ry0 = tl.y;
+    const rx1 = br.x;
+    const ry1 = br.y;
     // The least shift, in pixels, that brings it inside.
     // Within half a pixel counts as inside (what a reveal left at the
     // margin, rounded).
@@ -7174,12 +7205,12 @@ pub fn fluorescent(c: dvui.Color) bool {
 
 /// The halo of a fluorescent stroke: wider, fainter strokes under it (the
 /// pigment's glow), on the Black Light Table only.
-pub fn glowUnder(pts: []const dvui.Point.Physical, closed: bool, width: f32, c: dvui.Color) void {
+pub fn glowUnder(pts: []const in_view.Px, closed: bool, width: f32, c: dvui.Color) void {
     if (!fluorescent(c)) return;
     const a: f32 = @as(f32, @floatFromInt(c.a)) / 255;
     const ns = dvui.windowNaturalScale();
     for ([_]f32{ 7, 4 }, [_]f32{ 0.10, 0.18 }) |grow, k| {
-        dvui.Path.stroke(.{ .points = pts }, .{ .thickness = width + grow * ns, .color = .{ .color = c.opacity(a * k) }, .closed = closed });
+        in_view.stroke(pts, .{ .thickness = width + grow * ns, .color = .{ .color = c.opacity(a * k) }, .closed = closed });
     }
 }
 
@@ -8320,6 +8351,7 @@ var env_sheet_frames: u8 = 0;
 pub var status_name_buf: [64]u8 = undefined;
 
 var track_turn_done = false;
+var panel_far_done = false;
 var panel_turn_done = false;
 /// New sketch asked for from the canvas: made at the next frame's start.
 var new_sketch_pending = false;
@@ -8738,13 +8770,13 @@ pub fn drawChecks(area: dvui.Rect.Physical, space: ?usize, only: ?CheckLayer) vo
             const lifo = dvui.currentWindow().lifo();
             for (ck.report.paths) |path| {
                 if (path.points.len < 2) continue;
-                const pts = lifo.alloc(dvui.Point.Physical, path.points.len) catch continue;
+                const pts = lifo.alloc(in_view.Px, path.points.len) catch continue;
                 defer lifo.free(pts);
-                for (path.points, pts) |q, *o| o.* = doc.state.view.toPx(area, .{ .x = q.x + at.x, .y = q.y + at.y });
+                for (path.points, pts) |q, *o| o.* = doc.state.view.at(area, .{ .x = q.x + at.x, .y = q.y + at.y });
                 const c = path.colour.color;
                 // A bead a little narrower than laid, so neighbours part.
                 const w: f32 = @max(px, @as(f32, @floatCast(path.width * 0.8 * doc.state.view.ppm)) * px);
-                dvui.Path.stroke(.{ .points = pts }, .{ .thickness = w, .color = .{ .color = display.fix(dvui.Color{ .r = c.r, .g = c.g, .b = c.b }).opacity(0.75) }, .closed = true });
+                in_view.stroke(pts, .{ .thickness = w, .color = .{ .color = display.fix(dvui.Color{ .r = c.r, .g = c.g, .b = c.b }).opacity(0.75) }, .closed = true });
             }
         }
         for (ck.report.findings, ck.areas) |f, *region| {
@@ -8757,7 +8789,7 @@ pub fn drawChecks(area: dvui.Rect.Physical, space: ?usize, only: ?CheckLayer) vo
             if (only) |o| if (o != layer) continue;
             const colour = if (f.verdict == .fail) failing else marginal;
             if (region.*) |*r| {
-                canvas_paint.fillRegion(area, r.get(doc.checks_arena.?.allocator(), curves.view(area, at)).region, at, .{ .flat = colour.opacity(0.8) });
+                canvas_paint.fill(r.get(doc.checks_arena.?.allocator(), curves.view(area, at)), .{ .flat = colour.opacity(0.8) });
             } else {
                 doc.state.view.rect(area, sheet_view.onSheet(.{ .panel = pi }, f.box)).stroke(.square, .{ .thickness = 2 * px, .color = .{ .color = colour } });
             }
@@ -13986,7 +14018,7 @@ fn statusContent() void {
     const field: dvui.Options = .{ .gravity_y = 0.5, .padding = .{ .x = 8, .w = 8, .y = 2, .h = 2 } };
     const muted: dvui.Options = .{ .color_text = .{ .color = words.ink(.quiet) } };
 
-    var pos_buf: [64]u8 = undefined;
+    var pos_buf: [96]u8 = undefined;
     // In the shown space's length unit (its own: the default units when
     // it was made).
     const su = partLength();
@@ -13995,8 +14027,9 @@ fn statusContent() void {
         const m = if (openCanvas()) m_sheet else doc.state.model.sheet.toRuler(m_sheet);
         const per = layout.units.base(su);
         const k = 1 / per;
-        // Decimals for about a hundredth of a mm.
-        const places: usize = @intFromFloat(std.math.clamp(@round(std.math.log10(per)) + 2, 0, 4));
+        // Decimals for about a hundredth of a mm, or for a pixel, nearer.
+        const usual = std.math.clamp(@round(std.math.log10(per)) + 2, 0, 4);
+        const places: usize = @intFromFloat(std.math.clamp(@ceil(std.math.log10(per * doc.state.view.ppm)), usual, 14));
         break :blk std.fmt.bufPrint(&pos_buf, "x {[x]d:.[p]}   y {[y]d:.[p]} {[s]s}", .{ .x = m.x * k, .y = m.y * k, .p = places, .s = su.symbol() }) catch "";
     } else std.fmt.bufPrint(&pos_buf, "x –   y – {s}", .{su.symbol()}) catch "";
     if (flat_view) dvui.labelNoFmt(@src(), pos, .{}, field.override(.{ .min_size_content = .{ .w = 190 }, .font = .theme(.mono) }));
@@ -15658,11 +15691,11 @@ pub fn guideSpaceDraw(area: dvui.Rect.Physical, space: usize) void {
             guide_anchor = .{ .x = r.x, .y = r.y, .w = r.w, .h = 0 };
         },
         .draw => |d| {
-            const p0 = doc.state.view.toPx(area, .{ .x = o.x + d.from[0], .y = o.y + d.from[1] });
-            const p1 = doc.state.view.toPx(area, .{ .x = o.x + d.to[0], .y = o.y + d.to[1] });
+            const p0 = doc.state.view.at(area, .{ .x = o.x + d.from[0], .y = o.y + d.from[1] });
+            const p1 = doc.state.view.at(area, .{ .x = o.x + d.to[0], .y = o.y + d.to[1] });
             construction_style.line(&.{ p0, p1 }, colors.accent.opacity(0.8), 1.5 * ns);
             const rad = 16 * ns;
-            for ([_]dvui.Point.Physical{ p0, p1 }, 0..) |p, k| {
+            for ([_]dvui.Point.Physical{ in_view.physical(p0), in_view.physical(p1) }, 0..) |p, k| {
                 const zone: dvui.Rect.Physical = .{ .x = p.x - rad, .y = p.y - rad, .w = 2 * rad, .h = 2 * rad };
                 zone.fill(.all(rad), .{ .color = .{ .color = colors.accent.opacity(0.16 * beat_pulse) } });
                 zone.stroke(.all(rad), .{ .thickness = 2 * ns, .color = .{ .color = colors.accent.opacity(beat_pulse) } });
@@ -15672,7 +15705,8 @@ pub fn guideSpaceDraw(area: dvui.Rect.Physical, space: usize) void {
                 const tr: dvui.Rect.Physical = .{ .x = p.x - sz.w * ns / 2, .y = p.y - sz.h * ns / 2, .w = sz.w * ns, .h = sz.h * ns };
                 dvui.renderText(.{ .font = f, .text = num, .rs = .{ .r = tr, .s = ns }, .color = colors.accent }) catch {};
             }
-            guide_anchor = .{ .x = p0.x - rad, .y = p0.y - rad - 4 * ns, .w = 2 * rad, .h = 0 };
+            const from = in_view.physical(p0);
+            guide_anchor = .{ .x = from.x - rad, .y = from.y - rad - 4 * ns, .w = 2 * rad, .h = 0 };
         },
         .fill => |f| {
             const ri = newestOpenTrack(pi) orelse return;

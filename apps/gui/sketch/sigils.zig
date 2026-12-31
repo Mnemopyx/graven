@@ -15,6 +15,7 @@
 
 const std = @import("std");
 const dvui = @import("dvui");
+const in_view = @import("../in_view.zig");
 const layout = @import("graven_layout");
 const words = @import("../words.zig");
 const geom = layout.geom;
@@ -666,7 +667,7 @@ pub fn draw(area: dvui.Rect.Physical, it: sketch_session.SkPlace, an: ?skl.solve
             past = @max(x / hw, y / hh);
             if (past > 1) to = .{ .x = m.x + (from.x - m.x) / past, .y = m.y + (from.y - m.y) / past };
         }
-        if (g.joined and past >= 1) dvui.Path.stroke(.{ .points = &.{ from, to } }, .{ .thickness = 0.75 * px, .color = .{ .color = colour.opacity(0.5) } });
+        if (g.joined and past >= 1) in_view.stroke(&.{ sketch_session.skAt(area, it, g.contact), .{ .x = to.x, .y = to.y } }, .{ .thickness = 0.75 * px, .color = .{ .color = colour.opacity(0.5) } });
         const drawn = strokes(g.kind);
         if (drawn.len == 0) {
             var tb: [64]u8 = undefined;

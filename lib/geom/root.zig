@@ -21,6 +21,8 @@ pub const grow = topo.grow;
 pub const simplify = topo.simplify;
 /// Curves as straight pieces for a screen (`apps/gui/curves.zig`).
 pub const flat = topo.flat;
+/// Lines and areas clipped to what a window shows (`apps/gui/in_view.zig`).
+pub const window = topo.window;
 /// Multi-channel signed distance fields: glyphs drawn at any size, grown.
 pub const msdf = @import("msdf.zig");
 /// A stroke font: text as polylines, turned and sized freely (annotations).

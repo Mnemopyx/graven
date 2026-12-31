@@ -1309,7 +1309,7 @@ fn drawCellMixed(font: dvui.Font, rect: dvui.Rect.Physical, s: f32, cap_px: f32,
                 .faint => ink.opacity(0.35),
                 .placeholder => app.colors.select.opacity(0.7),
             };
-            canvas_paint.fillRegionIn(piece.region, fr, .{ .flat = color });
+            canvas_paint.fill(piece.drawn, .{ .flat = color });
         }
         x += @floatCast((d.x1 - d.x0) * gs);
     }
@@ -1412,7 +1412,7 @@ fn drawCellMarkup(rect: dvui.Rect.Physical, pad: f32, cap_px: f32, style: layout
             .faint => ink.opacity(0.35),
             .placeholder => app.colors.select.opacity(0.7),
         };
-        canvas_paint.fillRegionIn(piece.region, fr, .{ .flat = color });
+        canvas_paint.fill(piece.drawn, .{ .flat = color });
     }
     return true;
 }

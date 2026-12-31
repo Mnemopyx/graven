@@ -2190,4 +2190,18 @@ Mnemopyx, 2026-12-30: "Flattened curve approximations of exact geometry need to 
 - **On it**: sketches (their closed areas by their own curves: `pieces.closedAreas` gives them), tiles, text drawn from outlines, line art and figures, panel edges and holes, tracks and threads, plans and check results, the Fonts window, halos, angle dimensions, round marks.
 - **3D views**: OCCT's mesh starts at 0.05 mm (a plan's: its own tolerance) and is made again in the background, a quarter of the error at a time, as a view comes nearer (`mesh_jobs.sourceMesh`, `ppm`); an edit does not wait for it. Sections follow the view's zoom too.
 - **Where it does not hold yet**: a 3D mesh stops at a million triangles (250,000 where the GPU does not draw it); reference models placed on a canvas keep 0.05 mm; a face's edges taken into a sketch are kept in the document as straight pieces within 0.02 mm, which waits on external geometry. What a file is given is unchanged.
-- **A view goes no nearer than 1,000,000 px/mm** and no farther than 0.0001 (`navigate.heldZoom`): it had no limit, and Graven stopped when zoomed far past that.
+- **How near a view goes** was a fixed 1,000,000 px/mm here; it is now f64's own resolution: see the next section.
+
+## Drawing worked out in screen coordinates (2026-12-31)
+
+Mnemopyx: "It's like the drawing of the screen should happen in screen coordinates", and "convert and filter, then send what is actually viewable to be rendered".
+
+- **The general rule, for everything drawn on the screen** (not only grids and curves): (1) a place in the drawing is made a place on the screen in f64, the view's own place taken from it first; (2) what is out of the view is dropped, and what crosses its edge is cut there; (3) curves are flattened there, against 0.1 px; (4) only then is anything an f32, for the renderer. Files keep their tolerances in millimetres.
+- **`apps/gui/in_view.zig`** is that step for lines, areas, triangles, pictures and dashes; **`apps/gui/curves.zig`** for curves; the cutting itself is zparades' `src/2d/window.zig`. `View.at` (and `sketch_session.skAt`) give f64 places; `View.toPx` / `skPx` are for one point with a mark of the screen's own size. `scripts/check-in-view.py` (in `zig build checks`) refuses lines drawn between those.
+- **The background grid** is laid out on the screen, by the remainder of the view's place, so a line's place does not lose digits far from the origin and only the lines in sight are made; decades go on down to 1e-15. Grid snap uses the same levels.
+- **What is under the pointer** is asked of outlines made the same way.
+- **The abort when zoomed far in** was there, not in the grid: it flattened whole outlines to a tolerance that shrank with the zoom, until the number of pieces no longer fitted an integer (`Arc.steps`, which now also holds its count).
+- **Kept from frame to frame** (`curves.Shown`): an outline's pieces are kept in the screen frame they were made for and moved with a pan; made again when a view is more than twice as near, or leaves the part they were made for (a view's width all round).
+- **How near a view goes** (`navigate.nearest`; Mnemopyx: "The mantissa is a resolution limit and the exponent is a scale limit"): to where neighbouring f64 values at the place looked at are a tenth of a pixel apart. That is 4.5e12 px/mm within 100 mm of the origin and about 35,000 px/mm at 13,000 km. It falls evenly with distance, so moving away at the limit eases the view out about its middle. The farthest is 1e-8 px/mm. The status bar's position has a digit for every pixel (to 14).
+- **To look at**: `GRAVEN_VIEW=cx,cy,ppm` now holds with `GRAVEN_SAMPLE`; `GRAVEN_PANEL_FAR=mm` moves the panels that far (`13000000000`: half a world), where text and outlines are as sharp as at the origin.
+- **Not on it**: 3D views, whose meshes go to the GPU as f32 about the camera's own transform.

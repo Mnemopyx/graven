@@ -11,6 +11,8 @@
 
 const std = @import("std");
 const dvui = @import("dvui");
+const in_view = @import("../in_view.zig");
+const geom = @import("graven_layout").geom;
 const curves = @import("../curves.zig");
 
 pub const Pattern = enum {
@@ -132,17 +134,20 @@ pub fn parse(s: []const u8) void {
 
 /// An open polyline in the construction pattern, its dashes running on
 /// from one piece to the next.
-pub fn line(pts: []const dvui.Point.Physical, c: dvui.Color, thick: f32) void {
+pub fn line(pts: []const in_view.Px, c: dvui.Color, thick: f32) void {
     if (pts.len < 2) return;
     const d = style.pattern.dashes();
-    if (d.len == 0) {
-        dvui.Path.stroke(.{ .points = pts }, .{ .thickness = thick, .color = .{ .color = c } });
-        return;
-    }
+    const opts: dvui.Path.StrokeOptions = .{ .thickness = thick, .color = .{ .color = c } };
+    if (d.len == 0) return in_view.stroke(pts, opts);
     const ns = dvui.windowNaturalScale();
     // The dashes scale a little with the stroke, so a heavier
     // construction line (a chosen one) keeps its look.
-    const k = ns * @max(1, thick / ns);
+    dashed(pts, d, ns * @max(1, thick / ns), 0, c, thick);
+}
+
+/// An open polyline in dashes `d` (on, off, on …, each `k` pixels a unit),
+/// the pattern `from` pixels along at its start.
+pub fn dashed(pts: []const in_view.Px, d: []const f32, k: f32, from: f64, c: dvui.Color, thick: f32) void {
     var period: f32 = 0;
     for (d) |x| period += x * k;
     // Every dash in one batch of triangles, drawn once (a dash a draw
@@ -150,14 +155,11 @@ pub fn line(pts: []const dvui.Point.Physical, c: dvui.Color, thick: f32) void {
     // skipped.
     var batch: Dashes = .{ .c = c, .thick = thick };
     defer batch.flush();
-    // Only the stretch of each piece near the clip is walked, in doubles:
-    // a line running far off the view (zoomed well in) has more dashes than
-    // can be counted, and an f32 stops moving along it.
-    const clip = dvui.clipGet();
-    const m = thick + period;
-    const lo = [2]f64{ clip.x - m, clip.y - m };
-    const hi = [2]f64{ clip.x + clip.w + m, clip.y + clip.h + m };
-    var walked: f64 = 0;
+    // Only the stretch of each piece near the clip is walked: a line
+    // running far off the view (zoomed well in) has more dashes than can be
+    // counted.
+    const clip = in_view.clip(thick + period);
+    var walked: f64 = from;
     for (1..pts.len) |i| {
         const a = [2]f64{ pts[i - 1].x, pts[i - 1].y };
         const v = [2]f64{ pts[i].x - a[0], pts[i].y - a[1] };
@@ -165,18 +167,9 @@ pub fn line(pts: []const dvui.Point.Physical, c: dvui.Color, thick: f32) void {
         if (len == 0 or !std.math.isFinite(len)) continue;
         defer walked += len;
         // Where it comes into the clip and leaves it, along its length.
-        var t: f64 = 0;
-        var end = len;
-        for (0..2) |x| {
-            if (v[x] == 0) {
-                if (a[x] < lo[x] or a[x] > hi[x]) end = 0;
-                continue;
-            }
-            const t0 = (lo[x] - a[x]) / v[x] * len;
-            const t1 = (hi[x] - a[x]) / v[x] * len;
-            t = @max(t, @min(t0, t1));
-            end = @min(end, @max(t0, t1));
-        }
+        const shown = geom.window.part(pts[i - 1], pts[i], clip) orelse continue;
+        var t = shown[0] * len;
+        const end = shown[1] * len;
         while (t < end) {
             // Where in the pattern this point is, and how far to its next
             // change.

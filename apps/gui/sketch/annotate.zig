@@ -1,6 +1,7 @@
 const std = @import("std");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
+const in_view = @import("../in_view.zig");
 const layout = @import("graven_layout");
 const skl = layout.model.sketch_;
 const marks = layout.sketch_marks;
@@ -391,12 +392,11 @@ pub fn drawRound(area: dvui.Rect.Physical, at: geom.Point, m: cdim.Round, place:
     const w = strokefont.width(text) * canvas_dims.dim_cap * px;
     const d = cdim.radial(m, place, cdim.Style.screen(doc.state.view.ppm / px, w / px));
     const thin: dvui.ColorOrGradient = .{ .color = colour.opacity(0.7) };
-    dvui.Path.stroke(.{ .points = &.{ sketch_session.skPx(area, it, d.line[0]), sketch_session.skPx(area, it, d.line[1]) } }, .{ .thickness = if (hot) 2 * px else px, .color = thin });
+    in_view.stroke(&.{ sketch_session.skAt(area, it, d.line[0]), sketch_session.skAt(area, it, d.line[1]) }, .{ .thickness = if (hot) 2 * px else px, .color = thin });
     // A diameter's centre marked where its line crosses it.
     if (m.diameter) sketch_draw.skRing(sketch_session.skPx(area, it, m.centre), 1.5 * px, colour, px);
     for (d.arrows) |ao| if (ao) |a| {
-        const pts = [_]dvui.Point.Physical{ sketch_session.skPx(area, it, a.tip), sketch_session.skPx(area, it, a.wings[0]), sketch_session.skPx(area, it, a.wings[1]) };
-        dvui.Path.fillConvex(.{ .points = &pts }, .{ .color = .{ .color = colour } });
+        in_view.fillConvex(&.{ sketch_session.skAt(area, it, a.tip), sketch_session.skAt(area, it, a.wings[0]), sketch_session.skAt(area, it, a.wings[1]) }, .{ .color = .{ .color = colour } });
     };
     const q0 = sketch_session.skPx(area, it, d.text_at);
     const q1 = sketch_session.skPx(area, it, .{ .x = d.text_at.x + d.text_dir.x, .y = d.text_at.y + d.text_dir.y });
@@ -422,16 +422,13 @@ pub fn drawAngle(area: dvui.Rect.Physical, at: geom.Point, d: cdim.Angled, text:
     const px = dvui.windowNaturalScale();
     const thin: dvui.ColorOrGradient = .{ .color = colour.opacity(0.7) };
     for (d.ext) |e| if (e) |pts| {
-        dvui.Path.stroke(.{ .points = &.{ sketch_session.skPx(area, it, pts[0]), sketch_session.skPx(area, it, pts[1]) } }, .{ .thickness = px, .color = thin });
+        in_view.stroke(&.{ sketch_session.skAt(area, it, pts[0]), sketch_session.skAt(area, it, pts[1]) }, .{ .thickness = px, .color = thin });
     };
     const ar = dvui.currentWindow().arena();
     const round = curves.run(ar, &.{.{ .arc = .circle(d.centre, d.r, d.from, d.sweep) }}, curves.view(area, at)) catch return;
-    const arc = ar.alloc(dvui.Point.Physical, round.len) catch return;
-    for (round, arc) |q, *p| p.* = sketch_session.skPx(area, it, q);
-    dvui.Path.stroke(.{ .points = arc }, .{ .thickness = if (hot) 2 * px else px, .color = thin });
+    in_view.stroke(round, .{ .thickness = if (hot) 2 * px else px, .color = thin });
     for (d.arrows) |a| {
-        const pts = [_]dvui.Point.Physical{ sketch_session.skPx(area, it, a.tip), sketch_session.skPx(area, it, a.wings[0]), sketch_session.skPx(area, it, a.wings[1]) };
-        dvui.Path.fillConvex(.{ .points = &pts }, .{ .color = .{ .color = colour } });
+        in_view.fillConvex(&.{ sketch_session.skAt(area, it, a.tip), sketch_session.skAt(area, it, a.wings[0]), sketch_session.skAt(area, it, a.wings[1]) }, .{ .color = .{ .color = colour } });
     }
     const q = sketch_session.skPx(area, it, d.text_at);
     canvas_dims.strokeText(text, .{ .at = .{ .x = q.x, .y = q.y }, .size = canvas_dims.dim_cap * px, .y_down = true, .align_x = 0.5, .align_y = 0.5 }, colour);
@@ -450,12 +447,11 @@ pub fn drawDimension(area: dvui.Rect.Physical, at: geom.Point, ms: cdim.Measure,
     const d = cdim.linear(ms, place, cdim.Style.screen(doc.state.view.ppm / px, w / px));
     const thin: dvui.ColorOrGradient = .{ .color = colour.opacity(0.7) };
     for (d.ext) |e| if (e) |pts| {
-        dvui.Path.stroke(.{ .points = &.{ sketch_session.skPx(area, it, pts[0]), sketch_session.skPx(area, it, pts[1]) } }, .{ .thickness = px, .color = thin });
+        in_view.stroke(&.{ sketch_session.skAt(area, it, pts[0]), sketch_session.skAt(area, it, pts[1]) }, .{ .thickness = px, .color = thin });
     };
-    dvui.Path.stroke(.{ .points = &.{ sketch_session.skPx(area, it, d.line[0]), sketch_session.skPx(area, it, d.line[1]) } }, .{ .thickness = if (hot) 2 * px else px, .color = thin });
+    in_view.stroke(&.{ sketch_session.skAt(area, it, d.line[0]), sketch_session.skAt(area, it, d.line[1]) }, .{ .thickness = if (hot) 2 * px else px, .color = thin });
     if (d.arrows) |arrows| for (arrows) |a| {
-        const pts = [_]dvui.Point.Physical{ sketch_session.skPx(area, it, a.tip), sketch_session.skPx(area, it, a.wings[0]), sketch_session.skPx(area, it, a.wings[1]) };
-        dvui.Path.fillConvex(.{ .points = &pts }, .{ .color = .{ .color = colour } });
+        in_view.fillConvex(&.{ sketch_session.skAt(area, it, a.tip), sketch_session.skAt(area, it, a.wings[0]), sketch_session.skAt(area, it, a.wings[1]) }, .{ .color = .{ .color = colour } });
     };
     // The value on its line, upright, at its place.
     const q0 = sketch_session.skPx(area, it, d.text_at);

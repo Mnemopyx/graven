@@ -2,6 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
+const in_view = @import("../in_view.zig");
 const layout = @import("graven_layout");
 const canvas_run = @import("run.zig");
 const refId = layout.model.refId;
@@ -164,16 +165,16 @@ pub fn drawPanelMargins(area: dvui.Rect.Physical, pi: usize) void {
     }) |r| {
         if (r.width() > 0 and r.height() > 0) fillMapped(area, r, to, band);
     }
-    if (ink.width() > 0 and ink.height() > 0) dvui.Path.stroke(.{ .points = canvas_tracks.mappedBoxPx(area, to, ink)[0..4] }, .{ .thickness = px, .color = .{ .color = canvas_colours.now.margin.opacity(0.45) }, .closed = true });
+    if (ink.width() > 0 and ink.height() > 0) in_view.stroke(canvas_tracks.mappedBoxAt(area, to, ink)[0..4], .{ .thickness = px, .color = .{ .color = canvas_colours.now.margin.opacity(0.45) }, .closed = true });
 }
 
 /// Box `b` filled as `map` shows it.
 fn fillMapped(area: dvui.Rect.Physical, b: geom.Box, map: geom.Affine, colour: dvui.ColorOrGradient) void {
     if (canvas_select.moves(map)) return doc.state.view.rect(area, layout.model.mappedBox(b, map)).fill(.square, .{ .color = colour });
-    var q = canvas_tracks.mappedBoxPx(area, map, b);
+    var q = canvas_tracks.mappedBoxAt(area, map, b);
     // Wound one way, however it is mirrored.
-    if (map.a * map.d - map.b * map.c > 0) std.mem.reverse(dvui.Point.Physical, q[0..4]);
-    dvui.Path.fillConvex(.{ .points = q[0..4] }, .{ .color = colour });
+    if (map.a * map.d - map.b * map.c > 0) std.mem.reverse(in_view.Px, q[0..4]);
+    in_view.fillConvex(q[0..4], .{ .color = colour });
 }
 
 /// Panel `pi`'s folds in its Properties (plan 8): none, a bifold either
@@ -215,7 +216,7 @@ pub fn drawPanelFolds(area: dvui.Rect.Physical, pi: usize) void {
         if (f.gap > 0) fillMapped(area, f.band(p.wMm(), p.hMm()), to, .{ .color = canvas_colours.now.fold.opacity(0.12) });
         const p0: geom.Point = if (f.upright) .{ .x = f.at, .y = 0 } else .{ .x = 0, .y = f.at };
         const p1: geom.Point = if (f.upright) .{ .x = f.at, .y = p.hMm() } else .{ .x = p.wMm(), .y = f.at };
-        const pts = [_]dvui.Point.Physical{ doc.state.view.toPx(area, to.apply(p0)), doc.state.view.toPx(area, to.apply(p1)) };
+        const pts = [_]in_view.Px{ doc.state.view.at(area, to.apply(p0)), doc.state.view.at(area, to.apply(p1)) };
         construction_style.line(&pts, canvas_colours.now.fold, 1.5 * px);
     }
 }
@@ -251,7 +252,7 @@ pub fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.pla
             if (i.kind == .past_soft_area and i.region == t.region and i.row == t.track) break true;
         } else false;
         const colour = if (outside) canvas_colours.now.problem else if (past_soft) canvas_colours.now.problem.opacity(0.5) else canvas_colours.now.track.opacity(0.45);
-        const seg_px = canvas_tracks.mappedBoxPx(area, sheet_view.sheetMap(pi, t), sheet_view.onSheet(pi, t.unmapped()));
+        const seg_px = canvas_tracks.mappedBoxAt(area, sheet_view.sheetMap(pi, t), sheet_view.onSheet(pi, t.unmapped()));
         construction_style.line(&seg_px, colour, if (outside) 1.5 * px else px);
     }
     // Every track's full extent, which its rows or columns expand into,
@@ -291,7 +292,7 @@ pub fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.pla
                 var style = canvas_paint.InfoFill.cutout();
                 if (!in_context and placed.body != null) style.edge = 0;
                 if (in_context) style.colour = canvas_colours.now.selected;
-                for (pieces) |piece| canvas_paint.infoFill(area, piece.lines, o, style);
+                for (pieces) |piece| canvas_paint.infoFillDrawn(area, piece.drawn, style);
             } else {
                 canvas_tracks.guideBox(area, sheet_view.onSheet(pi, t.pitch_box), if (in_context) canvas_colours.now.selected else canvas_colours.now.track.opacity(0.45), px);
             }
@@ -312,10 +313,10 @@ pub fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.pla
         // The tile's art, as placement stretched it: fills, then edges.
         const pieces = app.flatTile(&doc.state.flat, t.shapes, curves.view(area, o)) catch &.{};
         for (pieces) |piece| {
-            if (piece.shape.paint.fill != .none) canvas_paint.fillRegion(area, piece.region, o, .of(piece.shape.paint));
+            if (piece.shape.paint.fill != .none) canvas_paint.fill(piece.drawn, .of(piece.shape.paint));
             const edge = piece.shape.paint.edge orelse continue;
             const width: f32 = @max(px, @as(f32, @floatCast(piece.shape.paint.edge_width * doc.state.view.ppm)));
-            for (piece.lines) |line| app.strokeLoop(area, line, o, width, app.lineColor(.{ .r = edge.r, .g = edge.g, .b = edge.b, .a = edge.a }));
+            app.strokeDrawn(piece.drawn, width, app.lineColor(.{ .r = edge.r, .g = edge.g, .b = edge.b, .a = edge.a }));
         }
         if (flagged.missing) face.fill(.round(radius), .{ .color = .{ .color = canvas_colours.now.missing } });
         if (flagged.overflow) face.stroke(.round(radius), .{ .thickness = 1.5 * px, .color = .{ .color = canvas_colours.now.problem } });
@@ -343,12 +344,12 @@ pub fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.pla
             // canvas (no body) the mark's own outline.
             var style = canvas_paint.InfoFill.cutout();
             if (placed.body != null) style.edge = 0;
-            for (pieces) |piece| canvas_paint.infoFill(area, piece.lines, o, style);
+            for (pieces) |piece| canvas_paint.infoFillDrawn(area, piece.drawn, style);
         } else for (pieces) |piece| {
-            if (piece.shape.paint.fill != .none) canvas_paint.fillRegion(area, piece.region, o, .of(piece.shape.paint));
+            if (piece.shape.paint.fill != .none) canvas_paint.fill(piece.drawn, .of(piece.shape.paint));
             const edge = piece.shape.paint.edge orelse continue;
             const width: f32 = @max(px, @as(f32, @floatCast(piece.shape.paint.edge_width * doc.state.view.ppm)));
-            for (piece.lines) |line| app.strokeLoop(area, line, o, width, app.lineColor(.{ .r = edge.r, .g = edge.g, .b = edge.b, .a = edge.a }));
+            app.strokeDrawn(piece.drawn, width, app.lineColor(.{ .r = edge.r, .g = edge.g, .b = edge.b, .a = edge.a }));
         }
         const sel = switch (doc.state.context) {
             .art => |l| pi.eql(.{ .panel = l.panel }) and l.index == pa.index,
@@ -363,7 +364,7 @@ pub fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.pla
     // Paragraph rules, in their pens' ink.
     for (placed.rules) |r| {
         const pieces = app.flatTile(&doc.state.flat, r.shapes, curves.view(area, o)) catch &.{};
-        for (pieces) |piece| if (piece.shape.paint.fill != .none) canvas_paint.fillRegion(area, piece.region, o, .of(piece.shape.paint));
+        for (pieces) |piece| if (piece.shape.paint.fill != .none) canvas_paint.fill(piece.drawn, .of(piece.shape.paint));
     }
     drawLabels(area, pi, placed, .all);
     if (doc.state.model.spaces.items.len == 0) canvas_tracks.drawFlowMarks(area, pi, placed);
@@ -378,7 +379,6 @@ pub fn drawLabels(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.pl
     const px = dvui.windowNaturalScale();
     const o = app.parentOrigin(pi);
     const regions = doc.state.model.regionsIn(pi);
-    const lifo = dvui.currentWindow().lifo();
     const notes = sketch_session.annotationShown(pi);
     for (placed.labels) |l| {
         if (which == .sketch_texts and !(if (l.run) |r| r.region < regions.len and regions[r.region].isSketchText() else false)) continue;
@@ -407,24 +407,19 @@ pub fn drawLabels(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.pl
             };
             if (canvas_paint.show_construction and piece.kind == .ink) {
                 // Outlines over a translucent fill, so the lines show through.
-                canvas_paint.fillRegionIn(piece.region, fr, .{ .flat = color.opacity(0.18) });
-                for (piece.region.loops) |loop| {
-                    const pts = lifo.alloc(dvui.Point.Physical, loop.len) catch break;
-                    defer lifo.free(pts);
-                    for (loop, pts) |q, *out| out.* = fr.px(q);
-                    dvui.Path.stroke(.{ .points = pts }, .{ .thickness = px, .color = .{ .color = color }, .closed = true });
-                }
+                canvas_paint.fill(piece.drawn, .{ .flat = color.opacity(0.18) });
+                for (piece.drawn.region.loops) |loop| in_view.stroke(piece.drawn.line(dvui.currentWindow().arena(), loop), .{ .thickness = px, .color = .{ .color = color }, .closed = true });
             } else {
-                canvas_paint.fillRegionIn(piece.region, fr, .{ .flat = color });
+                canvas_paint.fill(piece.drawn, .{ .flat = color });
             }
         }
         if (canvas_paint.show_construction) canvas_paint.drawConstruction(area, l, o);
         eq_edit.drawCanvasEq(area, pi, l, o);
         if (caretIn(pi, l)) |c| {
             const f = l.frame().then(geom.Affine.translate(o.x, o.y));
-            const a = doc.state.view.toPx(area, f.apply(.{ .x = c.x, .y = c.y0 }));
-            const b = doc.state.view.toPx(area, f.apply(.{ .x = c.x, .y = c.y1 }));
-            dvui.Path.stroke(.{ .points = &.{ a, b } }, .{ .thickness = 1.5 * px, .color = .{ .color = canvas_colours.now.text_cursor } });
+            const a = doc.state.view.at(area, f.apply(.{ .x = c.x, .y = c.y0 }));
+            const b = doc.state.view.at(area, f.apply(.{ .x = c.x, .y = c.y1 }));
+            in_view.stroke(&.{ a, b }, .{ .thickness = 1.5 * px, .color = .{ .color = canvas_colours.now.text_cursor } });
         }
     }
 }
@@ -511,11 +506,11 @@ fn drawHoles(area: dvui.Rect.Physical, parent: Parent, o: geom.Point) void {
 fn drawHole(area: dvui.Rect.Physical, p: geom.Point, h: layout.model.FabHoles, o: geom.Point) void {
     const ar = dvui.currentWindow().arena();
     const mmOf = layout.model.measure.mmOf;
-    canvas_paint.infoFill(area, &.{circle(ar, area, o, p, mmOf(h.diameter) / 2) catch return}, o, .cutout());
-    if (h.cut != .none) app.strokeLoop(area, circle(ar, area, o, p, mmOf(h.cut_diameter) / 2) catch return, o, dvui.windowNaturalScale(), canvas_colours.now.cutout);
+    canvas_paint.infoFill(area, &.{circle(ar, area, o, p, mmOf(h.diameter) / 2) catch return}, .cutout());
+    if (h.cut != .none) app.strokeLoop(circle(ar, area, o, p, mmOf(h.cut_diameter) / 2) catch return, dvui.windowNaturalScale(), canvas_colours.now.cutout);
 }
 
-fn circle(ar: std.mem.Allocator, area: dvui.Rect.Physical, o: geom.Point, c: geom.Point, r: f64) ![]const geom.Point {
+fn circle(ar: std.mem.Allocator, area: dvui.Rect.Physical, o: geom.Point, c: geom.Point, r: f64) ![]const in_view.Px {
     return curves.ring(ar, &.{.{ .arc = .circle(c, r, 0, 2 * std.math.pi) }}, curves.view(area, o));
 }
 

@@ -1,6 +1,7 @@
 const std = @import("std");
 const title_bar = @import("../title_bar.zig");
 const dvui = @import("dvui");
+const in_view = @import("../in_view.zig");
 const layout = @import("graven_layout");
 const skl = layout.model.sketch_;
 const guides = @import("../guide.zig");
@@ -224,48 +225,29 @@ pub fn drawFigure(area: dvui.Rect.Physical, of: ObjectId, fi: usize, draft: bool
 }
 
 fn drawFigureTris(area: dvui.Rect.Physical, ft: FigureTris, to: geom.Affine, alpha: f32) void {
-    const lifo = dvui.currentWindow().lifo();
-    const Index = dvui.Vertex.Index;
     const arena = if (doc.figure_tris_arena) |*ar| ar.allocator() else return;
     const seen = curves.mapped(area, to);
     for (ft.shown, ft.fills) |*sh, fill| {
-        const tris = sh.get(arena, seen).region.triangles;
         const tex: ?dvui.Texture = if (fill == .image) canvas_paint.imageFileTexture(fill.image.image) else null;
         const col = if (tex != null) layout.art.Color{ .r = 255, .g = 255, .b = 255 } else fill.at(.{ .x = 0, .y = 0 }) orelse continue;
-        const pma: dvui.Color.PMA = .fromColor((if (tex != null) app.pictureColor() else app.lineColor(.{ .r = col.r, .g = col.g, .b = col.b, .a = col.a })).opacity(alpha * dvui.currentWindow().alpha));
-        const batch = 20000;
-        var from: usize = 0;
-        while (from < tris.len) : (from += batch) {
-            const part = tris[from..@min(from + batch, tris.len)];
-            var tb = dvui.Triangles.Builder.init(lifo, 3 * part.len, 3 * part.len) catch return;
-            defer tb.deinit(lifo);
-            for (part, 0..) |t, j| {
-                var v: [3]dvui.Point.Physical = undefined;
-                for (t, &v) |q, *o| o.* = doc.state.view.toPx(area, to.apply(q));
-                for (v, t) |pos, q| tb.appendVertex(.{ .pos = pos, .col = pma, .uv = if (tex != null) canvas_paint.uvOf(fill.image.uv, q) else @splat(0) });
-                const i: Index = @intCast(3 * j);
-                tb.appendTriangles(&canvas_paint.ccw(v[0], v[1], v[2], i, i + 1, i + 2));
+        const drawn = sh.get(arena, seen);
+        const Shade = struct {
+            col: dvui.Color.PMA,
+            uv: ?geom.Affine,
+            pub fn at(s: @This(), q: geom.Point) in_view.Look {
+                return .{ .col = s.col, .uv = if (s.uv) |m| canvas_paint.uvOf(m, q) else @splat(0) };
             }
-            dvui.renderTriangles(tb.build_unowned(), tex) catch {};
-        }
+        };
+        in_view.triangles(drawn.region.triangles, drawn.now, Shade{
+            .col = .fromColor((if (tex != null) app.pictureColor() else app.lineColor(.{ .r = col.r, .g = col.g, .b = col.b, .a = col.a })).opacity(alpha * dvui.currentWindow().alpha)),
+            .uv = if (tex != null) drawn.back.then(fill.image.uv) else null,
+        }, tex);
     }
     // Its cutouts, marked.
     for (ft.cutouts) |*c| {
-        const frame = dvui.currentWindow().arena();
-        const lines = c.get(arena, seen).lines;
-        const loops = frame.alloc([]const geom.Point, lines.len) catch return;
-        for (lines, loops) |l, *o| {
-            const pts = frame.alloc(geom.Point, l.len) catch return;
-            for (l, pts) |q, *p| {
-                const v = doc.state.view.toPx(area, to.apply(q));
-                p.* = .{ .x = v.x, .y = v.y };
-            }
-            o.* = pts;
-        }
-        const origin = doc.state.view.toPx(area, .{ .x = 0, .y = 0 });
         var style = canvas_paint.InfoFill.cutout();
         style.colour = style.colour.opacity(alpha);
-        canvas_paint.infoFillPx(loops, .{ .x = origin.x, .y = origin.y }, style);
+        canvas_paint.infoFillDrawn(area, c.get(arena, seen), style);
     }
 }
 
@@ -287,7 +269,7 @@ pub fn drawFigurePlaces(area: dvui.Rect.Physical, space: usize, layer: layout.mo
             }
         } else {
             // Its figure removed: where it was.
-            dvui.Path.stroke(.{ .points = canvas_tracks.mappedBoxPx(area, map, own)[0..4] }, .{ .thickness = px, .color = .{ .color = canvas_colours.now.problem }, .closed = true });
+            in_view.stroke(canvas_tracks.mappedBoxAt(area, map, own)[0..4], .{ .thickness = px, .color = .{ .color = canvas_colours.now.problem }, .closed = true });
         }
         const sel = switch (doc.state.context) {
             .figure_place => |c| c.space == space and c.index == k,
@@ -296,8 +278,7 @@ pub fn drawFigurePlaces(area: dvui.Rect.Physical, space: usize, layer: layout.mo
         if (!sel) continue;
         if (fp.border.fractions() != null) {
             const a = dvui.currentWindow().arena();
-            const ol = (fp.border.outline(a, own, layout.model.measure.mmOf(fp.margin)) catch continue).transformed(a, map) catch continue;
-            const bd = Boundary.outline(a, ol, 0.1 / doc.state.view.ppm, zero) catch continue;
+            const bd = curves.boundary(a, area, fp.border.outline(a, own, layout.model.measure.mmOf(fp.margin)) catch continue, map) catch continue;
             canvas_tracks.haloBoundary(area, bd, canvas_colours.now.selected);
         } else canvas_tracks.marchingMapped(area, fp.box(zero), map, canvas_colours.now.selected, 2 * px);
     }

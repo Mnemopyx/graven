@@ -63,7 +63,8 @@ pub const Scale = enum {
     /// The finest level there is.
     pub fn finest(sc: Scale) i32 {
         return switch (sc) {
-            .decimal => -6,
+            // (Past what an f64 holds of a place near the origin.)
+            .decimal => -15,
             .imperial => -imperial_finest,
         };
     }
@@ -121,23 +122,39 @@ pub fn units(lv: []const Level) ?struct { minor: f64, major: f64 } {
     return .{ .minor = minor, .major = if (major > minor) major else minor * @as(f64, @floatFromInt(lv[lv.len - 1].ratio)) };
 }
 
-/// Calls `f(ctx, at, strength)` once for each line of the grid between
-/// `lo` and `hi` (document units, along one axis): each at the strength of
-/// the coarsest decade it is on.
-pub fn lines(lv: []const Level, lo: f64, hi: f64, ctx: anytype, comptime f: fn (@TypeOf(ctx), f64, f32) void) void {
+/// Calls `f(ctx, at, on_next)` for each line of level `l` along one axis of
+/// a view: `at` pixels from its edge, up to `size`, and whether it is a line
+/// of the next level too. The view's edge is at `edge` (document units), a
+/// unit `px_per_unit` pixels. They are laid out on the screen (Mnemopyx,
+/// 2026-12-31): where the edge falls between two lines of the next level
+/// says where the first one is and which are on that level, and no line has
+/// a number of its own, however far the view is from the origin.
+pub fn along(l: Level, edge: f64, px_per_unit: f64, size: f64, ctx: anytype, comptime f: fn (@TypeOf(ctx), f64, bool) void) void {
+    if (!std.math.isFinite(edge) or !(px_per_unit > 0)) return;
+    const gap = l.step * px_per_unit;
+    // Never more lines than a screen could show (a view gone wrong).
+    if (!(size / gap <= max_lines)) return;
+    const ratio: f64 = @floatFromInt(l.ratio);
+    const into = @mod(edge / l.step, ratio);
+    var i = @ceil(into);
+    while ((i - into) * gap <= size) : (i += 1) f(ctx, (i - into) * gap, @mod(i, ratio) == 0);
+}
+
+/// Calls `f(ctx, at, strength)` once for each line of the grid (see
+/// `along`): each at the strength of the coarsest level it is on.
+pub fn lines(lv: []const Level, edge: f64, px_per_unit: f64, size: f64, ctx: anytype, comptime f: fn (@TypeOf(ctx), f64, f32) void) void {
     for (lv, 0..) |l, k| {
         if (l.strength <= 0) continue;
-        if (!(hi >= lo) or !std.math.isFinite(lo) or !std.math.isFinite(hi)) return;
-        // Never more lines than a screen could show (a view gone wrong).
-        if ((hi - lo) / l.step > max_lines) continue;
-        const first: i64 = @intFromFloat(@ceil(lo / l.step));
-        const last: i64 = @intFromFloat(@floor(hi / l.step));
-        var i = first;
-        while (i <= last) : (i += 1) {
+        const Own = struct {
+            ctx: @TypeOf(ctx),
+            strength: f32,
+            last: bool,
             // A line on the next level is drawn there, stronger.
-            if (k + 1 < lv.len and @mod(i, l.ratio) == 0) continue;
-            f(ctx, @as(f64, @floatFromInt(i)) * l.step, l.strength);
-        }
+            fn line(o: @This(), at: f64, on_next: bool) void {
+                if (o.last or !on_next) f(o.ctx, at, o.strength);
+            }
+        };
+        along(l, edge, px_per_unit, size, Own{ .ctx = ctx, .strength = l.strength, .last = k + 1 == lv.len }, Own.line);
     }
 }
 
@@ -204,7 +221,12 @@ test "each line once, at its coarsest decade's strength" {
     };
     var c: Count = .{};
     // 0 to 200 mm: majors at 0, 100, 200; minors at 10, 20 … but not 100.
-    lines(lv, 0, 200, &c, Count.f);
+    lines(lv, 0, 4, 800, &c, Count.f);
+    // The same from a view a million kilometres out.
+    var far: Count = .{};
+    lines(lv, 1e12, 4, 800, &far, Count.f);
+    try testing.expectEqual(c.major, far.major);
+    try testing.expectEqual(c.minor, far.minor);
     try testing.expectEqual(3, c.major);
     try testing.expectEqual(18, c.minor);
 }

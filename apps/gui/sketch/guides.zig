@@ -5,6 +5,7 @@
 
 const std = @import("std");
 const dvui = @import("dvui");
+const curves = @import("../curves.zig");
 const layout = @import("graven_layout");
 const app = @import("../main.zig");
 const doc = @import("../doc.zig");
@@ -32,15 +33,13 @@ pub fn draw(area: dvui.Rect.Physical, it: sketch_session.SkPlace, from: usize, p
         const c = colours.now.construction.opacity(if (f.on) 0.75 else 0.3);
         const n = f.turns();
         if (f.round()) {
-            var pts: [97]dvui.Point.Physical = undefined;
-            for (&pts, 0..) |*p, i| p.* = sketch_session.skPx(area, it, f.at(f.r, @as(f64, @floatFromInt(i)) * 2 * std.math.pi / 96));
-            construction_style.line(&pts, c, px);
-        } else for (0..n) |i| construction_style.line(&.{ sketch_session.skPx(area, it, f.corner(i)), sketch_session.skPx(area, it, f.corner(i + 1)) }, c, px);
-        if (n > 1) for (0..n) |i| construction_style.line(&.{ sketch_session.skPx(area, it, f.c), sketch_session.skPx(area, it, f.corner(i)) }, c.opacity(0.6), px);
+            construction_style.line(curves.run(dvui.currentWindow().arena(), &.{.{ .arc = .circle(f.c, f.r, 0, 2 * std.math.pi) }}, curves.mapped(area, it.to())) catch return, c, px);
+        } else for (0..n) |i| construction_style.line(&.{ sketch_session.skAt(area, it, f.corner(i)), sketch_session.skAt(area, it, f.corner(i + 1)) }, c, px);
+        if (n > 1) for (0..n) |i| construction_style.line(&.{ sketch_session.skAt(area, it, f.c), sketch_session.skAt(area, it, f.corner(i)) }, c.opacity(0.6), px);
         if (f.mirrored) {
             const t = f.dir + f.angle;
             const back = t + std.math.pi;
-            construction_style.line(&.{ sketch_session.skPx(area, it, f.at(f.reach(back), back)), sketch_session.skPx(area, it, f.at(f.reach(t), t)) }, c, 2 * px);
+            construction_style.line(&.{ sketch_session.skAt(area, it, f.at(f.reach(back), back)), sketch_session.skAt(area, it, f.at(f.reach(t), t)) }, c, 2 * px);
         }
     }
 }

@@ -1,5 +1,6 @@
 const std = @import("std");
 const dvui = @import("dvui");
+const in_view = @import("../in_view.zig");
 const layout = @import("graven_layout");
 const keymap = @import("../keymap.zig");
 const words = @import("../words.zig");
@@ -305,12 +306,10 @@ pub fn drawThreads(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.p
             n_segs += 1;
         };
         const ar = dvui.currentWindow().arena();
-        const mm_pts = curves.run(ar, segs[0..n_segs], curves.view(area, .{ .x = 0, .y = 0 })) catch continue;
-        if (mm_pts.len < 2) continue;
-        const px_buf = ar.alloc(dvui.Point.Physical, mm_pts.len) catch continue;
-        for (mm_pts, 0..) |q, k| px_buf[k] = doc.state.view.toPx(area, q);
-        const b = px_buf[mm_pts.len - 1];
-        dvui.Path.stroke(.{ .points = px_buf }, .{ .thickness = 1.25 * px, .color = ink });
+        const on_screen = curves.run(ar, segs[0..n_segs], curves.view(area, .{ .x = 0, .y = 0 })) catch continue;
+        if (on_screen.len < 2) continue;
+        const b = in_view.physical(on_screen[on_screen.len - 1]);
+        in_view.stroke(on_screen, .{ .thickness = 1.25 * px, .color = ink });
         // An arrowhead where it enters, along the track (y down on screen).
         const ux: f32 = @floatCast(@cos(rt.end_angle));
         const uy: f32 = @floatCast(-@sin(rt.end_angle));

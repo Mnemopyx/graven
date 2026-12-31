@@ -1,5 +1,6 @@
 const std = @import("std");
 const dvui = @import("dvui");
+const in_view = @import("../in_view.zig");
 const layout = @import("graven_layout");
 const keymap = @import("../keymap.zig");
 const kact = keymap.act;
@@ -385,8 +386,8 @@ pub fn drawFlowSelection(area: dvui.Rect.Physical, pi: Parent, placed: *const la
             const b = sheet_view.onSheet(pi, t.unmapped());
             const x1 = if (e < hi) b.x1 else b.x0 + to;
             const r: geom.Box = .{ .x0 = b.x0 + st.along, .x1 = @max(b.x0 + st.along, x1), .y0 = b.y0, .y1 = b.y1 };
-            const sel_px = canvas_tracks.mappedBoxPx(area, sheet_view.sheetMap(pi, t), r);
-            dvui.Path.fillConvex(.{ .points = sel_px[0..4] }, .{ .color = .{ .color = canvas_colours.now.selected.opacity(0.22) } });
+            const sel_at = canvas_tracks.mappedBoxAt(area, sheet_view.sheetMap(pi, t), r);
+            in_view.fillConvex(sel_at[0..4], .{ .color = .{ .color = canvas_colours.now.selected.opacity(0.22) } });
             break;
         };
         k = e + 1;

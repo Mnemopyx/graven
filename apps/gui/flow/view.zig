@@ -781,7 +781,7 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
                         .faint => ink.opacity(0.35),
                         .placeholder => canvas_colours.now.placeholder.opacity(0.7),
                     };
-                    canvas_paint.fillRegionIn(piece.region, fr, .{ .flat = color });
+                    canvas_paint.fill(piece.drawn, .{ .flat = color });
                 }
             },
             .equation => tl.addText(t, .{ .font = dvui.themeGet().font_mono.withSize(font.size * 1.2), .color_text = .{ .color = canvas_colours.now.construction } }),

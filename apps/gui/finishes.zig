@@ -574,7 +574,7 @@ pub fn drawAreas(area: dvui.Rect.Physical, cam: camera3d.Cam3d, p: manufacture.P
         if (((ax[2][2] < 0) == sk.support.face.top) == h.stands.over) continue;
         for (o.wires) |w| for (w.segments) |g| {
             var from: ?[3]f64 = null;
-            for (curves.run(dvui.currentWindow().arena(), &.{g}, .{ .tol = curves.at(cam.ppm) }) catch continue) |at| {
+            for (curves.inPlane(dvui.currentWindow().arena(), &.{g}, cam.ppm) catch continue) |at| {
                 var q = at;
                 if (map) |mx| q = mx.apply(q);
                 q = h.stands.map().apply(q);

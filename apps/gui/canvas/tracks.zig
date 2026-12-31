@@ -1,6 +1,7 @@
 const std = @import("std");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
+const in_view = @import("../in_view.zig");
 const redraw = @import("../redraw.zig");
 const layout = @import("graven_layout");
 const construction_style = @import("construction.zig");
@@ -233,7 +234,11 @@ const halo_cut: f64 = 0.03;
 
 /// A line's halo (device pixels, `p0` to `p1`): the inverse-square glow of
 /// `haloBox` round a segment, its rings stadiums (a segment offset).
-fn haloSegment(p0: dvui.Point.Physical, p1: dvui.Point.Physical, colour: dvui.Color) void {
+fn haloSegment(q0: in_view.Px, q1: in_view.Px, colour: dvui.Color) void {
+    // (Its ends as near the view as shows no difference.)
+    const shown = geom.window.part(q0, q1, in_view.clip(4096)) orelse return;
+    const p0 = geom.window.along(q0, q1, shown[0]);
+    const p1 = geom.window.along(q0, q1, shown[1]);
     const Index = dvui.Vertex.Index;
     const ns: f64 = dvui.windowNaturalScale();
     const dx: f64 = p1.x - p0.x;
@@ -362,8 +367,8 @@ pub fn drawGuides(area: dvui.Rect.Physical) void {
             else => false,
         };
         const c = if (chosen) canvas_colours.now.selected else canvas_colours.now.construction;
-        if (app.fluorescent(c)) app.glowUnder(&.{ doc.state.view.toPx(area, seg[0]), doc.state.view.toPx(area, seg[1]) }, false, ns, c);
-        construction_style.line(&.{ doc.state.view.toPx(area, seg[0]), doc.state.view.toPx(area, seg[1]) }, c, (if (chosen) @as(f32, 1.6) else 1) * ns);
+        if (app.fluorescent(c)) app.glowUnder(&.{ doc.state.view.at(area, seg[0]), doc.state.view.at(area, seg[1]) }, false, ns, c);
+        construction_style.line(&.{ doc.state.view.at(area, seg[0]), doc.state.view.at(area, seg[1]) }, c, (if (chosen) @as(f32, 1.6) else 1) * ns);
     }
 }
 
@@ -506,8 +511,8 @@ fn nearestBoundaryWithin(p: geom.Point, reach: f64, inside_counts: bool, kinds: 
 /// standing in for them).
 fn eachBoundary(k: anytype) void {
     const a = dvui.currentWindow().arena();
-    // Curves flattened to a tenth of a pixel.
-    const tol = 0.1 * edgeMm() / edge_px;
+    // Curves as they are drawn, only what is in sight close.
+    const area = if (doc.canvas_free) |cf| cf.area else return;
     for (doc.state.solved, 0..) |placed, pk| {
         const pi = doc.state.model.parentAt(pk);
         if (!app.shownIn(pi)) continue;
@@ -518,7 +523,7 @@ fn eachBoundary(k: anytype) void {
             // Its body: the back layer of its art (a key cap's outline),
             // else its body box.
             const bd = (if (t.shapes.len > 0 and t.shapes[0].outline.wires.len > 0)
-                Boundary.outline(a, t.shapes[0].outline, tol, o)
+                curves.boundary(a, area, t.shapes[0].outline, .translate(o.x, o.y))
             else
                 Boundary.box(a, b)) catch continue;
             k.consider(.{ .tile = .{ .id = t.id, .box = b } }, bd, false);
@@ -567,7 +572,7 @@ fn eachBoundary(k: anytype) void {
             const b = sheet_view.onSheet(pi, pa.box);
             var rings: std.ArrayList(geom.path.Ring) = .empty;
             for (pa.shapes) |sh| {
-                const one = Boundary.outline(a, sh.outline, tol, o) catch continue;
+                const one = curves.boundary(a, area, sh.outline, .translate(o.x, o.y)) catch continue;
                 rings.appendSlice(a, one.rings) catch {};
             }
             var bd: Boundary = if (rings.items.len > 0) .{ .rings = rings.items } else Boundary.box(a, b) catch continue;
@@ -579,7 +584,7 @@ fn eachBoundary(k: anytype) void {
                 const ma = doc.state.model.panels.items[ai].content.art.items[pa.index];
                 if (ma.figure.obj() != null and ma.border.fractions() != null) {
                     if (ma.borderOutline(a, doc.state.model.artMap(ai, pa.index))) |ol| {
-                        bd = Boundary.outline(a, ol, tol, o) catch bd;
+                        bd = curves.boundary(a, area, ol, .translate(o.x, o.y)) catch bd;
                     } else |_| {}
                 }
             }
@@ -592,7 +597,7 @@ fn eachBoundary(k: anytype) void {
         // Its edge path when it has one (a sketch made a panel), else its
         // rectangle.
         const edge: ?geom.Region = if (app.placedOf(.{ .panel = pi })) |pl| pl.edge else null;
-        const bd = (if (edge) |e| Boundary.outline(a, e, tol, app.panelOrigin(pi)) else mappedBoundary(a, doc.state.model.panels.items[pi].box(.{ .x = 0, .y = 0 }), doc.state.model.frameIn(.{ .panel = pi }))) catch continue;
+        const bd = (if (edge) |e| curves.boundary(a, area, e, .translate(app.panelOrigin(pi).x, app.panelOrigin(pi).y)) else mappedBoundary(a, doc.state.model.panels.items[pi].box(.{ .x = 0, .y = 0 }), doc.state.model.frameIn(.{ .panel = pi }))) catch continue;
         k.consider(.{ .panel = .{ .panel = pi, .box = b } }, bd, false);
     }
     // Placed figures: their boundaries.
@@ -602,7 +607,7 @@ fn eachBoundary(k: anytype) void {
         const map = doc.state.model.shownMap(fp.id) orelse continue;
         const zero: geom.Point = .{ .x = 0, .y = 0 };
         const bd = (if (fp.border.fractions() != null)
-            Boundary.outline(a, (fp.border.outline(a, fp.inkBox(zero), layout.model.measure.mmOf(fp.margin)) catch continue).transformed(a, map) catch continue, tol, zero)
+            curves.boundary(a, area, fp.border.outline(a, fp.inkBox(zero), layout.model.measure.mmOf(fp.margin)) catch continue, map)
         else
             mappedBoundary(a, fp.box(zero), map)) catch continue;
         k.consider(.{ .figure_place = .{ .space = doc.shown_space, .index = fk, .box = b } }, bd, false);
@@ -879,12 +884,12 @@ pub fn haloPath(area: dvui.Rect.Physical, bd: Boundary, colour: dvui.Color) void
     for (bd.rings) |r| {
         if (r.pts.len < 2) continue;
         if (!r.closed and r.pts.len == 2) {
-            haloSegment(doc.state.view.toPx(area, r.pts[0]), doc.state.view.toPx(area, r.pts[1]), colour);
+            haloSegment(doc.state.view.at(area, r.pts[0]), doc.state.view.at(area, r.pts[1]), colour);
             continue;
         }
-        const q = lifo.alloc(dvui.Point.Physical, r.pts.len) catch continue;
+        const q = lifo.alloc(in_view.Px, r.pts.len) catch continue;
         defer lifo.free(q);
-        for (r.pts, q) |p, *o| o.* = doc.state.view.toPx(area, p);
+        for (r.pts, q) |p, *o| o.* = doc.state.view.at(area, p);
         // Opacity so far beneath (composited from the outside in).
         var below: f64 = 0;
         for (0..n) |i| {
@@ -894,9 +899,9 @@ pub fn haloPath(area: dvui.Rect.Physical, bd: Boundary, colour: dvui.Color) void
             const step = (want - below) / (1 - below);
             below = want;
             const w = 2 * (hw + 0.8 * ns + ts[i]);
-            dvui.Path.stroke(.{ .points = q }, .{ .thickness = @floatCast(w), .color = .{ .color = colour.opacity(@floatCast(step)) }, .closed = r.closed });
+            in_view.stroke(q, .{ .thickness = @floatCast(w), .color = .{ .color = colour.opacity(@floatCast(step)) }, .closed = r.closed });
         }
-        dvui.Path.stroke(.{ .points = q }, .{ .thickness = @floatCast(2 * hw), .color = .{ .color = colour.opacity(0.95) }, .closed = r.closed });
+        in_view.stroke(q, .{ .thickness = @floatCast(2 * hw), .color = .{ .color = colour.opacity(0.95) }, .closed = r.closed });
     }
 }
 
@@ -917,12 +922,11 @@ pub fn haloBoundary(area: dvui.Rect.Physical, bd: Boundary, colour: dvui.Color) 
 pub fn haloBox(area: dvui.Rect.Physical, b: geom.Box, colour: dvui.Color) void {
     const Index = dvui.Vertex.Index;
     const ns: f64 = dvui.windowNaturalScale();
-    const p0 = doc.state.view.toPx(area, .{ .x = b.x0, .y = b.y0 });
-    const p1 = doc.state.view.toPx(area, .{ .x = b.x1, .y = b.y1 });
-    const x0: f64 = @min(p0.x, p1.x);
-    const x1: f64 = @max(p0.x, p1.x);
-    const y0: f64 = @min(p0.y, p1.y);
-    const y1: f64 = @max(p0.y, p1.y);
+    const at = doc.state.view.rect(area, b);
+    const x0: f64 = @min(at.x, at.x + at.w);
+    const x1: f64 = @max(at.x, at.x + at.w);
+    const y0: f64 = @min(at.y, at.y + at.h);
+    const y1: f64 = @max(at.y, at.y + at.h);
     const hw = halo_core_half * ns; // half the core stroke
     const aa = 0.8 * ns; // the core's anti-aliased edge
     const core: f64 = 0.95;
@@ -1313,7 +1317,7 @@ pub fn drawCursor(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.pl
             p0 = mx.apply(p0);
             p1 = mx.apply(p1);
         }
-        speckleCaretWide(doc.state.view.toPx(area, p0), doc.state.view.toPx(area, p1), if (bold) 2.5 else 1);
+        speckleCaretWide(doc.state.view.at(area, p0), doc.state.view.at(area, p1), if (bold) 2.5 else 1);
         app.markCaret(doc.state.view.toPx(area, p0), doc.state.view.toPx(area, p1));
         return;
     }
@@ -1324,52 +1328,33 @@ pub fn drawCursor(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.pl
 /// fixed in screen size whatever the zoom. Keeps the canvas redrawing
 /// while it shows.
 pub fn marchingBox(area: dvui.Rect.Physical, b: geom.Box, colour: dvui.Color, width: f32) void {
-    const r = doc.state.view.rect(area, b);
-    marchingQuad(.{ .{ .x = r.x, .y = r.y }, .{ .x = r.x + r.w, .y = r.y }, .{ .x = r.x + r.w, .y = r.y + r.h }, .{ .x = r.x, .y = r.y + r.h } }, colour, width);
+    marchingQuad(mappedBoxAt(area, null, b)[0..4].*, colour, width);
 }
 
 /// A transformed object's selection: its box as made, mapped by `m` (its
 /// own frame to the sheet), marching like `marchingBox`.
 pub fn marchingMapped(area: dvui.Rect.Physical, b: geom.Box, m: geom.Affine, colour: dvui.Color, width: f32) void {
     const c = [_]geom.Point{ .{ .x = b.x0, .y = b.y0 }, .{ .x = b.x1, .y = b.y0 }, .{ .x = b.x1, .y = b.y1 }, .{ .x = b.x0, .y = b.y1 } };
-    var pts: [4]dvui.Point.Physical = undefined;
-    for (c, &pts) |q, *o| o.* = doc.state.view.toPx(area, m.apply(q));
+    var pts: [4]in_view.Px = undefined;
+    for (c, &pts) |q, *o| o.* = doc.state.view.at(area, m.apply(q));
     marchingQuad(pts, colour, width);
 }
 
 /// Box `b` as `m` shows it, outlined and glowing (what is chosen).
 pub fn guideMapped(area: dvui.Rect.Physical, b: geom.Box, m: geom.Affine, colour: dvui.Color, width: f32) void {
-    const q = mappedBoxPx(area, m, b);
+    const q = mappedBoxAt(area, m, b);
     app.glowUnder(q[0..4], true, width, colour);
-    dvui.Path.stroke(.{ .points = q[0..4] }, .{ .thickness = width, .color = .{ .color = colour }, .closed = true });
+    in_view.stroke(q[0..4], .{ .thickness = width, .color = .{ .color = colour }, .closed = true });
 }
 
-fn marchingQuad(pts: [4]dvui.Point.Physical, colour: dvui.Color, width: f32) void {
+fn marchingQuad(pts: [4]in_view.Px, colour: dvui.Color, width: f32) void {
     const ns = dvui.windowNaturalScale();
     const dash: f32 = 6 * ns;
     const phase: f32 = @floatCast(@mod(@as(f64, @floatFromInt(@divTrunc(dvui.frameTimeNS(), std.time.ns_per_ms))) * 0.03 * ns, 2 * dash));
     app.glowUnder(&pts, true, width, colour);
     // Under the dashes, a faint solid line, so the box reads between them.
-    dvui.Path.stroke(.{ .points = &pts }, .{ .thickness = width, .color = .{ .color = colour.opacity(0.25) }, .closed = true });
-    var walked: f32 = -phase;
-    for (0..4) |i| {
-        const a = pts[i];
-        const z = pts[(i + 1) % 4];
-        const len = @sqrt((z.x - a.x) * (z.x - a.x) + (z.y - a.y) * (z.y - a.y));
-        if (len <= 0) continue;
-        // Dashes start every 2·dash along the whole perimeter.
-        var d: f32 = @mod(-walked, 2 * dash);
-        if (d > dash) d -= 2 * dash;
-        while (d < len) : (d += 2 * dash) {
-            const s0 = @max(0, d);
-            const s1 = @min(len, d + dash);
-            if (s1 <= s0) continue;
-            const p0: dvui.Point.Physical = .{ .x = a.x + (z.x - a.x) * s0 / len, .y = a.y + (z.y - a.y) * s0 / len };
-            const p1: dvui.Point.Physical = .{ .x = a.x + (z.x - a.x) * s1 / len, .y = a.y + (z.y - a.y) * s1 / len };
-            dvui.Path.stroke(.{ .points = &.{ p0, p1 } }, .{ .thickness = width, .color = .{ .color = colour } });
-        }
-        walked += len;
-    }
+    in_view.stroke(&pts, .{ .thickness = width, .color = .{ .color = colour.opacity(0.25) }, .closed = true });
+    construction_style.dashed(&(pts ++ pts[0..1].*), &.{ 1, 1 }, dash, 2 * dash - phase, colour, width);
     animate();
 }
 
@@ -1380,12 +1365,16 @@ fn marchingQuad(pts: [4]dvui.Point.Physical, colour: dvui.Color, width: f32) voi
 /// follows laser speckle's statistics, negative exponential (most grains
 /// dim, a few blazing: I = −ln U), peaked across the bar, the pattern
 /// re-drawn 25 times a second so it boils as a laser spot does.
-pub fn speckleCaret(p0: dvui.Point.Physical, p1: dvui.Point.Physical) void {
+pub fn speckleCaret(p0: in_view.Px, p1: in_view.Px) void {
     speckleCaretWide(p0, p1, 1);
 }
 
 /// The caret `wide` times its usual width (a bold caret: 2.5).
-fn speckleCaretWide(p0: dvui.Point.Physical, p1: dvui.Point.Physical, wide: f32) void {
+fn speckleCaretWide(q0: in_view.Px, q1: in_view.Px, wide: f32) void {
+    // (Its grains only where they show.)
+    const shown = geom.window.part(q0, q1, in_view.clip(16)) orelse return;
+    const p0 = in_view.physical(geom.window.along(q0, q1, shown[0]));
+    const p1 = in_view.physical(geom.window.along(q0, q1, shown[1]));
     const Index = dvui.Vertex.Index;
     animate();
     const ns: f32 = dvui.windowNaturalScale();
@@ -1459,30 +1448,30 @@ pub fn guideBox(area: dvui.Rect.Physical, b: geom.Box, colour: dvui.Color, px: f
 pub fn trackOutline(pi: Parent, ri: usize) []const geom.Point {
     const r = doc.state.model.regionsIn(pi)[ri];
     const a = dvui.currentWindow().arena();
+    const area = if (doc.canvas_free) |cf| cf.area else return &.{};
     // Drawn by hand: that outline.
     if (r.outline) |ol| if (ol.path.wires.len > 0) {
         const at = doc.state.model.posOf(r);
-        const mx = regionMatrix(pi, ri);
-        const flat = curves.ring(a, ol.path.wires[0].segments, .{ .tol = curves.at(doc.state.view.ppm) }) catch return &.{};
-        const out = a.alloc(geom.Point, flat.len) catch return &.{};
-        for (flat, out) |p, *q| {
-            const s: geom.Point = .{ .x = p.x + at.x, .y = p.y + at.y };
-            q.* = canvas_select.onSheetPoint(pi, if (mx) |m| m.apply(s) else s);
+        const to = geom.Affine.translate(at.x, at.y).then(regionMatrix(pi, ri) orelse .identity).then(doc.state.model.frameIn(pi));
+        const seen = curves.mapped(area, to);
+        return curves.placed(a, curves.ring(a, ol.path.wires[0].segments, seen) catch return &.{}, seen, to) catch &.{};
+    };
+    const Edge = struct {
+        pi: Parent,
+        ri: usize,
+        r: @TypeOf(r),
+        side: usize,
+        fn at(e: @This(), t: f64) geom.Point {
+            const across = e.r.crossLength() * if (e.side == 0) t else 1 - t;
+            // `toCanvas` puts a place across mid-row; the edges run the whole
+            // reach, from the first row's top to the last row's bottom.
+            return tools.canvas.path.toCanvas(&doc.state.model, e.pi, e.ri, .{ .along = e.r.edgesAt(across)[e.side], .across = across - 0.5 });
         }
-        return out;
     };
-    const reach = r.crossLength();
-    const n: usize = @intFromFloat(@min(1000, @max(8, @ceil(reach * 8))));
+    // (Straight unless its path has points.)
+    const least: usize = if (r.path.items.len == 0) 1 else 64;
     var pts: std.ArrayList(geom.Point) = .empty;
-    for (0..2) |side| for (0..n + 1) |k0| {
-        const k = if (side == 0) k0 else n - k0;
-        const across = reach * @as(f64, @floatFromInt(k)) / @as(f64, @floatFromInt(n));
-        const e = r.edgesAt(across);
-        // `toCanvas` puts a place across mid-row; the edges run the whole
-        // reach, from the first row's top to the last row's bottom.
-        const p = tools.canvas.path.toCanvas(&doc.state.model, pi, ri, .{ .along = e[side], .across = across - 0.5 });
-        pts.append(a, p) catch return &.{};
-    };
+    for (0..2) |side| pts.appendSlice(a, curves.followed(a, area, Edge{ .pi = pi, .ri = ri, .r = r, .side = side }, Edge.at, least) catch return &.{}) catch return &.{};
     return pts.items;
 }
 
@@ -1524,9 +1513,9 @@ fn regionMatrix(pi: Parent, ri: usize) ?geom.Affine {
 pub fn guideOutline(area: dvui.Rect.Physical, pts: []const geom.Point, colour: dvui.Color, px: f32) void {
     if (pts.len < 2) return;
     const lifo = dvui.currentWindow().lifo();
-    const q = lifo.alloc(dvui.Point.Physical, pts.len + 1) catch return;
+    const q = lifo.alloc(in_view.Px, pts.len + 1) catch return;
     defer lifo.free(q);
-    for (pts, q[0..pts.len]) |p, *o| o.* = doc.state.view.toPx(area, p);
+    for (pts, q[0..pts.len]) |p, *o| o.* = doc.state.view.at(area, p);
     q[pts.len] = q[0];
     app.glowUnder(q[0..pts.len], true, px, colour);
     construction_style.line(q, colour, px);
@@ -1568,16 +1557,16 @@ pub fn contentBand(area: dvui.Rect.Physical, pi: Parent, ri: usize, on: bool) vo
 
 /// Box `b` in a track's own frame, mapped by `tm`: its corners in pixels,
 /// closed (the first again at the end).
-pub fn mappedBoxPx(area: dvui.Rect.Physical, tm: ?geom.Affine, b: geom.Box) [5]dvui.Point.Physical {
+pub fn mappedBoxAt(area: dvui.Rect.Physical, tm: ?geom.Affine, b: geom.Box) [5]in_view.Px {
     const c = [_]geom.Point{ .{ .x = b.x0, .y = b.y0 }, .{ .x = b.x1, .y = b.y0 }, .{ .x = b.x1, .y = b.y1 }, .{ .x = b.x0, .y = b.y1 }, .{ .x = b.x0, .y = b.y0 } };
-    var o: [5]dvui.Point.Physical = undefined;
-    for (c, &o) |q, *r| r.* = mapPx(area, tm, q);
+    var o: [5]in_view.Px = undefined;
+    for (c, &o) |q, *r| r.* = mapAt(area, tm, q);
     return o;
 }
 
 /// Sheet point `q` in a track's own frame, mapped by `tm`, in pixels.
-fn mapPx(area: dvui.Rect.Physical, tm: ?geom.Affine, q: geom.Point) dvui.Point.Physical {
-    return doc.state.view.toPx(area, if (tm) |m| m.apply(q) else q);
+fn mapAt(area: dvui.Rect.Physical, tm: ?geom.Affine, q: geom.Point) in_view.Px {
+    return doc.state.view.at(area, if (tm) |m| m.apply(q) else q);
 }
 
 /// What the flow holds that output leaves out, drawn faintly while editing:
@@ -1603,14 +1592,14 @@ pub fn drawFlowMarks(area: dvui.Rect.Physical, pi: Parent, placed: *const layout
         const right = x0 + u * 0.8;
         const low = mid - u;
         const pts = [_]geom.Point{ .{ .x = x0, .y = mid }, .{ .x = right, .y = mid }, .{ .x = right, .y = low } };
-        var phys: [3]dvui.Point.Physical = undefined;
-        for (pts, &phys) |q, *o| o.* = mapPx(area, tm, q);
-        dvui.Path.stroke(.{ .points = &phys }, .{ .thickness = 1.5 * px, .color = .{ .color = ghost } });
+        var phys: [3]in_view.Px = undefined;
+        for (pts, &phys) |q, *o| o.* = mapAt(area, tm, q);
+        in_view.stroke(&phys, .{ .thickness = 1.5 * px, .color = .{ .color = ghost } });
         const h = u * 0.3;
         const head = [_]geom.Point{ .{ .x = right - h, .y = low + h }, .{ .x = right, .y = low }, .{ .x = right + h, .y = low + h } };
-        var hp: [3]dvui.Point.Physical = undefined;
-        for (head, &hp) |q, *o| o.* = mapPx(area, tm, q);
-        dvui.Path.stroke(.{ .points = &hp }, .{ .thickness = 1.5 * px, .color = .{ .color = ghost } });
+        var hp: [3]in_view.Px = undefined;
+        for (head, &hp) |q, *o| o.* = mapAt(area, tm, q);
+        in_view.stroke(&hp, .{ .thickness = 1.5 * px, .color = .{ .color = ghost } });
     }
     // Groups: a tie along the foot of the row (or the side of the column)
     // from each item to the next one it is bound to.
@@ -1635,7 +1624,7 @@ pub fn drawFlowMarks(area: dvui.Rect.Physical, pi: Parent, placed: *const layout
         const inset = r.pitchMm() * 0.08;
         const p0: geom.Point = if (r.major() == .row) .{ .x = band.x0 + a_mid, .y = band.y0 + inset } else .{ .x = band.x1 - inset, .y = band.y1 - a_mid };
         const p1: geom.Point = if (r.major() == .row) .{ .x = band.x0 + b_mid, .y = band.y0 + inset } else .{ .x = band.x1 - inset, .y = band.y1 - b_mid };
-        dvui.Path.stroke(.{ .points = &.{ mapPx(area, tm, p0), mapPx(area, tm, p1) } }, .{ .thickness = 2 * px, .color = .{ .color = canvas_colours.now.selected.opacity(0.7) } });
+        in_view.stroke(&.{ mapAt(area, tm, p0), mapAt(area, tm, p1) }, .{ .thickness = 2 * px, .color = .{ .color = canvas_colours.now.selected.opacity(0.7) } });
     }
     for (placed.items) |it| {
         const what = (flow_view.modelItem(pi, it) orelse continue).what;
@@ -1654,9 +1643,9 @@ pub fn drawFlowMarks(area: dvui.Rect.Physical, pi: Parent, placed: *const layout
             else
                 .{ .x0 = band.x0 + r.pitchMm() * 0.2, .x1 = band.x1 - r.pitchMm() * 0.2, .y1 = band.y1 - it.span[0], .y0 = band.y1 - it.span[1] };
             const corners = [_]geom.Point{ .{ .x = box.x0, .y = box.y0 }, .{ .x = box.x1, .y = box.y0 }, .{ .x = box.x1, .y = box.y1 }, .{ .x = box.x0, .y = box.y1 }, .{ .x = box.x0, .y = box.y0 } };
-            var cp: [5]dvui.Point.Physical = undefined;
-            for (corners, &cp) |q, *o| o.* = mapPx(area, tm, q);
-            dvui.Path.stroke(.{ .points = &cp }, .{ .thickness = px, .color = .{ .color = ghost } });
+            var cp: [5]in_view.Px = undefined;
+            for (corners, &cp) |q, *o| o.* = mapAt(area, tm, q);
+            in_view.stroke(&cp, .{ .thickness = px, .color = .{ .color = ghost } });
             continue;
         }
         const u = r.pitchMm() * 0.32;
@@ -1670,15 +1659,13 @@ pub fn drawFlowMarks(area: dvui.Rect.Physical, pi: Parent, placed: *const layout
             const bowl_r = u * 0.28;
             const ar = dvui.currentWindow().arena();
             const round = curves.run(ar, &.{.{ .arc = .circle(.{ .x = s1, .y = top - bowl_r }, bowl_r, std.math.pi / 2.0, std.math.pi) }}, curves.mapped(area, tm orelse .identity)) catch return;
-            const bowl = ar.alloc(dvui.Point.Physical, round.len) catch return;
-            for (round, bowl) |q, *o| o.* = mapPx(area, tm, q);
-            dvui.Path.stroke(.{ .points = bowl }, .{ .thickness = 1.5 * px, .color = .{ .color = ghost } });
+            in_view.stroke(round, .{ .thickness = 1.5 * px, .color = .{ .color = ghost } });
             const lines = [_][2]geom.Point{
                 .{ .{ .x = s1, .y = top }, .{ .x = s2, .y = top } },
                 .{ .{ .x = s1, .y = top }, .{ .x = s1, .y = bottom } },
                 .{ .{ .x = s2, .y = top }, .{ .x = s2, .y = bottom } },
             };
-            for (lines) |ln| dvui.Path.stroke(.{ .points = &.{ mapPx(area, tm, ln[0]), mapPx(area, tm, ln[1]) } }, .{ .thickness = 1.5 * px, .color = .{ .color = ghost } });
+            for (lines) |ln| in_view.stroke(&.{ mapAt(area, tm, ln[0]), mapAt(area, tm, ln[1]) }, .{ .thickness = 1.5 * px, .color = .{ .color = ghost } });
             continue;
         }
         // The arrow, about a third of a unit, just past the content: down
@@ -1688,14 +1675,14 @@ pub fn drawFlowMarks(area: dvui.Rect.Physical, pi: Parent, placed: *const layout
         const right = x0 + u;
         const low = ytop - u;
         const pts = [_]geom.Point{ .{ .x = right, .y = ytop }, .{ .x = right, .y = low }, .{ .x = x0, .y = low } };
-        var phys: [3]dvui.Point.Physical = undefined;
-        for (pts, &phys) |q, *o| o.* = mapPx(area, tm, q);
-        dvui.Path.stroke(.{ .points = &phys }, .{ .thickness = 1.5 * px, .color = .{ .color = ghost } });
+        var phys: [3]in_view.Px = undefined;
+        for (pts, &phys) |q, *o| o.* = mapAt(area, tm, q);
+        in_view.stroke(&phys, .{ .thickness = 1.5 * px, .color = .{ .color = ghost } });
         const h = u * 0.3;
         const head = [_]geom.Point{ .{ .x = x0 + h, .y = low + h }, .{ .x = x0, .y = low }, .{ .x = x0 + h, .y = low - h } };
-        var hp: [3]dvui.Point.Physical = undefined;
-        for (head, &hp) |q, *o| o.* = mapPx(area, tm, q);
-        dvui.Path.stroke(.{ .points = &hp }, .{ .thickness = 1.5 * px, .color = .{ .color = ghost } });
+        var hp: [3]in_view.Px = undefined;
+        for (head, &hp) |q, *o| o.* = mapAt(area, tm, q);
+        in_view.stroke(&hp, .{ .thickness = 1.5 * px, .color = .{ .color = ghost } });
     }
 }
 

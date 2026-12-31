@@ -2,6 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
+const in_view = @import("../in_view.zig");
 const fitted = @import("../fitted.zig");
 const layout = @import("graven_layout");
 const words = @import("../words.zig");
@@ -69,6 +70,7 @@ const browser_pane = @import("../browser_pane.zig");
 const ribbon_pane = @import("../ribbon_pane.zig");
 const title_bar = @import("../title_bar.zig");
 const doc = @import("../doc.zig");
+const canvas_navigate = @import("navigate.zig");
 const curves = @import("../curves.zig");
 const writing = @import("../writing.zig");
 const canvas_dims = @import("dims.zig");
@@ -203,6 +205,7 @@ fn canvas(active: bool, view: u8) void {
         doc.reveal_pending = null;
         app.revealNow(b, area);
     };
+    canvas_navigate.hold(&doc.state.view);
     // Drawn last, over everything: the rulers, by the pointer.
     defer if (active and canvas_rulers.show_rulers) if (doc.canvas_free) |cf| canvas_rulers.drawRulers(area, app.centralArea(cf.free));
     const clip = dvui.clip(area);
@@ -436,7 +439,7 @@ pub fn drawSpacePanels(area: dvui.Rect.Physical, space: ?usize, layer: ?layout.m
             if (body) |b| {
                 app.strokeOutline(area, b, app.panelOrigin(pi), thickness, edge);
                 if (is_context and !off) canvas_tracks.marchingMapped(area, own, to, edge, thickness);
-            } else if (is_context and !off) canvas_tracks.marchingMapped(area, own, to, edge, thickness) else if (turned != null) dvui.Path.stroke(.{ .points = canvas_tracks.mappedBoxPx(area, to, own)[0..4] }, .{ .thickness = thickness, .color = .{ .color = edge }, .closed = true }) else outline.stroke(.square, .{ .thickness = thickness, .color = .{ .color = edge } });
+            } else if (is_context and !off) canvas_tracks.marchingMapped(area, own, to, edge, thickness) else if (turned != null) in_view.stroke(canvas_tracks.mappedBoxAt(area, to, own)[0..4], .{ .thickness = thickness, .color = .{ .color = edge }, .closed = true }) else outline.stroke(.square, .{ .thickness = thickness, .color = .{ .color = edge } });
         }
         // A sketch's panel's drawing is its art (`sketch_ink`), drawn with it.
         if (pl) |q| canvas_panels.drawPanel(area, .{ .panel = pi }, q);
@@ -487,9 +490,9 @@ fn drawUnhandled(area: dvui.Rect.Physical, space: usize, li: usize) void {
         if (canvas_unhandled.chosen(space, id)) if (canvas_unhandled.pickBox(space, fb)) |b| canvas_tracks.marchingBox(area, b, canvas_colours.now.selected, 2 * px);
         // Its cached drawing, if its version saved one, over the outline.
         for (fb.drawn) |path| {
-            var pts: std.ArrayList(dvui.Point.Physical) = .empty;
+            var pts: std.ArrayList(in_view.Px) = .empty;
             for (path.pieces) |piece| switch (piece) {
-                .line => |l| for (l) |q| pts.append(arena, doc.state.view.toPx(area, .{ .x = q.x + d.x, .y = q.y + d.y })) catch {},
+                .line => |l| for (l) |q| pts.append(arena, doc.state.view.at(area, .{ .x = q.x + d.x, .y = q.y + d.y })) catch {},
                 .arc => |c| piecePx(arena, area, &pts, .{ .arc = .circle(c.centre, c.r, c.a0, c.a1 - c.a0) }, d),
                 .cubic => |c| piecePx(arena, area, &pts, .{ .cubic = c }, d),
             };
@@ -497,7 +500,7 @@ fn drawUnhandled(area: dvui.Rect.Physical, space: usize, li: usize) void {
             if (pts.items.len < 2) continue;
             const rgba = if (path.stroke) |st| st.rgba else path.fill orelse 0x808080ff;
             const c: dvui.Color = .{ .r = @truncate(rgba >> 24), .g = @truncate(rgba >> 16), .b = @truncate(rgba >> 8), .a = @truncate(rgba) };
-            dvui.Path.stroke(.{ .points = pts.items }, .{ .thickness = 1.5 * px, .color = .{ .color = c } });
+            in_view.stroke(pts.items, .{ .thickness = 1.5 * px, .color = .{ .color = c } });
         }
         // Lines and rays without end, clipped to the view.
         for (fb.unbounded) |ray| {
@@ -506,21 +509,21 @@ fn drawUnhandled(area: dvui.Rect.Physical, space: usize, li: usize) void {
             const far = 1e5 / len;
             const a0: geom.Point = if (ray.both) .{ .x = ray.at.x - ray.dir.x * far, .y = ray.at.y - ray.dir.y * far } else ray.at;
             const a1: geom.Point = .{ .x = ray.at.x + ray.dir.x * far, .y = ray.at.y + ray.dir.y * far };
-            const p0 = doc.state.view.toPx(area, .{ .x = a0.x + d.x, .y = a0.y + d.y });
-            const p1 = doc.state.view.toPx(area, .{ .x = a1.x + d.x, .y = a1.y + d.y });
-            dvui.Path.stroke(.{ .points = &.{ p0, p1 } }, .{ .thickness = 1.5 * px, .color = .{ .color = colour } });
+            const p0 = doc.state.view.at(area, .{ .x = a0.x + d.x, .y = a0.y + d.y });
+            const p1 = doc.state.view.at(area, .{ .x = a1.x + d.x, .y = a1.y + d.y });
+            in_view.stroke(&.{ p0, p1 }, .{ .thickness = 1.5 * px, .color = .{ .color = colour } });
             if (corner == null) corner = doc.state.view.toPx(area, .{ .x = ray.at.x + d.x, .y = ray.at.y + d.y });
         }
         if (fb.outline.len >= 2) {
-            const pts = arena.alloc(dvui.Point.Physical, fb.outline.len + 1) catch continue;
-            for (fb.outline, 0..) |q, k| pts[k] = doc.state.view.toPx(area, .{ .x = q.x + d.x, .y = q.y + d.y });
+            const pts = arena.alloc(in_view.Px, fb.outline.len + 1) catch continue;
+            for (fb.outline, 0..) |q, k| pts[k] = doc.state.view.at(area, .{ .x = q.x + d.x, .y = q.y + d.y });
             pts[fb.outline.len] = pts[0];
-            dvui.Path.stroke(.{ .points = pts }, .{ .thickness = 1.5 * px, .color = .{ .color = colour } });
+            in_view.stroke(pts, .{ .thickness = 1.5 * px, .color = .{ .color = colour } });
             var top = pts[0];
             for (pts) |q| if (q.y < top.y or (q.y == top.y and q.x < top.x)) {
                 top = q;
             };
-            corner = top;
+            corner = in_view.physical(top);
         } else if (fb.unbounded.len == 0) {
             // Its box, inset edges from the space's bound; an infinite edge
             // runs to the view's edge (clipped when drawn).
@@ -544,6 +547,6 @@ fn drawUnhandled(area: dvui.Rect.Physical, space: usize, li: usize) void {
 }
 
 /// A curve of an object's cached drawing, moved by `d`, on the screen.
-fn piecePx(a: std.mem.Allocator, area: dvui.Rect.Physical, out: *std.ArrayList(dvui.Point.Physical), seg: geom.Segment, d: geom.Point) void {
-    for (curves.run(a, &.{seg}, curves.view(area, d)) catch return) |q| out.append(a, doc.state.view.toPx(area, .{ .x = q.x + d.x, .y = q.y + d.y })) catch return;
+fn piecePx(a: std.mem.Allocator, area: dvui.Rect.Physical, out: *std.ArrayList(in_view.Px), seg: geom.Segment, d: geom.Point) void {
+    for (curves.run(a, &.{seg}, curves.view(area, d)) catch return) |q| out.append(a, q) catch return;
 }

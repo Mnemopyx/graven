@@ -86,10 +86,12 @@ fn skNearestDrawn(s: *const skl.Sketch, g: skl.Geometry, q: geom.Point) ?geom.Po
     var best: ?geom.Point = null;
     var bd = std.math.inf(f64);
     for (segs.items) |seg| {
-        const tol = curves.at(doc.state.view.ppm);
-        // (Refined near `q` only: what is far from it is not nearest.)
-        const near = 1e4 * tol;
-        const pts = curves.run(a, &.{seg}, .{ .tol = tol, .box = .{ .x0 = q.x - near, .y0 = q.y - near, .x1 = q.x + near, .y1 = q.y + near } }) catch return null;
+        // On the screen, `q` at its middle (refined near it only: what is
+        // far from it is not nearest), then back.
+        const near = 1000;
+        const ppm = doc.state.view.ppm;
+        const seen: curves.Seen = .{ .to = .{ .a = ppm, .d = ppm, .e = -q.x * ppm, .f = -q.y * ppm }, .box = .{ .x0 = -near, .y0 = -near, .x1 = near, .y1 = near } };
+        const pts = curves.placed(a, curves.run(a, &.{seg}, seen) catch return null, seen, .identity) catch return null;
         for (pts[0 .. pts.len - 1], pts[1..]) |p0, p1| {
             const vx = p1.x - p0.x;
             const vy = p1.y - p0.y;

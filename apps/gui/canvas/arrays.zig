@@ -2,6 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
+const in_view = @import("../in_view.zig");
 const fitted = @import("../fitted.zig");
 const layout = @import("graven_layout");
 const tools = @import("graven_tools");
@@ -292,7 +293,7 @@ pub fn drawTrackPlan(area: dvui.Rect.Physical, plan: tools.canvas.Plan) void {
         const b = plan.box;
         const a_pt: geom.Point = if (plan.major == .row) .{ .x = b.x0, .y = b.y1 - f * b.height() } else .{ .x = b.x0 + f * b.width(), .y = b.y1 };
         const b_pt: geom.Point = if (plan.major == .row) .{ .x = b.x1, .y = a_pt.y } else .{ .x = a_pt.x, .y = b.y0 };
-        dvui.Path.stroke(.{ .points = &.{ doc.state.view.toPx(area, a_pt), doc.state.view.toPx(area, b_pt) } }, .{ .thickness = px, .color = .{ .color = colour.opacity(0.6) } });
+        in_view.stroke(&.{ doc.state.view.at(area, a_pt), doc.state.view.at(area, b_pt) }, .{ .thickness = px, .color = .{ .color = colour.opacity(0.6) } });
     }
     var buf: [64]u8 = undefined;
     const word = if (app.tracks_tool.kind == .track) (if (plan.major == .row) "track, right" else "column, down") else if (plan.major == .row) "row" else "column";

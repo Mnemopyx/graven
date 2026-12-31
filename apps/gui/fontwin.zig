@@ -16,6 +16,8 @@ const glyphic = @import("graven_glyphic");
 const display = @import("display.zig");
 const keymap = @import("keymap.zig");
 const dvui = @import("dvui");
+const canvas_paint = @import("canvas/paint.zig");
+const in_view = @import("in_view.zig");
 const curves = @import("curves.zig");
 const fitted = @import("fitted.zig");
 const redraw = @import("redraw.zig");
@@ -481,7 +483,7 @@ var family_index_of: ?[*]fs.Record = null;
 /// height of 1: made once per index.
 var icon_glyphs: std.AutoHashMapUnmanaged(usize, ?Glyphs) = .empty;
 var icon_arena: ?std.heap.ArenaAllocator = null;
-const Glyphs = struct { lines: []const []const []const geom.Point, x0: f64, x1: f64 };
+const Glyphs = struct { glyphs: []const geom.Region, x0: f64, x1: f64 };
 
 /// The letter the style icons show.
 const icon_letter = "a";
@@ -529,7 +531,7 @@ fn styleMember(members: []const usize, italic: bool, bold: bool) ?usize {
 fn iconGlyphs(i: usize) ?Glyphs {
     if (icon_glyphs.get(i)) |g| return g;
     const a = icon_arena.?.allocator();
-    const g: ?Glyphs = if (glyphLines(a, i, icon_letter, 0.4 / @as(f64, icon_cap))) |gl| .{ .lines = gl.lines, .x0 = gl.x0, .x1 = gl.x1 } else null;
+    const g: ?Glyphs = if (glyphOutlines(a, i, icon_letter)) |gl| .{ .glyphs = gl.glyphs, .x0 = gl.x0, .x1 = gl.x1 } else null;
     icon_glyphs.put(gpa, i, g) catch {};
     return g;
 }
@@ -572,7 +574,7 @@ fn styleIcon(id: usize, rec: ?usize, name: []const u8, visible: bool) void {
     const cap: f32 = icon_cap * rs.s;
     const cx = rs.r.x + rs.r.w / 2;
     const place: Place = .{ .x = cx - @as(f32, @floatCast((g.x0 + g.x1) / 2)) * cap, .baseline = rs.r.y + rs.r.h * 0.78, .cap = cap };
-    fillGlyphs(dvui.currentWindow().arena(), g.lines, place, compare_colors[0], curves.at(cap));
+    fillGlyphs(dvui.currentWindow().arena(), g.glyphs, place, compare_colors[0]);
 }
 
 /// A weight box: the weight's number (VF for a variable font); a click
@@ -1237,8 +1239,8 @@ fn compare(a: Allocator, width: f32) void {
     if (selected) |s| if (!isPinned(s)) shown.append(a, s) catch {};
     // One cap height for all, the widest sample fitting the column.
     var widest: f64 = 0;
-    for (shown.items) |i| if (sampleLines(a, i, 0.01)) |sl| {
-        widest = @max(widest, sl.width);
+    for (shown.items) |i| if (sampleGlyphs(a, i)) |glyphs| {
+        for (glyphs) |g| widest = @max(widest, g.bounds().x1);
     };
     const room: f64 = @max(50, width - 40);
     if (shown.items.len == 0) {
@@ -1259,23 +1261,12 @@ fn sampleText() []const u8 {
 
 /// The sample set in record `i`'s face at a cap height of 1 (y up), as
 /// flattened polylines per glyph, and its width.
-fn sampleLines(a: Allocator, i: usize, tol: f64) ?struct { glyphs: []const []const []const geom.Point, width: f64 } {
+fn sampleGlyphs(a: Allocator, i: usize) ?[]const geom.Region {
     const face = faceOf(i) orelse return null;
     const fl = [_]*layout.Face{face};
     var r = layout.render.run(gpa, &fl, 0, sampleText(), 1) catch return null;
     defer r.deinit();
-    const outlines = r.outlines(a, &fl) catch return null;
-    const glyphs = a.alloc([]const []const geom.Point, outlines.len) catch return null;
-    var width: f64 = 0;
-    for (outlines, glyphs) |o, *g| {
-        const polys = a.alloc([]const geom.Point, o.wires.len) catch return null;
-        for (o.wires, polys) |c, *poly| {
-            poly.* = curves.ring(a, c.segments, .{ .tol = tol }) catch return null;
-            for (poly.*) |p| width = @max(width, p.x);
-        }
-        g.* = polys;
-    }
-    return .{ .glyphs = glyphs, .width = width };
+    return r.outlines(a, &fl) catch null;
 }
 
 const Place = struct {
@@ -1283,8 +1274,8 @@ const Place = struct {
     baseline: f32,
     cap: f32,
 
-    pub fn px(p: Place, q: geom.Point) dvui.Point.Physical {
-        return .{ .x = p.x + @as(f32, @floatCast(q.x)) * p.cap, .y = p.baseline - @as(f32, @floatCast(q.y)) * p.cap };
+    pub fn seen(p: Place) curves.Seen {
+        return .{ .to = .{ .a = p.cap, .d = -p.cap, .e = p.x, .f = p.baseline } };
     }
 };
 
@@ -1298,33 +1289,16 @@ fn guides(r: dvui.Rect.Physical, place: Place, i: usize, color: dvui.Color) void
     }
 }
 
-fn fillGlyphs(a: Allocator, glyphs: []const []const []const geom.Point, place: Place, color: dvui.Color, tol: f64) void {
-    const lifo = dvui.currentWindow().lifo();
-    for (glyphs) |polys| {
-        const region = geom.fill.nonzero(a, polys, tol * 0.1) catch continue;
-        if (region.triangles.len == 0) continue;
-        var b = dvui.Triangles.Builder.init(lifo, 3 * region.triangles.len, 3 * region.triangles.len) catch continue;
-        defer b.deinit(lifo);
-        for (region.triangles, 0..) |t, k| {
-            var v: [3]dvui.Point.Physical = undefined;
-            for (t, &v) |q, *out| out.* = place.px(q);
-            for (v) |pos| b.appendVertex(.{ .pos = pos, .col = .fromColor(color) });
-            const idx: dvui.Vertex.Index = @intCast(3 * k);
-            const cross = (v[1].x - v[0].x) * (v[2].y - v[0].y) - (v[1].y - v[0].y) * (v[2].x - v[0].x);
-            b.appendTriangles(&(if (cross <= 0) [3]dvui.Vertex.Index{ idx, idx + 1, idx + 2 } else .{ idx, idx + 2, idx + 1 }));
-        }
-        dvui.renderTriangles(b.build_unowned(), null) catch {};
+fn fillGlyphs(a: Allocator, glyphs: []const geom.Region, place: Place, color: dvui.Color) void {
+    for (glyphs) |o| {
+        var shown: curves.Shown = .of(o);
+        canvas_paint.fill(shown.get(a, place.seen()), .{ .flat = color });
     }
 }
 
-fn strokeGlyphs(glyphs: []const []const []const geom.Point, place: Place, color: dvui.Color, width: f32) void {
-    const lifo = dvui.currentWindow().lifo();
-    for (glyphs) |polys| for (polys) |poly| {
-        if (poly.len < 2) continue;
-        const pts = lifo.alloc(dvui.Point.Physical, poly.len) catch return;
-        defer lifo.free(pts);
-        for (poly, pts) |q, *o| o.* = place.px(q);
-        dvui.Path.stroke(.{ .points = pts }, .{ .thickness = width, .color = .{ .color = color }, .closed = true });
+fn strokeGlyphs(a: Allocator, glyphs: []const geom.Region, place: Place, color: dvui.Color, width: f32) void {
+    for (glyphs) |o| for (o.wires) |w| {
+        in_view.stroke(curves.ring(a, w.segments, place.seen()) catch return, .{ .thickness = width, .color = .{ .color = color }, .closed = true });
     };
 }
 
@@ -1336,13 +1310,12 @@ fn drawRow(a: Allocator, i: usize, k: usize, cap: f32) void {
     defer box.deinit();
     const rect = box.data().contentRectScale().r;
     const place: Place = .{ .x = rect.x + 8, .baseline = rect.y + rect.h * 0.72, .cap = cap * box.data().contentRectScale().s };
-    const tol = curves.at(place.cap);
     guides(rect, place, i, .{ .r = 0x2f, .g = 0x8a, .b = 0x4e, .a = 0x60 });
-    const s = sampleLines(a, i, tol) orelse {
+    const s = sampleGlyphs(a, i) orelse {
         words.text(@src(), "This font could not be loaded.", .{}, .{ .id_extra = k });
         return;
     };
-    fillGlyphs(a, s.glyphs, place, compare_colors[0], tol);
+    fillGlyphs(a, s, place, compare_colors[0]);
 }
 
 /// The compared fonts overlaid glyph by glyph: each character of the sample
@@ -1376,7 +1349,6 @@ fn drawOverlay(a: Allocator, shown: []const usize, width: f32) void {
     const rs = box.data().contentRectScale();
     const s = rs.s;
     const cap = cap_lp * s;
-    const tol = curves.at(cap);
     const guide: dvui.Color = .{ .r = 0x2f, .g = 0x8a, .b = 0x4e, .a = 0x50 };
     const x_ratio: f32 = records[shown[0]].measures.x orelse 0;
     for (chars[0..n_chars], 0..) |cp, ci| {
@@ -1393,10 +1365,10 @@ fn drawOverlay(a: Allocator, shown: []const usize, width: f32) void {
         var buf: [4]u8 = undefined;
         const len = std.unicode.utf8Encode(cp, &buf) catch continue;
         for (shown, 0..) |fi, k| {
-            const g = glyphLines(a, fi, buf[0..len], tol) orelse continue;
+            const g = glyphOutlines(a, fi, buf[0..len]) orelse continue;
             const place: Place = .{ .x = cx - @as(f32, @floatCast((g.x0 + g.x1) / 2)) * cap, .baseline = baseline, .cap = cap };
-            if (k == 0) fillGlyphs(a, g.lines, place, compare_colors[0].opacity(0.10), tol);
-            strokeGlyphs(g.lines, place, compare_colors[k % compare_colors.len], overlayWidth(shown.len, k) * s);
+            if (k == 0) fillGlyphs(a, g.glyphs, place, compare_colors[0].opacity(0.10));
+            strokeGlyphs(a, g.glyphs, place, compare_colors[k % compare_colors.len], overlayWidth(shown.len, k) * s);
         }
     }
 }
@@ -1406,30 +1378,18 @@ fn overlayWidth(n: usize, k: usize) f32 {
     return 1.0 + 0.5 * @as(f32, @floatFromInt(n - 1 - k));
 }
 
-/// One character in record `i`'s face at cap height 1, flattened, with its
+/// One character in record `i`'s face at cap height 1, with its
 /// ink's horizontal extent.
-fn glyphLines(a: Allocator, i: usize, ch: []const u8, tol: f64) ?struct { lines: []const []const []const geom.Point, x0: f64, x1: f64 } {
+fn glyphOutlines(a: Allocator, i: usize, ch: []const u8) ?struct { glyphs: []const geom.Region, x0: f64, x1: f64 } {
     const face = faceOf(i) orelse return null;
     const fl = [_]*layout.Face{face};
     var r = layout.render.run(gpa, &fl, 0, ch, 1) catch return null;
     defer r.deinit();
     const outlines = r.outlines(a, &fl) catch return null;
-    const glyphs = a.alloc([]const []const geom.Point, outlines.len) catch return null;
-    var x0: f64 = std.math.inf(f64);
-    var x1: f64 = -std.math.inf(f64);
-    for (outlines, glyphs) |o, *g| {
-        const polys = a.alloc([]const geom.Point, o.wires.len) catch return null;
-        for (o.wires, polys) |c, *poly| {
-            poly.* = curves.ring(a, c.segments, .{ .tol = tol }) catch return null;
-            for (poly.*) |p| {
-                x0 = @min(x0, p.x);
-                x1 = @max(x1, p.x);
-            }
-        }
-        g.* = polys;
-    }
-    if (x0 > x1) return null;
-    return .{ .lines = glyphs, .x0 = x0, .x1 = x1 };
+    var ink: geom.Box = .empty;
+    for (outlines) |o| ink = ink.join(o.bounds());
+    if (ink.isEmpty()) return null;
+    return .{ .glyphs = outlines, .x0 = ink.x0, .x1 = ink.x1 };
 }
 
 /// What is known about the selected font, with where each fact came from.

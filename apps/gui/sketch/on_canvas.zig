@@ -1,6 +1,7 @@
 const std = @import("std");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
+const in_view = @import("../in_view.zig");
 const layout = @import("graven_layout");
 const refId = layout.model.refId;
 const skl = layout.model.sketch_;
@@ -53,6 +54,7 @@ pub fn sketchBoundary(a: std.mem.Allocator, it: sketch_session.SkPlace) ?Boundar
     var rings: std.ArrayList(geom.path.Ring) = .empty;
     var segs: std.ArrayList(geom.Segment) = .empty;
     const to = it.to();
+    const seen: curves.Seen = if (doc.canvas_free) |cf| curves.mapped(cf.area, to) else .{ .to = to.then(.scale(doc.state.view.ppm)) };
     for (it.sketch.geometry.items) |g| {
         if (g.removed or g.reference) continue;
         switch (g.kind) {
@@ -62,8 +64,7 @@ pub fn sketchBoundary(a: std.mem.Allocator, it: sketch_session.SkPlace) ?Boundar
         segs.clearRetainingCapacity();
         it.sketch.appendSegments(a, g, &segs) catch continue;
         for (segs.items) |seg| {
-            const pts = @constCast(curves.run(a, &.{seg}, .{ .tol = curves.at(doc.state.view.ppm) }) catch return null);
-            for (pts) |*q| q.* = to.apply(q.*);
+            const pts = curves.placed(a, curves.run(a, &.{seg}, seen) catch return null, seen, to) catch return null;
             rings.append(a, .{ .pts = pts, .closed = false }) catch return null;
         }
     }
@@ -180,21 +181,16 @@ pub fn drawSketchPictures(area: dvui.Rect.Physical, it: sketch_session.SkPlace, 
         for (clipped[0].wires) |c| {
             // Convex (two convex quadrilaterals' overlap): a fan.
             if (c.segments.len < 3) continue;
-            const lifo = dvui.currentWindow().lifo();
-            const n = c.segments.len;
-            var tb = dvui.Triangles.Builder.init(lifo, n, 3 * (n - 2)) catch continue;
-            defer tb.deinit(lifo);
+            const pts = a.alloc(in_view.Px, c.segments.len) catch return;
+            const looks = a.alloc(in_view.Look, c.segments.len) catch return;
             const pma: dvui.Color.PMA = .fromColor(dvui.Color.white.opacity(alpha * dvui.currentWindow().alpha));
-            var v: std.ArrayList(dvui.Point.Physical) = .empty;
-            for (c.segments) |sg| {
-                const q = sg.start();
-                const pos = sketch_session.skPx(area, it, q);
-                v.append(a, pos) catch break;
-                tb.appendVertex(.{ .pos = pos, .col = pma, .uv = canvas_paint.uvOf(uv, q) });
+            for (c.segments, pts, looks) |sg, *p, *l| {
+                p.* = sketch_session.skAt(area, it, sg.start());
+                l.* = .{ .col = pma, .uv = canvas_paint.uvOf(uv, sg.start()) };
             }
-            if (v.items.len != n) continue;
-            for (1..n - 1) |k| tb.appendTriangles(&canvas_paint.ccw(v.items[0], v.items[k], v.items[k + 1], 0, @intCast(k), @intCast(k + 1)));
-            dvui.renderTriangles(tb.build_unowned(), tex) catch {};
+            var one: in_view.Batch = .{ .tex = tex };
+            one.add(pts, looks);
+            one.flush();
         }
     }
 }

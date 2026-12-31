@@ -2,6 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
+const in_view = @import("../in_view.zig");
 const layout = @import("graven_layout");
 const skl = layout.model.sketch_;
 const glyphic = @import("graven_glyphic");
@@ -30,6 +31,7 @@ const display = @import("../display.zig");
 const gpu = @import("../gpu.zig");
 const screen_profile = @import("../screen_profile.zig");
 const canvas_theme = @import("theme.zig");
+const curves = @import("../curves.zig");
 const chrome = @import("../chrome.zig");
 const construction_style = @import("construction.zig");
 const spark = @import("../cursor.zig");
@@ -145,6 +147,11 @@ pub const PxFrame = struct {
             .oy = area.y + area.h / 2 - (at.y - v.cy) * v.ppm,
             .s = v.ppm,
         };
+    }
+
+    /// The same as one map to the screen.
+    pub fn affine(f: PxFrame) geom.Affine {
+        return f.lin.then(.{ .a = f.s, .d = -f.s, .e = f.ox, .f = f.oy });
     }
 
     pub fn px(f: PxFrame, p: geom.Point) dvui.Point.Physical {
@@ -281,21 +288,18 @@ pub const InfoFill = struct {
     }
 };
 
-/// Draws informational fill `style` over the area inside closed polylines
-/// `loops` (worksheet mm, placed at `at`; even-odd).
-pub fn infoFill(area: dvui.Rect.Physical, loops: []const []const geom.Point, at: geom.Point, style: InfoFill) void {
-    const arena = dvui.currentWindow().arena();
-    const px_loops = arena.alloc([]const geom.Point, loops.len) catch return;
-    for (loops, px_loops) |l, *o| {
-        const pts = arena.alloc(geom.Point, l.len) catch return;
-        for (l, pts) |q, *p| {
-            const v = doc.state.view.toPx(area, .{ .x = q.x + at.x, .y = q.y + at.y });
-            p.* = .{ .x = v.x, .y = v.y };
-        }
-        o.* = pts;
-    }
-    const origin = doc.state.view.toPx(area, .{ .x = 0, .y = 0 });
-    infoFillPx(px_loops, .{ .x = origin.x, .y = origin.y }, style);
+/// Draws informational fill `style` over the area inside closed lines on
+/// the screen (even-odd), its hatch anchored to the space's origin.
+pub fn infoFill(area: dvui.Rect.Physical, loops: []const []const in_view.Px, style: InfoFill) void {
+    infoFillPx(loops, doc.state.view.at(area, .{ .x = 0, .y = 0 }), style);
+}
+
+/// The same for an outline on the screen.
+pub fn infoFillDrawn(area: dvui.Rect.Physical, d: curves.Drawn, style: InfoFill) void {
+    const a = dvui.currentWindow().arena();
+    const loops = a.alloc([]const in_view.Px, d.lines.len) catch return;
+    for (d.lines, loops) |l, *o| o.* = d.line(a, l);
+    infoFill(area, loops, style);
 }
 
 /// `infoFill` over loops already in physical pixels, its hatch anchored
@@ -313,24 +317,13 @@ pub fn infoFillPx(loops: []const []const geom.Point, anchor: geom.Point, style: 
     if (!(box.x1 > box.x0) or !(box.y1 > box.y0)) return;
     // The tint, under the hatch.
     if (style.tint > 0) if (geom.fill.nonzero(arena, loops, 0.01)) |region| {
-        const pma: dvui.Color.PMA = .fromColor(style.colour.opacity(style.tint));
-        const lifo = dvui.currentWindow().lifo();
-        const Index = dvui.Vertex.Index;
-        const batch = 20000;
-        var from: usize = 0;
-        while (from < region.triangles.len) : (from += batch) {
-            const tris = region.triangles[from..@min(from + batch, region.triangles.len)];
-            var b = dvui.Triangles.Builder.init(lifo, 3 * tris.len, 3 * tris.len) catch break;
-            defer b.deinit(lifo);
-            for (tris, 0..) |t, k| {
-                var v: [3]dvui.Point.Physical = undefined;
-                for (t, &v) |q, *o| o.* = .{ .x = @floatCast(q.x), .y = @floatCast(q.y) };
-                for (v) |pos| b.appendVertex(.{ .pos = pos, .col = pma });
-                const i: Index = @intCast(3 * k);
-                b.appendTriangles(&ccw(v[0], v[1], v[2], i, i + 1, i + 2));
+        const Tint = struct {
+            col: dvui.Color.PMA,
+            pub fn at(t: @This(), _: geom.Point) in_view.Look {
+                return .{ .col = t.col };
             }
-            dvui.renderTriangles(b.build_unowned(), null) catch {};
-        }
+        };
+        in_view.triangles(region.triangles, .identity, Tint{ .col = .fromColor(style.colour.opacity(style.tint)) }, null);
     } else |_| {};
     // The hatch: lines along `d`, `spacing` apart across it (along `n`),
     // each cut to the loops by even-odd crossings. Screen y runs down, so
@@ -341,6 +334,10 @@ pub fn infoFillPx(loops: []const []const geom.Point, anchor: geom.Point, style: 
     const n: geom.Point = .{ .x = -d.y, .y = d.x };
     var lo = std.math.inf(f64);
     var hi = -std.math.inf(f64);
+    // (Only the lines that show.)
+    const clip = in_view.clip(style.width * ns + 1);
+    box = .{ .x0 = @max(box.x0, clip.x0), .y0 = @max(box.y0, clip.y0), .x1 = @min(box.x1, clip.x1), .y1 = @min(box.y1, clip.y1) };
+    if (!(box.x1 > box.x0) or !(box.y1 > box.y0)) return;
     for ([_]geom.Point{ .{ .x = box.x0, .y = box.y0 }, .{ .x = box.x1, .y = box.y0 }, .{ .x = box.x0, .y = box.y1 }, .{ .x = box.x1, .y = box.y1 } }) |c| {
         const s = (c.x - anchor.x) * n.x + (c.y - anchor.y) * n.y;
         lo = @min(lo, s);
@@ -376,94 +373,38 @@ pub fn infoFillPx(loops: []const []const geom.Point, anchor: geom.Point, style: 
         while (i + 1 < ts.items.len) : (i += 2) {
             const a = ts.items[i];
             const b = ts.items[i + 1];
-            const pts = arena.alloc(dvui.Point.Physical, 2) catch return;
-            pts[0] = .{ .x = @floatCast(base.x + d.x * a), .y = @floatCast(base.y + d.y * a) };
-            pts[1] = .{ .x = @floatCast(base.x + d.x * b), .y = @floatCast(base.y + d.y * b) };
-            dvui.Path.stroke(.{ .points = pts }, .{ .thickness = thick, .color = .{ .color = style.colour } });
+            in_view.stroke(&.{ .{ .x = base.x + d.x * a, .y = base.y + d.y * a }, .{ .x = base.x + d.x * b, .y = base.y + d.y * b } }, .{ .thickness = thick, .color = .{ .color = style.colour } });
         }
     }
     // Its outline.
     if (style.edge > 0) for (loops) |l| {
         if (l.len < 2) continue;
-        const pts = arena.alloc(dvui.Point.Physical, l.len) catch return;
-        for (l, pts) |q, *o| o.* = .{ .x = @floatCast(q.x), .y = @floatCast(q.y) };
-        dvui.Path.stroke(.{ .points = pts }, .{ .thickness = @floatCast(style.edge * ns), .color = .{ .color = style.colour }, .closed = true });
+        in_view.stroke(l, .{ .thickness = @floatCast(style.edge * ns), .color = .{ .color = style.colour }, .closed = true });
     };
 }
 
-/// Fills a resolved region placed at worksheet point `at`: its triangles as
-/// they are, then a band one pixel wide fading out past each loop, for
-/// antialiasing.
-pub fn fillRegion(area: dvui.Rect.Physical, region: geom.fill.Region, at: geom.Point, paint: Paint) void {
-    fillRegionIn(region, PxFrame.ofView(area, at), paint);
-}
-
-/// Fills a resolved region through frame `fr` (see `fillRegion`).
-pub fn fillRegionIn(region: geom.fill.Region, fr: PxFrame, paint: Paint) void {
-    const lifo = dvui.currentWindow().lifo();
+/// Fills an outline on the screen: its triangles as they are, then a band
+/// one pixel wide fading out past each loop, for antialiasing.
+pub fn fill(d: curves.Drawn, paint: Paint) void {
     // An image fill: its pixels through its map, else its tint.
     const tex = paint.texture();
-    const Index = dvui.Vertex.Index;
-    // Vertex indices may be 16-bit: the triangles go in batches.
-    const batch = 20000;
-    var from: usize = 0;
-    while (from < region.triangles.len) : (from += batch) {
-        const tris = region.triangles[from..@min(from + batch, region.triangles.len)];
-        var b = dvui.Triangles.Builder.init(lifo, 3 * tris.len, 3 * tris.len) catch return;
-        defer b.deinit(lifo);
-        for (tris, 0..) |t, k| {
-            var v: [3]dvui.Point.Physical = undefined;
-            for (t, &v) |q, *out| out.* = fr.px(q);
-            for (v, t) |pos, q| b.appendVertex(.{ .pos = pos, .col = paint.at(q, tex != null), .uv = paint.uv(q) });
-            const i: Index = @intCast(3 * k);
-            b.appendTriangles(&ccw(v[0], v[1], v[2], i, i + 1, i + 2));
+    const Shade = struct {
+        paint: Paint,
+        back: geom.Affine,
+        tex: bool,
+        pub fn at(s: @This(), q: geom.Point) in_view.Look {
+            const p = s.back.apply(q);
+            return .{ .col = s.paint.at(p, s.tex), .uv = s.paint.uv(p) };
         }
-        dvui.renderTriangles(b.build_unowned(), tex) catch {};
-    }
-    for (region.loops) |loop| {
-        if (loop.len < 3 or loop.len > 30000) continue;
-        const n = loop.len;
-        var b = dvui.Triangles.Builder.init(lifo, 2 * n, 6 * n) catch return;
-        defer b.deinit(lifo);
-        const pts = lifo.alloc(dvui.Point.Physical, n) catch return;
-        defer lifo.free(pts);
-        for (loop, pts) |q, *out| out.* = fr.px(q);
-        for (pts, 0..) |p, i| {
-            // Loops keep the filled side on their left, so outward is to
-            // the right of each edge.
-            const out_in = outward(pts[(i + n - 1) % n], p);
-            const out_next = outward(p, pts[(i + 1) % n]);
-            var nx = (out_in.x + out_next.x) / 2;
-            var ny = (out_in.y + out_next.y) / 2;
-            // Mitred, within reason.
-            const d2 = nx * nx + ny * ny;
-            if (d2 > 1e-6) {
-                nx /= d2;
-                ny /= d2;
-            }
-            const len = @sqrt(nx * nx + ny * ny);
-            if (len > 2) {
-                nx *= 2 / len;
-                ny *= 2 / len;
-            }
-            b.appendVertex(.{ .pos = p, .col = paint.at(loop[i], tex != null), .uv = paint.uv(loop[i]) });
-            b.appendVertex(.{ .pos = .{ .x = p.x + nx, .y = p.y + ny }, .col = .transparent, .uv = paint.uv(loop[i]) });
-        }
-        for (0..n) |i| {
-            const j = (i + 1) % n;
-            const ii: Index = @intCast(2 * i);
-            const jj: Index = @intCast(2 * j);
-            const v = b.vertexes.items;
-            b.appendTriangles(&ccw(v[ii].pos, v[ii + 1].pos, v[jj].pos, ii, ii + 1, jj));
-            b.appendTriangles(&ccw(v[ii + 1].pos, v[jj + 1].pos, v[jj].pos, ii + 1, jj + 1, jj));
-        }
-        dvui.renderTriangles(b.build_unowned(), tex) catch {};
-    }
+    };
+    const shade: Shade = .{ .paint = paint, .back = d.back, .tex = tex != null };
+    in_view.triangles(d.region.triangles, d.now, shade, tex);
+    in_view.fringe(d.region.loops, d.now, shade, tex);
 }
 
 /// What fills a region: one colour, or a tile art fill, whose gradient is
 /// in the region's own frame (before `at` moves it).
-const Paint = union(enum) {
+pub const Paint = union(enum) {
     flat: dvui.Color,
     art: layout.art.Fill,
     /// The same of a pen's ink (`layout.art.Paint.pen`).
@@ -515,15 +456,6 @@ pub fn imageFileTexture(id: layout.model.ObjectId) ?dvui.Texture {
     return src.getTexture() catch null;
 }
 
-/// The unit normal to the right of the edge from `p` to `q`, on screen.
-fn outward(p: dvui.Point.Physical, q: dvui.Point.Physical) dvui.Point.Physical {
-    const dx = q.x - p.x;
-    const dy = q.y - p.y;
-    const len = @sqrt(dx * dx + dy * dy);
-    if (len == 0) return .{ .x = 0, .y = 0 };
-    return .{ .x = -dy / len, .y = dx / len };
-}
-
 /// A triangle's indices in the order DVUI draws (counter-clockwise, y down).
 pub fn ccw(p0: dvui.Point.Physical, p1: dvui.Point.Physical, p2: dvui.Point.Physical, a: dvui.Vertex.Index, b: dvui.Vertex.Index, c: dvui.Vertex.Index) [3]dvui.Vertex.Index {
     const cross = (p1.x - p0.x) * (p2.y - p0.y) - (p1.y - p0.y) * (p2.x - p0.x);
@@ -561,9 +493,7 @@ pub fn drawConstruction(area: dvui.Rect.Physical, l: layout.place.PlacedLabel, a
         };
         for (lines) |line| {
             const y = line.y orelse continue;
-            const a = doc.state.view.toPx(area, .{ .x = x0, .y = y });
-            const b = doc.state.view.toPx(area, .{ .x = x1, .y = y });
-            dvui.Path.stroke(.{ .points = &.{ a, b } }, .{ .thickness = px, .color = .{ .color = line.color.opacity(0.8) } });
+            in_view.stroke(&.{ doc.state.view.at(area, .{ .x = x0, .y = y }), doc.state.view.at(area, .{ .x = x1, .y = y }) }, .{ .thickness = px, .color = .{ .color = line.color.opacity(0.8) } });
         }
     }
     if (!l.render.ink.isEmpty()) {

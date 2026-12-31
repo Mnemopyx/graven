@@ -1,6 +1,7 @@
 const std = @import("std");
 const signals = @import("signals.zig");
 const dvui = @import("dvui");
+const in_view = @import("in_view.zig");
 const redraw = @import("redraw.zig");
 const layout = @import("graven_layout");
 const maturity = @import("maturity.zig");
@@ -30,6 +31,7 @@ const occt3d = @import("graven_occt3d");
 const process = layout.model.process;
 const app = @import("main.zig");
 const tabs = @import("tabs.zig");
+const canvas_navigate = @import("canvas/navigate.zig");
 const canvas_colours = @import("canvas/colours.zig");
 const ribbon_pane = @import("ribbon_pane.zig");
 const doc = @import("doc.zig");
@@ -1239,17 +1241,17 @@ fn drawPlanChecks(area: dvui.Rect.Physical, id: ObjectId) void {
         const at = beds.origin(on, oc.panel);
         if (plan_simulation_shown) for (oc.report.paths) |path| {
             if (path.points.len < 2) continue;
-            const pts = lifo.alloc(dvui.Point.Physical, path.points.len) catch continue;
+            const pts = lifo.alloc(in_view.Px, path.points.len) catch continue;
             defer lifo.free(pts);
-            for (path.points, pts) |q, *o| o.* = doc.state.view.toPx(area, .{ .x = q.x + at.x, .y = q.y + at.y });
+            for (path.points, pts) |q, *o| o.* = doc.state.view.at(area, .{ .x = q.x + at.x, .y = q.y + at.y });
             const c = path.colour.color;
             const w: f32 = @max(px, @as(f32, @floatCast(path.width * 0.8 * doc.state.view.ppm)) * px);
-            dvui.Path.stroke(.{ .points = pts }, .{ .thickness = w, .color = .{ .color = display.fix(dvui.Color{ .r = c.r, .g = c.g, .b = c.b }).opacity(0.75) }, .closed = true });
+            in_view.stroke(pts, .{ .thickness = w, .color = .{ .color = display.fix(dvui.Color{ .r = c.r, .g = c.g, .b = c.b }).opacity(0.75) }, .closed = true });
         };
         if (plan_findings_shown) for (oc.report.findings, oc.areas) |f, *region| {
             const colour = if (f.verdict == .fail) failing else marginal;
             if (region.*) |*r| {
-                canvas_paint.fillRegion(area, r.get(doc.plan_checks_arena.?.allocator(), curves.view(area, at)).region, at, .{ .flat = colour.opacity(0.8) });
+                canvas_paint.fill(r.get(doc.plan_checks_arena.?.allocator(), curves.view(area, at)), .{ .flat = colour.opacity(0.8) });
             } else doc.state.view.rect(area, moved(sheet_view.onSheet(.{ .panel = oc.panel }, f.box), on.by(doc.state.model.panels.items[oc.panel].id))).stroke(.square, .{ .thickness = 2 * px, .color = .{ .color = colour } });
         };
     }
@@ -1378,7 +1380,7 @@ pub fn manufactureView(v: u8) void {
             },
             .wheel_y => |dy| if (dvui.eventMatchSimple(e, box.data())) {
                 e.handle(@src(), box.data());
-                const z = @exp(@log(1.003) * @as(f64, dy));
+                const z = canvas_navigate.heldZoom(look.cx, look.cy, look.ppm, @exp(@log(1.003) * @as(f64, dy)));
                 const at = look.toMm(area, me.p);
                 look.ppm *= z;
                 look.cx = at.x - (at.x - look.cx) / z;
@@ -1389,6 +1391,7 @@ pub fn manufactureView(v: u8) void {
     }
     // (3 pressed: the other loop's room from here on.)
     area = roomIn(v, plan, full);
+    canvas_navigate.hold(&look);
     app.vl.views[v].cx = look.cx;
     app.vl.views[v].cy = look.cy;
     app.vl.views[v].ppm = if (fitted) look.ppm else 0;
@@ -1470,16 +1473,16 @@ pub fn manufactureView(v: u8) void {
                 if (layout.model.refId(t.panel) != m.panels.items[pt.panel].id) continue;
                 for (pt.layers) |*l| {
                     if (!std.mem.eql(u8, l.name, t.layer) or l.cut != cut_pass or l.hidden) continue;
-                    const region = l.shown.get(doc.mfg_arena.?.allocator(), curves.view(area, at)).region;
+                    const drawn = l.shown.get(doc.mfg_arena.?.allocator(), curves.view(area, at));
                     if (l.cut) {
                         // Right through: the desk shows; else its floor, in
                         // its own shade.
                         const floor = if (top) |c| app.finishColor(c).lerp(.black, 0.22) else behind;
-                        canvas_paint.fillRegion(area, region, at, .{ .flat = if (l.through) behind else floor });
-                        for (region.loops) |loop| app.strokeLoop(area, loop, at, px, canvas_colours.now.name);
+                        canvas_paint.fill(drawn, .{ .flat = if (l.through) behind else floor });
+                        for (drawn.region.loops) |loop| app.strokeLoop(drawn.line(dvui.currentWindow().arena(), loop), px, canvas_colours.now.name);
                     } else {
                         const c = t.colour orelse mat_colour orelse l.own orelse continue;
-                        canvas_paint.fillRegion(area, region, at, .{ .flat = app.finishColor(c) });
+                        canvas_paint.fill(drawn, .{ .flat = app.finishColor(c) });
                         if (l.edge) top = c;
                     }
                 }
@@ -1490,9 +1493,12 @@ pub fn manufactureView(v: u8) void {
         // Its edge: its outline where a layer has it, else its box.
         const line = canvas_colours.now.panel_edge.opacity(0.6);
         var outlined = false;
-        for (pt.layers) |*l| if (l.edge) for (l.shown.get(doc.mfg_arena.?.allocator(), curves.view(area, at)).region.loops) |loop| {
-            app.strokeLoop(area, loop, at, px, line);
-            outlined = true;
+        for (pt.layers) |*l| if (l.edge) {
+            const drawn = l.shown.get(doc.mfg_arena.?.allocator(), curves.view(area, at));
+            for (drawn.region.loops) |loop| {
+                app.strokeLoop(drawn.line(dvui.currentWindow().arena(), loop), px, line);
+                outlined = true;
+            }
         };
         if (!outlined) doc.state.view.rect(area, beds.boxOf(on, pt.panel)).stroke(.square, .{ .thickness = px, .color = .{ .color = line } });
     }
@@ -1965,10 +1971,10 @@ fn drawSheetSide(area: dvui.Rect.Physical, placed: *const layout.place.Placed, o
     for (placed.art) |pa| {
         const pieces = app.flatTile(&doc.state.flat, pa.shapes, curves.view(area, o)) catch &.{};
         for (pieces) |piece| {
-            if (piece.shape.paint.fill != .none) canvas_paint.fillRegion(area, piece.region, o, .of(piece.shape.paint));
+            if (piece.shape.paint.fill != .none) canvas_paint.fill(piece.drawn, .of(piece.shape.paint));
             const edge = piece.shape.paint.edge orelse continue;
             const width: f32 = @max(dvui.windowNaturalScale(), @as(f32, @floatCast(piece.shape.paint.edge_width * doc.state.view.ppm)));
-            for (piece.lines) |line| app.strokeLoop(area, line, o, width, app.lineColor(.{ .r = edge.r, .g = edge.g, .b = edge.b, .a = edge.a }));
+            app.strokeDrawn(piece.drawn, width, app.lineColor(.{ .r = edge.r, .g = edge.g, .b = edge.b, .a = edge.a }));
         }
     }
     // A panel's tile (plan 8): its text clipped to what it prints.
@@ -1980,7 +1986,7 @@ fn drawSheetSide(area: dvui.Rect.Physical, placed: *const layout.place.Placed, o
         const fr = canvas_paint.PxFrame.ofView(area, at).mapped(l.lin);
         const from_atlas = !l.mapped() and canvas_paint.drawLabelGlyphs(area, l.render, at, ink);
         const pieces = doc.state.flat.getWith(l.render, app.faceTable(), from_atlas, curves.through(area, fr)) catch continue;
-        for (pieces) |piece| if (piece.kind == .ink) canvas_paint.fillRegionIn(piece.region, fr, .{ .flat = ink });
+        for (pieces) |piece| if (piece.kind == .ink) canvas_paint.fill(piece.drawn, .{ .flat = ink });
     }
 }
 

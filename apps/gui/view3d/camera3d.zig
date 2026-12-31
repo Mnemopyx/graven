@@ -497,7 +497,7 @@ pub fn orbitEvent(e: *dvui.Event, wd: *dvui.WidgetData, area: dvui.Rect.Physical
                 return;
             }
             // About the pointer: what is under it stays there.
-            const z = canvas_navigate.heldZoom(cam.ppm, @exp(@log(1.003) * @as(f64, dy)));
+            const z = canvas_navigate.heldZoom(cam.target[0], cam.target[1], cam.ppm, @exp(@log(1.003) * @as(f64, dy)));
             const ox: f64 = me.p.x - (area.x + area.w / 2);
             const oy: f64 = me.p.y - (area.y + area.h / 2);
             const k = (1 - 1 / z) / cam.ppm;

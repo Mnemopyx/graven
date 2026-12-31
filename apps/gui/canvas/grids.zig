@@ -1,6 +1,7 @@
 const std = @import("std");
 const title_bar = @import("../title_bar.zig");
 const dvui = @import("dvui");
+const in_view = @import("../in_view.zig");
 const layout = @import("graven_layout");
 const skl = layout.model.sketch_;
 const guides = @import("../guide.zig");
@@ -198,10 +199,7 @@ fn drawArrayConstruction(area: dvui.Rect.Physical, pi: Parent, s: *const skl.Ske
                 var segs: std.ArrayList(geom.Segment) = .empty;
                 s.appendSegments(a, g, &segs) catch return;
                 for (segs.items) |seg| {
-                    const pts = curves.run(a, &.{seg}, .{ .tol = curves.at(doc.state.view.ppm) }) catch return;
-                    const phys = a.alloc(dvui.Point.Physical, pts.len) catch return;
-                    for (pts, phys) |p, *o| o.* = toPx(area, pi, at, p);
-                    dvui.Path.stroke(.{ .points = phys }, .{ .thickness = px, .color = .{ .color = colour } });
+                    in_view.stroke(curves.run(a, &.{seg}, curves.mapped(area, geom.Affine.translate(at.x, at.y).then(doc.state.model.frameIn(pi)))) catch return, .{ .thickness = px, .color = .{ .color = colour } });
                 }
             },
             else => {},
@@ -211,17 +209,24 @@ fn drawArrayConstruction(area: dvui.Rect.Physical, pi: Parent, s: *const skl.Ske
 
 /// A line of grid `gi` from point (`c0`, `r0`) to (`c1`, `r1`) (fractions
 /// allowed): straight on a Cartesian grid; on a polar one an arc or a ray,
-/// drawn in short pieces.
+/// as close to it as the view shows.
 fn gridLine(area: dvui.Rect.Physical, pi: Parent, gi: usize, c0: f64, r0: f64, c1: f64, r1: f64, colour: dvui.Color, px: f32) void {
-    const n: usize = if (doc.state.model.gridShape(pi, gi).polar != null) 64 else 1;
-    const to = doc.state.model.frameIn(pi);
-    var prev = to.apply(doc.state.model.gridPoint(pi, gi, c0, r0));
-    for (1..n + 1) |k| {
-        const t = @as(f64, @floatFromInt(k)) / @as(f64, @floatFromInt(n));
-        const q = to.apply(doc.state.model.gridPoint(pi, gi, c0 + (c1 - c0) * t, r0 + (r1 - r0) * t));
-        strokeLine(area, prev, q, colour, px);
-        prev = q;
-    }
+    const Line = struct {
+        pi: Parent,
+        gi: usize,
+        from: [2]f64,
+        by: [2]f64,
+        fn at(l: @This(), t: f64) geom.Point {
+            return doc.state.model.frameIn(l.pi).apply(doc.state.model.gridPoint(l.pi, l.gi, l.from[0] + l.by[0] * t, l.from[1] + l.by[1] * t));
+        }
+    };
+    const l: Line = .{ .pi = pi, .gi = gi, .from = .{ c0, r0 }, .by = .{ c1 - c0, r1 - r0 } };
+    if (doc.state.model.gridShape(pi, gi).polar == null) return strokeLine(area, l.at(0), l.at(1), colour, px);
+    const a = dvui.currentWindow().arena();
+    const pts = curves.followed(a, area, l, Line.at, 16) catch return;
+    const on = a.alloc(in_view.Px, pts.len) catch return;
+    for (pts, on) |p, *o| o.* = doc.state.view.at(area, p);
+    in_view.stroke(on, .{ .thickness = px, .color = .{ .color = colour } });
 }
 
 pub fn pointBox(p: geom.Point) geom.Box {
@@ -230,8 +235,7 @@ pub fn pointBox(p: geom.Point) geom.Box {
 
 /// A straight line between two sheet points.
 pub fn strokeLine(area: dvui.Rect.Physical, a: geom.Point, b: geom.Point, colour: dvui.Color, px: f32) void {
-    const pts = [_]dvui.Point.Physical{ doc.state.view.toPx(area, a), doc.state.view.toPx(area, b) };
-    dvui.Path.stroke(.{ .points = &pts }, .{ .thickness = px, .color = .{ .color = colour } });
+    in_view.stroke(&.{ doc.state.view.at(area, a), doc.state.view.at(area, b) }, .{ .thickness = px, .color = .{ .color = colour } });
 }
 
 /// A number property row; returns the new value when it was changed.
@@ -604,16 +608,15 @@ pub fn drawGrid(area: dvui.Rect.Physical) void {
     // The visible span, document units.
     const tl = doc.state.view.toMm(area, .{ .x = area.x, .y = area.y });
     const br = doc.state.view.toMm(area, .{ .x = area.x + area.w, .y = area.y + area.h });
+    // From the left edge, and up from the bottom one, in pixels.
     const x0 = tl.x / unit_mm;
-    const x1 = br.x / unit_mm;
     const y0 = br.y / unit_mm;
-    const y1 = tl.y / unit_mm;
+    const px_per_unit = doc.state.view.ppm * unit_mm;
     const t: f32 = @max(1, @round(dvui.windowNaturalScale()));
     const Ctx = struct {
         a: std.mem.Allocator,
         quads: *std.ArrayList(GridQuad),
         area: dvui.Rect.Physical,
-        unit_mm: f64,
         t: f32,
         vertical: bool,
 
@@ -622,36 +625,44 @@ pub fn drawGrid(area: dvui.Rect.Physical) void {
         }
 
         fn line(c: @This(), at: f64, s: f32) void {
-            const p = doc.state.view.toPx(c.area, if (c.vertical) .{ .x = at * c.unit_mm, .y = 0 } else .{ .x = 0, .y = at * c.unit_mm });
             // On the pixel grid: crisp at any pan.
             const r: dvui.Rect.Physical = if (c.vertical)
-                .{ .x = @floor(p.x), .y = c.area.y, .w = c.t, .h = c.area.h }
+                .{ .x = @floatCast(@floor(c.area.x + at)), .y = c.area.y, .w = c.t, .h = c.area.h }
             else
-                .{ .x = c.area.x, .y = @floor(p.y), .w = c.area.w, .h = c.t };
+                .{ .x = c.area.x, .y = @floatCast(@floor(c.area.y + c.area.h - at)), .w = c.area.w, .h = c.t };
             c.quads.append(c.a, .{ .r = r, .col = col(s) }) catch {};
         }
     };
     if (look == .lines) {
-        const base: Ctx = .{ .a = a, .quads = &quads, .area = area, .unit_mm = unit_mm, .t = t, .vertical = true };
-        bg_grid.lines(lv, x0, x1, base, Ctx.line);
+        const base: Ctx = .{ .a = a, .quads = &quads, .area = area, .t = t, .vertical = true };
+        bg_grid.lines(lv, x0, px_per_unit, area.w, base, Ctx.line);
         var h = base;
         h.vertical = false;
-        bg_grid.lines(lv, y0, y1, h, Ctx.line);
+        bg_grid.lines(lv, y0, px_per_unit, area.h, h, Ctx.line);
     } else {
         // Dots at the crossings, each at the strength of the coarsest
         // decade both its lines are on.
         const d: f32 = @max(2, @round(2 * dvui.windowNaturalScale()));
         for (lv, 0..) |l, k| {
             if (l.strength <= 0) continue;
-            // Never more dots than a screen could show (a view gone wrong).
-            if (!((x1 - x0) / l.step <= bg_grid.max_lines and (y1 - y0) / l.step <= bg_grid.max_lines)) continue;
             const coarser = k + 1 < lv.len;
-            var i: i64 = @intFromFloat(@ceil(x0 / l.step));
-            while (@as(f64, @floatFromInt(i)) * l.step <= x1) : (i += 1) {
-                var j: i64 = @intFromFloat(@ceil(y0 / l.step));
-                while (@as(f64, @floatFromInt(j)) * l.step <= y1) : (j += 1) {
-                    if (coarser and @mod(i, l.ratio) == 0 and @mod(j, l.ratio) == 0) continue;
-                    const p = doc.state.view.toPx(area, .{ .x = @as(f64, @floatFromInt(i)) * l.step * unit_mm, .y = @as(f64, @floatFromInt(j)) * l.step * unit_mm });
+            // Where the level's lines cross each axis, each with whether
+            // it is a line of the next level too.
+            const Along = struct {
+                a: std.mem.Allocator,
+                at: std.ArrayList(struct { f64, bool }) = .empty,
+                fn add(c: *@This(), at: f64, on_next: bool) void {
+                    c.at.append(c.a, .{ at, on_next }) catch {};
+                }
+            };
+            var across: Along = .{ .a = a };
+            var up: Along = .{ .a = a };
+            bg_grid.along(l, x0, px_per_unit, area.w, &across, Along.add);
+            bg_grid.along(l, y0, px_per_unit, area.h, &up, Along.add);
+            for (across.at.items) |x| {
+                for (up.at.items) |y| {
+                    if (coarser and x[1] and y[1]) continue;
+                    const p: dvui.Point.Physical = .{ .x = @floatCast(area.x + x[0]), .y = @floatCast(area.y + area.h - y[0]) };
                     // A dot is a few pixels where a line is a long run of them:
                     // it needs more contrast to read.
                     const dot: dvui.Color.PMA = .fromColor(gridInk().opacity(@min(0.85, 3 * majorStrength() * @sqrt(l.strength))));

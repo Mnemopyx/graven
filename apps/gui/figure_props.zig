@@ -2,6 +2,7 @@ const std = @import("std");
 const signals = @import("signals.zig");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
+const in_view = @import("in_view.zig");
 const layout = @import("graven_layout");
 const canvas_images = @import("canvas/images.zig");
 const skl = layout.model.sketch_;
@@ -166,31 +167,20 @@ fn drawInk(r: dvui.Rect.Physical, index: usize, shapes: []const layout.art.Shape
     const s = @max(0, @min(sx, sy));
     const ox = @as(f64, r.x) + (@as(f64, r.w) - b.width() * s) / 2;
     const oy = @as(f64, r.y) + (@as(f64, r.h) + b.height() * s) / 2;
-    const lifo = dvui.currentWindow().lifo();
-    const Index = dvui.Vertex.Index;
     for (shapes, 0..) |sh, k| {
         if (k >= figure_ink.shown.len) break;
         const col = switch (sh.paint.fill) {
             .solid => |c| c,
             else => continue,
         };
-        const pma: dvui.Color.PMA = .fromColor(.{ .r = col.r, .g = col.g, .b = col.b, .a = col.a });
-        const tris = figure_ink.shown[k].get(figure_ink.arena.?.allocator(), .{ .tol = curves.at(s) }).region.triangles;
-        const batch = 20000;
-        var from: usize = 0;
-        while (from < tris.len) : (from += batch) {
-            const part = tris[from..@min(from + batch, tris.len)];
-            var tb = dvui.Triangles.Builder.init(lifo, 3 * part.len, 3 * part.len) catch return;
-            defer tb.deinit(lifo);
-            for (part, 0..) |t, j| {
-                var v: [3]dvui.Point.Physical = undefined;
-                for (t, &v) |q, *o| o.* = .{ .x = @floatCast(ox + (q.x - b.x0) * s), .y = @floatCast(oy - (q.y - b.y0) * s) };
-                for (v) |pos| tb.appendVertex(.{ .pos = pos, .col = pma });
-                const i: Index = @intCast(3 * j);
-                tb.appendTriangles(&canvas_paint.ccw(v[0], v[1], v[2], i, i + 1, i + 2));
+        const Shade = struct {
+            col: dvui.Color.PMA,
+            pub fn at(t: @This(), _: geom.Point) in_view.Look {
+                return .{ .col = t.col };
             }
-            dvui.renderTriangles(tb.build_unowned(), null) catch {};
-        }
+        };
+        const drawn = figure_ink.shown[k].get(figure_ink.arena.?.allocator(), .{ .to = .{ .a = s, .d = -s, .e = ox - b.x0 * s, .f = oy + b.y0 * s } });
+        in_view.triangles(drawn.region.triangles, drawn.now, Shade{ .col = .fromColor(.{ .r = col.r, .g = col.g, .b = col.b, .a = col.a }) }, null);
     }
 }
 

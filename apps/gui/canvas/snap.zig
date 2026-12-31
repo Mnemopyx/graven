@@ -2,6 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
+const in_view = @import("../in_view.zig");
 const layout = @import("graven_layout");
 const skl = layout.model.sketch_;
 const glyphic = @import("graven_glyphic");
@@ -281,16 +282,16 @@ pub fn drawSnapGuides(area: dvui.Rect.Physical) void {
             const a0: geom.Point = if (vertical) .{ .x = g.lo, .y = g.at } else .{ .x = g.at, .y = g.lo };
             const a1: geom.Point = if (vertical) .{ .x = g.hi, .y = g.at } else .{ .x = g.at, .y = g.hi };
             if (full) {
-                const q = doc.state.view.toPx(ar, .{ .x = g.at, .y = g.at });
-                const pts: [2]dvui.Point.Physical = if (vertical) .{ .{ .x = ar.x, .y = q.y }, .{ .x = ar.x + ar.w, .y = q.y } } else .{ .{ .x = q.x, .y = ar.y }, .{ .x = q.x, .y = ar.y + ar.h } };
+                const q = doc.state.view.at(ar, .{ .x = g.at, .y = g.at });
+                const pts: [2]in_view.Px = if (vertical) .{ .{ .x = ar.x, .y = q.y }, .{ .x = @as(f64, ar.x) + ar.w, .y = q.y } } else .{ .{ .x = q.x, .y = ar.y }, .{ .x = q.x, .y = ar.y + ar.h } };
                 construction_style.line(&pts, if (g.kind == .grid) gi else oi, th);
                 return;
             }
-            const p0 = doc.state.view.toPx(ar, a0);
-            const p1 = doc.state.view.toPx(ar, a1);
+            const p0 = doc.state.view.at(ar, a0);
+            const p1 = doc.state.view.at(ar, a1);
             construction_style.line(&.{ p0, p1 }, oi, th);
             // Its ends marked, the points it lines up.
-            for ([_]dvui.Point.Physical{ p0, p1 }) |c| construction_style.point(c, oi, 3.5);
+            for ([_]in_view.Px{ p0, p1 }) |c| construction_style.point(in_view.physical(c), oi, 3.5);
         }
     };
     if (snap_guide.x) |g| Draw.guide(area, g, false, t, grid_ink, ink);
@@ -299,7 +300,7 @@ pub fn drawSnapGuides(area: dvui.Rect.Physical) void {
         .none => {},
         .line => |l| {
             const g: layout.model.Guide = .{ .angle = layout.model.measure.deg(std.math.atan2(l.dir.y, l.dir.x) * 180 / std.math.pi) };
-            if (g.clip(l.at, canvas_tracks.guideClipBox(area, doc.shown_space))) |seg| construction_style.line(&.{ doc.state.view.toPx(area, seg[0]), doc.state.view.toPx(area, seg[1]) }, ink, 1.5 * t);
+            if (g.clip(l.at, canvas_tracks.guideClipBox(area, doc.shown_space))) |seg| construction_style.line(&.{ doc.state.view.at(area, seg[0]), doc.state.view.at(area, seg[1]) }, ink, 1.5 * t);
         },
         .point => |p| construction_style.point(doc.state.view.toPx(area, p), ink, 5),
     }
